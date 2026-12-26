@@ -9,6 +9,7 @@ import { decode, encode, type Value } from "./cbor.ts";
 import * as connect from "./connect.ts";
 import * as control from "./control.ts";
 import * as recovery from "./recovery.ts";
+import { EditError, fromValue as changeFromValue, Replica, toValue as changeToValue } from "./replica.ts";
 import * as spake2 from "./spake2.ts";
 import * as env from "./envelope.ts";
 import { acceptPsk, openFrom, publicKey, sealTo, startPsk } from "./hpke.ts";
@@ -24,6 +25,7 @@ export interface Fixtures {
   connect: any;
   recovery: any;
   spake2: any;
+  replica: any;
 }
 
 type Typed = [string, any?];
@@ -166,6 +168,9 @@ export function runFixtures(fixtures: Fixtures): { passed: number; failed: strin
   attempt("replacement", () => replacement(fixtures.control, equal));
   attempt("connecting", () => exchange(fixtures.connect, equal));
   attempt("the examples of RFC 9382", () => spake2Examples(fixtures.spake2, equal));
+  attempt("replicas", () => {
+    for (const history of fixtures.replica) equal(`history ${history.seed}`, replay(history), undefined);
+  });
   attempt("recovery", () => recover(fixtures.recovery, equal));
   return { passed, failed };
 }
@@ -325,6 +330,77 @@ function exchange(f: any, equal: Equal) {
   equal("not digits", connect.parseDigits("123-456-78a") ?? connect.parseDigits("12-12345"), undefined);
   equal("typed join request", map({ join: d.locator, token }), d.join_request);
   equal("open answer", map({ session, expires_s: 600, locator: d.locator }), d.open_answer);
+}
+
+/** All that a device stores and shows, as the Rust side writes it for the comparison. */
+function stateDigest(replica: Replica): string {
+  const { id, settled, clock, confirmed, outbox } = replica.state;
+  const state = [
+    id,
+    [settled.ms, settled.counter],
+    [clock.ms, clock.counter],
+    confirmed.changes().map(changeToValue),
+    outbox.map((p): Value => [p.opId, changeToValue(p.change), p.phase]),
+    replica.view().map(changeToValue),
+  ];
+  return toHex(sha256(encode(state)).slice(0, 6));
+}
+
+/** Repeats a history that the Rust implementation made up. Returns the first difference. */
+export function replay(history: any): string | undefined {
+  const devices: Replica[] = history.devices.map((id: string) => new Replica(fromHex(id)));
+  for (const [n, step] of history.steps.entries()) {
+    const device = devices[step.device]!;
+    const result = repeat(device, step);
+    const state = stateDigest(device);
+    const what = `history ${history.seed}, step ${n} (${step.do})`;
+    if (result !== (step.result ?? undefined)) return `${what}: got ${result}, not ${step.result}`;
+    if (state !== step.state) return `${what}: another state`;
+  }
+  return undefined;
+}
+
+function repeat(device: Replica, step: any): unknown {
+  const time = step.time && { wallMs: step.time[0], offsetMs: step.time[1] ?? undefined };
+  const changes = () => (decode(fromHex(step.changes)) as Value[]).map(changeFromValue);
+  switch (step.do) {
+    case "settle":
+      return device.settleDrafts(time);
+    case "send": {
+      device.settleDrafts(time);
+      const batch = device.takeBatch(step.max[0], step.max[1]);
+      if (step.accepted) for (const p of batch) device.accepted(p.opId);
+      return batch.map((p) => toHex(p.opId)).join("");
+    }
+    case "receive":
+      return device.receive(changes(), step.horizon);
+    case "advance":
+      return device.advanceTime(step.horizon);
+    case "replace": {
+      const fresh = step.fresh.map(fromHex);
+      device.replaceConfirmed(changes(), step.horizon, () => fresh.shift() ?? new Uint8Array(16));
+      return fresh.length === 0 ? undefined : "operation IDs left over";
+    }
+    case "adopt":
+      return device.adoptIdentity(fromHex(step.id));
+    case "withdraw":
+      return device.withdraw(fromHex(step.op));
+  }
+  const [collection, id] = step.key;
+  const fields = decode(fromHex(step.fields)) as Map<string, Value>;
+  const op = fromHex(step.op);
+  try {
+    if (step.do === "put") device.put(collection, id, fields, op, time);
+    else if (step.do === "patch") device.patch(collection, id, fields, op, time);
+    else if (step.do === "clear") device.clearField(collection, id, step.field, op, time);
+    else if (step.do === "recreate") device.recreate(collection, id, fields, op, time);
+    else if (step.do === "delete") device.delete(collection, id, op);
+    else return `unknown step ${step.do}`;
+    return "done";
+  } catch (error) {
+    if (error instanceof EditError) return error.problem;
+    throw error;
+  }
 }
 
 /** Copied from the RFC, so neither implementation made them. */

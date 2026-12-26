@@ -1,7 +1,7 @@
 // Record states and the merge rule, spec/PROTOCOL.md section 4.
 
 import { compareBytes, fromHex, toHex, type Bytes } from "./bytes.ts";
-import { encode, type Value } from "./cbor.ts";
+import { decode, encode, type Value } from "./cbor.ts";
 
 export interface FieldWrite {
   ms: number;
@@ -18,9 +18,23 @@ export interface RecordState {
   fields: Map<string, FieldWrite> | undefined;
 }
 
+/** How deep arrays and maps in one field may be nested. */
+const MAX_VALUE_DEPTH = 16;
+
+function fits(value: Value, levels: number): boolean {
+  if (value === null || typeof value !== "object" || value instanceof Uint8Array) return true;
+  return levels > 0 && [...value.values()].every((inner) => fits(inner, levels - 1));
+}
+
+/** The value as it travels, not connected to the one the app may still change. */
+export function checkedValue(value: Value): Value {
+  if (!fits(value, MAX_VALUE_DEPTH)) throw new Error("the value is nested too deep");
+  return decode(encode(value));
+}
+
 const opValue = (op: FieldWrite["op"]): Value => (op === "clear" ? [0] : [1, op.set]);
 
-function compareWrites(a: FieldWrite, b: FieldWrite): number {
+export function compareWrites(a: FieldWrite, b: FieldWrite): number {
   return (
     a.ms - b.ms ||
     a.counter - b.counter ||
@@ -29,7 +43,7 @@ function compareWrites(a: FieldWrite, b: FieldWrite): number {
   );
 }
 
-const sameVector = (a: Map<string, number>, b: Map<string, number>) =>
+export const sameVector = (a: Map<string, number>, b: Map<string, number>) =>
   a.size === b.size && [...a].every(([replica, n]) => b.get(replica) === n);
 
 export function merge(a: RecordState, b: RecordState): RecordState {
@@ -94,6 +108,7 @@ export function fromValue(value: Value): RecordState {
     check(isId(replica) && Array.isArray(op), "field write");
     const isClear = op.length === 1 && op[0] === 0;
     check(isClear || (op.length === 2 && op[0] === 1), "field operation");
+    check(isClear || fits(op[1]!, MAX_VALUE_DEPTH), "value nested too deep");
     fields.set(name, { ms, counter, replica, op: isClear ? "clear" : { set: op[1]! } });
   }
   return { vector, fields };

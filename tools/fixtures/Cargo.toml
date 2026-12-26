@@ -11,6 +11,7 @@ publish.workspace = true
 kybisis-core = { path = "../../crates/core" }
 kybisis-sim = { path = "../../sim" }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = { version = "0.11", default-features = false }
 
 [lints]
 workspace = true

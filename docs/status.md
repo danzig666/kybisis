@@ -90,6 +90,16 @@ container image and the Home Assistant app.
 Random schedules with removals and restores run against the model and SQLite and must give the same
 answers, also for the notes and repairs.
 
+## 0.4
+
+| Asked for | State |
+|---|---|
+| Rust and TypeScript agree on fixtures | Done for every format there is |
+| Rust and TypeScript agree on randomized state | Done for a device's copy of a vault: edits, clocks, held writes, sending, reading and repair. CI compares 1,000 new histories of 200 steps on every run, after every step. **Open:** the exchange with the service. |
+| TypeScript SDK | Started: [`replica.ts`](../js/src/replica.ts). **Open:** the exchange with the service, storage, and what an app calls. |
+| Web UI | **Open** |
+| A private relay works without a shared service | Done in the service: each one has its own relay. **Open** for the web client. |
+
 ## Measurements
 
 Native probe (`tools/probe`), run from the command line on an LG C3 TV with webOS 10.2.2:

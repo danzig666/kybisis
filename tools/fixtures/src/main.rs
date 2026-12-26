@@ -1,7 +1,13 @@
 //! `cargo run -p kybisis-fixtures` rewrites `spec/fixtures/`. With `--check` it changes nothing
 //! and fails if the files differ from what the code produces.
+//!
+//! `-- --histories 1000 --seed 7` prints that many random histories instead, one on each line, for
+//! `js/test/histories.ts`.
 
-use std::collections::BTreeMap;
+mod histories;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -968,7 +974,37 @@ fn export_fixtures() -> Json {
     })
 }
 
+/// Few and short. CI compares many more, without storing them.
+fn replica_fixtures() -> Json {
+    (0..12)
+        .map(|seed| histories::history(seed, 60, false).0)
+        .collect()
+}
+
+fn print_histories(count: u64, seed: u64) -> std::io::Result<()> {
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut seen = BTreeSet::new();
+    for seed in seed..seed + count {
+        let (history, kinds) = histories::history(seed, 200, seed % 4 == 0);
+        seen.extend(kinds);
+        writeln!(out, "{history}")?;
+    }
+    eprintln!("{count} histories with {}", Vec::from_iter(seen).join(", "));
+    out.flush()
+}
+
 fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args().collect();
+    let number = |name| {
+        let at = args.iter().position(|a| a == name)?;
+        args.get(at + 1)?.parse().ok()
+    };
+    if let Some(count) = number("--histories") {
+        return match print_histories(count, number("--seed").unwrap_or(1)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     let check = std::env::args().any(|a| a == "--check");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/fixtures");
     let mut stale = false;
@@ -981,6 +1017,7 @@ fn main() -> ExitCode {
         ("connect.json", connect_fixtures()),
         ("recovery.json", recovery_fixtures()),
         ("export.json", export_fixtures()),
+        ("replica.json", replica_fixtures()),
     ] {
         let path = dir.join(name);
         let text = serde_json::to_string_pretty(&content).expect("valid JSON") + "\n";

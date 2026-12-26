@@ -134,6 +134,24 @@ jobs:
           name: kybisis-${{ matrix.target }}
           path: dist/
 
+  # Both implementations go through the same random histories. New ones on every run.
+  agreement:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - run: npm ci
+      - run: rustup toolchain install ${{ env.RUST }} --profile minimal
+      - run: rustup default ${{ env.RUST }}
+      - run: cargo build --release --locked -p kybisis-fixtures
+      - run: |
+          set -o pipefail
+          target/release/kybisis-fixtures --histories 1000 --seed $((GITHUB_RUN_ID * 1000)) | node js/test/histories.ts
+
   javascript:
     strategy:
       fail-fast: false
