@@ -32,9 +32,11 @@
   .enter label { display: block; }
   .split > * { flex: 1; min-width: 0; }
   .show > *, .enter > * { margin: 0 0 10px; }
-  .tv { padding: 18px 24px; } .tv h2 { margin-bottom: 10px; } .tv .show .dim { font-size: .72em; line-height: 1.35; }
+  .tv { padding: 13px 24px; } .tv h2 { margin-bottom: 10px; } .tv .show .dim { font-size: .72em; line-height: 1.35; }
   .tv .code { font-size: 1.7em; } .tv .entry { font-size: 1.2em; padding: 4px 10px; }
   .tv .pad button { padding: 3px 0; }
+  .tv .enter > .pad { margin: 0; }
+  .tv .enter > .dim { font-size: .85em; }
   .qr { width: 132px; height: 132px; background: #fff; padding: 8px; flex: none; }
   .entry { font: 600 1.5em/1.2 ui-monospace, monospace; width: 100%; padding: 8px 10px; background: transparent;
            border: 1px solid var(--line); border-radius: 6px; }
@@ -161,7 +163,8 @@ class Side {
     const at = buttons.indexOf(document.activeElement);
     const pad = document.activeElement?.closest(".pad");
     const move = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: pad ? 3 : 1, ArrowUp: pad ? -3 : -1 }[e.key];
-    if (move) buttons[Math.max(0, Math.min(buttons.length - 1, at + move))]?.focus();
+    // At an edge the focus stays where it is.
+    if (move) (buttons[at + move] ?? (at < 0 ? buttons[0] : null))?.focus();
     else if (e.key === "Escape" && this.screen !== "home") this.go("home");
     else if (/^\d$/.test(e.key) && this.screen === "connect") this.digit(e.key);
     else return showLog();
@@ -198,8 +201,8 @@ class Side {
     if (this.kind === "tv") {
       this.entry = el("div", { className: "entry", textContent: "–", ariaLabel: t.enter });
       const pad = el("div", { className: "pad", ariaLabel: t.enter },
-        ...[..."1234567890"].map((d) => button(d, () => this.digit(d))), button("⌫", () => this.digit(null)));
-      pad.lastChild.setAttribute("aria-label", t.erase);
+        ...[..."1234567890"].map((d) => button(d, () => this.digit(d))), button("⌫", () => this.digit(null)), button(t.back, () => this.go("home")));
+      pad.children[10].setAttribute("aria-label", t.erase);
       pad.firstChild.dataset.first = "";
       enter.append(el("div", { className: "dim", textContent: t.enter }), this.entry, pad);
     } else {
@@ -219,7 +222,7 @@ class Side {
       el("h2", { textContent: t.connect }),
       error && el("p", { className: "error", textContent: error }),
       el("div", { className: "split" }, ...(this.kind === "tv" ? [show, enter] : [enter, show])),
-      el("div", { className: "row" }, button(t.back, () => this.go("home"))),
+      this.kind !== "tv" && el("div", { className: "row" }, button(t.back, () => this.go("home"))),
     ];
   }
 
