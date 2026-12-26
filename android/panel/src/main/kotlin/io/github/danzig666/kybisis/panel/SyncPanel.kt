@@ -1,6 +1,7 @@
 package io.github.danzig666.kybisis.panel
 
 import android.app.UiModeManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,6 +10,8 @@ import android.content.res.Configuration
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,6 +100,7 @@ fun SyncPanel(sync: Sync, modifier: Modifier = Modifier, describe: Describe = ::
                 Screen.Scan -> Scan(model)
                 Screen.Recovery -> Recovery(model, remote)
                 Screen.Points -> Points(model, remote)
+                Screen.Files -> Files(model)
                 is Screen.Differences -> Differences(model, screen.point, remote, describe)
                 is Screen.Sure -> Sure(model, screen.question, remote)
             }
@@ -183,6 +188,8 @@ private fun Busy(model: PanelModel) {
     model.problem?.let {
         val text = when (it) {
             is KybisisException.Offline -> stringResource(R.string.kybisis_trouble_offline)
+            is KybisisException.Local -> "${stringResource(R.string.kybisis_trouble_failed)} ${it.reason}"
+            is KybisisException.Other -> "${stringResource(R.string.kybisis_trouble_failed)} ${it.reason}"
             else -> "${stringResource(R.string.kybisis_trouble_failed)} ${it.message.orEmpty()}"
         }
         News(text, isBad = true)
@@ -320,6 +327,8 @@ private fun Home(model: PanelModel, remote: Boolean) {
         if (manages) Other(model, stringResource(R.string.kybisis_recovery)) { model.go(Screen.Recovery) }
         val first = if (canConnect) Modifier else Modifier.first(remote)
         Other(model, stringResource(R.string.kybisis_earlier), first) { model.showPoints() }
+        // Televisions have nothing to choose files with.
+        if (!remote) Other(model, stringResource(R.string.kybisis_file)) { model.go(Screen.Files) }
         if (status.isConnected) {
             Other(model, stringResource(R.string.kybisis_disconnect)) { model.sure(Question.Disconnect) }
         }
@@ -625,4 +634,75 @@ private fun Differences(model: PanelModel, point: Point, remote: Boolean, descri
         }
     }
     if (all.size > shown) Other(model, stringResource(R.string.kybisis_show_more)) { shown += MANY }
+}
+
+@Composable
+private fun Files(model: PanelModel) {
+    val context = LocalContext.current
+    var hasNoFiles by remember { mutableStateOf(false) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+        if (it != null) model.export(context.applicationContext, it)
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) model.pick(context.applicationContext, it)
+    }
+
+    fun choose(launch: () -> Unit) {
+        hasNoFiles = false
+        try {
+            launch()
+        } catch (_: ActivityNotFoundException) {
+            hasNoFiles = true
+        }
+    }
+
+    Title(stringResource(R.string.kybisis_file))
+    Busy(model)
+    if (hasNoFiles) News(stringResource(R.string.kybisis_no_files), isBad = true)
+    if (model.isImported) News(stringResource(R.string.kybisis_imported))
+    val (secret, found) = model.secret to model.found
+    if (secret != null) {
+        News(stringResource(R.string.kybisis_exported))
+        SelectionContainer {
+            Text(secret, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.headlineSmall)
+        }
+        Main(model, stringResource(R.string.kybisis_close)) { model.go(Screen.Home) }
+        return
+    }
+    if (found != null) {
+        val different = (found.different + found.deletedHere).toInt()
+        Text(items(R.plurals.kybisis_import_new, found.added.toInt()))
+        if (found.same > 0u) Dim(items(R.plurals.kybisis_import_same, found.same.toInt()))
+        if (different > 0) Text(items(R.plurals.kybisis_import_different, different))
+        Buttons {
+            Main(model, stringResource(R.string.kybisis_import_add)) { model.bring(false) }
+            if (different > 0) Other(model, stringResource(R.string.kybisis_import_all)) { model.bring(true) }
+            Back(model)
+        }
+        return
+    }
+    if (model.picked != null) {
+        OutlinedTextField(
+            model.phrase,
+            { model.phrase = it },
+            Modifier.widthIn(max = 400.dp).fillMaxWidth(),
+            enabled = !model.isBusy,
+            label = { Text(stringResource(R.string.kybisis_passphrase)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { model.open() }),
+        )
+        Buttons {
+            Main(model, stringResource(R.string.kybisis_open)) { model.open() }
+            Back(model)
+        }
+        return
+    }
+    Text(stringResource(R.string.kybisis_file_help))
+    val name = "${context.applicationInfo.loadLabel(context.packageManager)}.age"
+    Buttons {
+        Main(model, stringResource(R.string.kybisis_export)) { choose { save.launch(name) } }
+        Other(model, stringResource(R.string.kybisis_import)) { choose { pick.launch(arrayOf("*/*")) } }
+        Back(model)
+    }
 }

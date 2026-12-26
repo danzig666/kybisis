@@ -123,4 +123,27 @@
         <item quantity="other">%d items restored.</item>
     </plurals>
     <string name="kybisis_show_more">Show more</string>
+    <string name="kybisis_file">Export and import</string>
+    <string name="kybisis_file_help">Save an encrypted copy of everything in a file, or add what is in such a file.</string>
+    <string name="kybisis_no_files">This device has no app for choosing files.</string>
+    <string name="kybisis_export">Export to a file</string>
+    <string name="kybisis_exported">The file is saved. It can only be opened with this passphrase, which isn\'t shown again.</string>
+    <string name="kybisis_import">Import a file</string>
+    <string name="kybisis_passphrase">Passphrase of the file</string>
+    <string name="kybisis_open">Open</string>
+    <string name="kybisis_import_add">Add what is missing</string>
+    <string name="kybisis_import_all">Add, and replace what is different</string>
+    <string name="kybisis_imported">Imported.</string>
+    <plurals name="kybisis_import_new">
+        <item quantity="one">%d item will be added.</item>
+        <item quantity="other">%d items will be added.</item>
+    </plurals>
+    <plurals name="kybisis_import_same">
+        <item quantity="one">%d item is here already.</item>
+        <item quantity="other">%d items are here already.</item>
+    </plurals>
+    <plurals name="kybisis_import_different">
+        <item quantity="one">%d item is different here or was deleted.</item>
+        <item quantity="other">%d items are different here or were deleted.</item>
+    </plurals>
 </resources>

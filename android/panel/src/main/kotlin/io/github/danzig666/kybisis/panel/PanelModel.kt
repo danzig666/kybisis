@@ -1,5 +1,7 @@
 package io.github.danzig666.kybisis.panel
 
+import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -8,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.danzig666.kybisis.Connecting
 import io.github.danzig666.kybisis.DeviceInfo
 import io.github.danzig666.kybisis.Difference
+import io.github.danzig666.kybisis.Import
 import io.github.danzig666.kybisis.Kybisis
 import io.github.danzig666.kybisis.KybisisException
 import io.github.danzig666.kybisis.Point
@@ -18,6 +21,9 @@ import io.github.danzig666.kybisis.Status
 import io.github.danzig666.kybisis.Step
 import io.github.danzig666.kybisis.Sync
 import io.github.danzig666.kybisis.Usage
+import java.io.File
+import java.io.IOException
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,6 +38,8 @@ internal sealed interface Screen {
     data object Recovery : Screen
 
     data object Points : Screen
+
+    data object Files : Screen
 
     data class Differences(val point: Point) : Screen
 
@@ -92,6 +100,21 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
         private set
     var wanted by mutableStateOf<Set<Record>>(emptySet())
 
+    /** The passphrase of the file that was exported just now. */
+    var secret by mutableStateOf<String?>(null)
+        private set
+
+    /** Our copy of the file to import, still encrypted. */
+    var picked by mutableStateOf<File?>(null)
+        private set
+
+    /** What importing it would do. */
+    var found by mutableStateOf<Import?>(null)
+        private set
+    var isImported by mutableStateOf(false)
+        private set
+    var phrase by mutableStateOf("")
+
     /** Whether this device can let others in. Otherwise it looks for one that does. */
     val lets get() = status.isConnected && status.state != State.REMOVED
 
@@ -125,6 +148,7 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
         val stays = to == Screen.Connect || to == Screen.Scan || (to is Screen.Sure && to.back == Screen.Connect)
         if (!stays) end()
         if (to != Screen.Recovery) sheet = null
+        if (to != Screen.Files) forget()
         problem = null
         if (to != Screen.Home) restored = null
         screen = to
@@ -146,7 +170,10 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
         connecting = null
     }
 
-    override fun onCleared() = end()
+    override fun onCleared() {
+        end()
+        forget()
+    }
 
     /** Runs something that takes a while, and keeps what went wrong with it. */
     private fun <T> during(run: () -> T, then: (T) -> Unit) {
@@ -252,6 +279,74 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
         during({ kybisis.restore(point.id, records) }) {
             go(Screen.Home)
             restored = it.toInt()
+        }
+    }
+
+    // Files
+
+    private fun forget() {
+        secret = null
+        picked?.delete()
+        picked = null
+        found = null
+        phrase = ""
+        isImported = false
+    }
+
+    /** Has a place of its own for a file while [run] uses it. */
+    private fun <T> files(context: Context, run: (File) -> T): T {
+        val file = File(context.cacheDir, "kybisis-${UUID.randomUUID()}.age")
+        try {
+            return run(file)
+        } catch (e: IOException) {
+            file.delete()
+            throw KybisisException.Local(e.message ?: "$e")
+        } catch (e: SecurityException) {
+            file.delete()
+            throw KybisisException.Local(e.message ?: "$e")
+        }
+    }
+
+    fun export(context: Context, to: Uri) {
+        forget()
+        during({
+            files(context) { file ->
+                try {
+                    val passphrase = kybisis.exportFile(file.path)
+                    // The user may have chosen a file that is there already, and is longer.
+                    val out = context.contentResolver.openOutputStream(to, "wt") ?: throw IOException("$to")
+                    out.use { file.inputStream().use { from -> from.copyTo(it) } }
+                    passphrase
+                } finally {
+                    file.delete()
+                }
+            }
+        }) { secret = it }
+    }
+
+    fun pick(context: Context, from: Uri) {
+        forget()
+        during({
+            files(context) { file ->
+                val content = context.contentResolver.openInputStream(from) ?: throw IOException("$from")
+                content.use { file.outputStream().use { to -> it.copyTo(to) } }
+                file
+            }
+        }) { picked = it }
+    }
+
+    fun open() {
+        val file = picked ?: return
+        val given = phrase
+        during({ kybisis.previewImport(file.path, given) }) { found = it }
+    }
+
+    fun bring(overwrite: Boolean) {
+        val file = picked ?: return
+        val given = phrase
+        during({ kybisis.importFile(file.path, given, overwrite) }) {
+            forget()
+            isImported = true
         }
     }
 }

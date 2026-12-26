@@ -191,9 +191,9 @@ app.import(&archive, false)?;                            // true: the file's val
 ```
 
 In C these are `kyb_export`, `kyb_preview_import` and `kyb_import`, in Kotlin `exportFile`, `previewImport` and
-`importFile`. They take a path. To let the user choose the
-place on Android, write to the app's cache directory, copy the file to where the user wants it, and delete the first
-one.
+`importFile`. They take a path. The finished Android screen offers both, except on
+televisions. An app with a screen of its own writes to its cache directory, copies the file to where the user wants it,
+and deletes the first one.
 
 - An import never deletes anything. It makes a restore point first.
 - The file is in the [age](https://age-encryption.org) format, so that program can open it too.
@@ -248,5 +248,4 @@ the content.
 
 ## Not there yet
 
-These are only in the [TypeScript library](apps.md): Undo and the list of recent changes. The
-Android panel does not offer exporting yet.
+These are only in the [TypeScript library](apps.md): Undo and the list of recent changes.
