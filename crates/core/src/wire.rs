@@ -580,6 +580,7 @@ codes! {
     Closed "closed" 410;
     TooLarge "too_large" 413;
     ReadOnly "read_only" 423;
+    RateLimited "rate_limited" 429;
     Busy "busy" 503;
     Internal "internal" 500;
     VaultQuota "vault_quota" 507;
