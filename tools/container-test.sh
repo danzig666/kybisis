@@ -29,7 +29,9 @@ up() {
 }
 
 step "Alone, without rights and with a read-only system"
-cp "$here/integrations/container/Dockerfile" "$bin/kybisis" "$work"
+cp "$here/integrations/container/Dockerfile" "$work"
+# Without what only debuggers read.
+strip -o "$work/kybisis" "$bin/kybisis"
 docker build --quiet --tag kybisis:test "$work"
 docker image ls kybisis:test
 # As in docs/server.md. The client accepts plain HTTP only for this machine, so the port is the same.
@@ -65,12 +67,14 @@ docker rm -f kybisis-alone > /dev/null
 
 step "As an app of Home Assistant"
 mkdir "$work/app" "$data"
-cp "$here/integrations/home-assistant/kybisis/Dockerfile" "$bin/kybisis" "$work/app"
+cp "$here/integrations/home-assistant/kybisis/Dockerfile" "$work/kybisis" "$work/app"
 docker build --quiet --tag kybisis-home:test "$work/app"
 # The address that the program gives special trust to.
 docker network create --subnet 172.30.32.0/23 kybisis-test > /dev/null
+python3 -m venv "$work/python"
+"$work/python/bin/pip" install --quiet pyyaml==6.0.3
 options() {
-  python3 - "$here/integrations/home-assistant/kybisis/config.yaml" "$1" <<'END'
+  "$work/python/bin/python" - "$here/integrations/home-assistant/kybisis/config.yaml" "$1" <<'END'
 import json, sys, yaml
 options = yaml.safe_load(open(sys.argv[1]))["options"]
 print(json.dumps(options | {"origin": sys.argv[2], "disk_reserve_mib": 1}))

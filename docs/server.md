@@ -69,7 +69,7 @@ tried yet.
 ## In a container
 
 There is no image to download yet. [`integrations/container/Dockerfile`](../integrations/container/Dockerfile)
-makes one from the program: put both into one directory and run `docker build --tag kybisis .` there. Write
+makes one from the program: put both into one directory, run `strip kybisis` to make it smaller, and then `docker build --tag kybisis .`. Write
 a `kybisis.toml`:
 
 ```toml
