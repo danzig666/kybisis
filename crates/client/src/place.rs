@@ -264,11 +264,16 @@ pub struct Identity {
 
 impl Identity {
     /// For the device that creates a vault.
-    pub fn found(origin: &str, app: &str, vault: VaultId) -> (Identity, Place) {
+    pub fn found(
+        origin: &str,
+        app: &str,
+        delivery: DeliveryKey,
+        vault: VaultId,
+    ) -> (Identity, Place) {
         let identity = Identity {
             origin: origin.to_owned(),
             app: app.to_owned(),
-            delivery: DeliveryKey::new(random()),
+            delivery,
             chain: Vec::new(),
         };
         (identity, Place::found(vault, 0, random()))

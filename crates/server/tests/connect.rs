@@ -2,13 +2,14 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{Proxy, Server, field, free_port, text};
 use kybisis_client::{Display, Error, Met, NewDevice, Outcome, Session, read, read_digits};
 use kybisis_core::cbor::Value;
-use kybisis_core::connect::{Digits, Introduction, Plan};
+use kybisis_core::connect::{Digits, Introduction, PERSONAL, Plan, SHARED};
 use kybisis_core::wire::{Code, Exchange, Failure, Join, Open, Place, to_text};
 
 /// Lets the owner of `display` show a code at `relay` and the owner of `reader` read it.
@@ -53,7 +54,7 @@ fn either_device_can_show_the_code() {
     write(&mut a, "1", "hello");
     a.sync().unwrap();
     // The device with the vault shows it.
-    let new = NewDevice::new("test", "Phone");
+    let new = NewDevice::new("test", "Phone", PERSONAL);
     let (tv, phone) = meet(&server.origin, a.introduce(false), new.introduce());
     assert_eq!(tv.value(), phone.value());
     assert_eq!(
@@ -68,7 +69,7 @@ fn either_device_can_show_the_code() {
     assert!(!phone.is_admin());
 
     // The device without one shows it, and gets to manage the vault.
-    let new = NewDevice::new("test", "Laptop");
+    let new = NewDevice::new("test", "Laptop", PERSONAL);
     let (laptop, tv) = meet(&server.origin, new.introduce(), a.introduce(true));
     assert_eq!(laptop.value(), tv.value());
     let [mut a, mut laptop] = agree(&server, "laptop", (tv, laptop), a, new);
@@ -88,13 +89,13 @@ fn nothing_is_shared_unless_both_agree() {
     let server = Server::new();
     let mut a = server.create("a");
     a.sync().unwrap();
-    let new = NewDevice::new("test", "Phone");
+    let new = NewDevice::new("test", "Phone", PERSONAL);
     let (giver, taker) = meet(&server.origin, a.introduce(false), new.introduce());
     taker.decline().unwrap();
     assert!(giver.give(&mut a).is_err());
     assert_eq!(names(&mut a), ["a"]);
 
-    let new = NewDevice::new("test", "Phone");
+    let new = NewDevice::new("test", "Phone", PERSONAL);
     let (giver, taker) = meet(&server.origin, a.introduce(false), new.introduce());
     let path = server.path("phone");
     let taking = thread::spawn(move || taker.take(&path, new).map(|_| ()));
@@ -105,7 +106,7 @@ fn nothing_is_shared_unless_both_agree() {
 
     // A member cannot let anyone in.
     let b = server.join("b", &mut a);
-    let new = NewDevice::new("test", "Phone");
+    let new = NewDevice::new("test", "Phone", PERSONAL);
     let (b, _) = meet(&server.origin, b.introduce(true), new.introduce());
     assert_eq!(b.plan(), Plan::NoAdministrator);
 }
@@ -117,8 +118,11 @@ fn a_code_works_once() {
     let display = Display::new(&server.origin, a.introduce(false)).unwrap();
     let link = display.link();
     let waiting = thread::spawn(move || display.wait().map(|_| ()));
-    let first = read(&link, NewDevice::new("test", "first").introduce()).unwrap();
-    let second = read(&link, NewDevice::new("test", "second").introduce());
+    let first = read(&link, NewDevice::new("test", "first", PERSONAL).introduce()).unwrap();
+    let second = read(
+        &link,
+        NewDevice::new("test", "second", PERSONAL).introduce(),
+    );
     assert!(second.unwrap_err().to_string().contains("show a new one"));
     drop(first);
     waiting.join().unwrap().unwrap();
@@ -127,7 +131,13 @@ fn a_code_works_once() {
     let last = if link.ends_with('A') { "Q" } else { "A" };
     let at = link.len() - 80;
     other.replace_range(at..=at, last);
-    assert!(read(&other, NewDevice::new("test", "third").introduce()).is_err());
+    assert!(
+        read(
+            &other,
+            NewDevice::new("test", "third", PERSONAL).introduce()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -139,7 +149,7 @@ fn a_bad_connection_does_not_stop_it() {
     a.sync().unwrap();
     // The phone's answers get lost again and again. The other device has a good connection.
     let direct = format!("http://127.0.0.1:{port}");
-    let new = NewDevice::new("test", "Phone");
+    let new = NewDevice::new("test", "Phone", PERSONAL);
     let display = Display::new(&direct, a.introduce(false)).unwrap();
     let link = display.link().replace(&direct, &proxy.origin);
     let waiting = thread::spawn(move || display.wait().unwrap());
@@ -259,7 +269,7 @@ fn an_administrator_who_joined_later_can_repair_the_vault_alone() {
 
 #[test]
 fn links_that_are_something_else_are_refused() {
-    let new = || NewDevice::new("test", "x").introduce();
+    let new = || NewDevice::new("test", "x", PERSONAL).introduce();
     for link in [
         "",
         "https://sync.example.org/c#setup=AAAA",
@@ -320,7 +330,7 @@ fn a_device_that_got_no_answer_is_on_the_list() {
     let server = Server::new();
     let mut a = server.create("a");
     a.sync().unwrap();
-    let new = NewDevice::new("test", "Phone");
+    let new = NewDevice::new("test", "Phone", PERSONAL);
     let (giver, taker) = meet(&server.origin, a.introduce(false), new.introduce());
     // It agrees and is never heard of again, because it cannot store the vault.
     let nowhere = server.path("missing").join("phone");
@@ -364,7 +374,7 @@ fn digits_connect_without_a_camera() {
     write(&mut a, "1", "hello");
     a.sync().unwrap();
     for (name, vault_shows) in [("Phone", true), ("TV", false)] {
-        let new = NewDevice::new("test", name);
+        let new = NewDevice::new("test", name, PERSONAL);
         let mut sides = [a.introduce(false), new.introduce()];
         if !vault_shows {
             sides.reverse();
@@ -399,7 +409,7 @@ fn wrong_digits_end_the_invitation() {
     let server = Server::new();
     let mut a = server.create("a");
     a.sync().unwrap();
-    let new = || NewDevice::new("test", "Phone").introduce();
+    let new = || NewDevice::new("test", "Phone", PERSONAL).introduce();
     let display = Display::new(&server.origin, a.introduce(false)).unwrap();
     let (digits, link) = (display.digits().unwrap(), display.link());
     let waiting = thread::spawn(move || display.wait().map(|_| ()));
@@ -424,7 +434,7 @@ fn wrong_digits_end_the_invitation() {
 fn a_stranger_in_the_readers_place_gets_nothing() {
     let server = Server::new();
     let connect = format!("{}/v1/connect", server.origin);
-    let owner = NewDevice::new("test", "TV");
+    let owner = NewDevice::new("test", "TV", PERSONAL);
     // Not a point, a point of another length, and a good point without the digits.
     let mut good = vec![4];
     good.extend(from_hex(
@@ -447,7 +457,7 @@ fn a_stranger_in_the_readers_place_gets_nothing() {
             .unwrap();
         let exchange = Exchange::decode(&answer.body_mut().read_to_vec().unwrap()).unwrap();
         assert_eq!(exchange.locator, None);
-        let own = NewDevice::new("test", "Phone").introduce();
+        let own = NewDevice::new("test", "Phone", PERSONAL).introduce();
         let taken = read_digits(&server.origin, &digits, own).unwrap_err();
         assert!(taken.to_string().contains("another device has used"));
         let side = format!("{connect}/{}/reader", to_text(&exchange.session));
@@ -466,4 +476,144 @@ fn from_hex(text: &str) -> Vec<u8> {
     (0..text.len() / 2)
         .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
         .collect()
+}
+
+fn open_server(top: &str) -> Server {
+    let port = free_port();
+    open_server_at(port, format!("http://127.0.0.1:{port}"), top)
+}
+
+fn open_server_at(port: u16, origin: String, top: &str) -> Server {
+    let server = Server::with(port, origin, "create = \"open\"");
+    if !top.is_empty() {
+        let path = server.path("kybisis.toml");
+        let config = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(
+            &path,
+            config.replace("[storage]", &format!("[storage]\n{top}")),
+        )
+        .unwrap();
+        server.command(&["reload"]).unwrap();
+    }
+    server
+}
+
+#[test]
+fn two_new_devices_make_a_vault_while_they_connect() {
+    let server = open_server("");
+    // Two televisions: the one where someone types manages the other.
+    for (shown, typed, typed_makes) in [
+        (SHARED, SHARED, true),
+        (PERSONAL, SHARED, false),
+        (SHARED, PERSONAL, true),
+    ] {
+        let name = |side: &str| format!("{side}{shown}{typed}");
+        let new = [
+            NewDevice::new("test", "shown", shown),
+            NewDevice::new("test", "typed", typed),
+        ];
+        let display = Display::new(&server.origin, new[0].introduce()).unwrap();
+        let digits = Digits::parse(&display.digits().unwrap()).unwrap();
+        let waiting = thread::spawn(move || display.wait().unwrap());
+        let reader = read_digits(&server.origin, &digits, new[1].introduce()).unwrap();
+        let display = waiting.join().unwrap();
+        assert_eq!(display.value(), reader.value());
+        let [shown, typed] = new;
+        let mut sides = [(display, shown, name("s")), (reader, typed, name("t"))];
+        if typed_makes {
+            sides.reverse();
+        }
+        let [(makes, maker, made), (takes, taker, taken)] = sides;
+        assert_eq!(makes.plan(), Plan::Found);
+        assert_eq!(takes.plan(), Plan::Take(false));
+        let (made, taken) = (server.path(&made), server.path(&taken));
+        let making = thread::spawn(move || makes.found(&made, maker).unwrap());
+        let mut b = takes.take(&taken, taker).unwrap();
+        let (mut a, done) = making.join().unwrap();
+        assert!(done && a.is_admin() && !b.is_admin());
+        assert_eq!(a.vault(), b.vault());
+        write(&mut a, "1", "from the first");
+        a.sync().unwrap();
+        assert_eq!(b.sync().unwrap(), Outcome::Current);
+        assert_eq!(text(&b, "1").unwrap(), "from the first");
+        assert_eq!(names(&mut a).len(), 2);
+    }
+}
+
+#[test]
+fn an_open_service_has_a_limit_and_others_ask_for_a_link() {
+    let server = open_server("open_vaults = 1");
+    let new = || NewDevice::new("test", "x", PERSONAL);
+    let both = || {
+        let (display, reader) = (new(), new());
+        let sides = meet(&server.origin, display.introduce(), reader.introduce());
+        (sides, display, reader)
+    };
+    let ((display, reader), shown, typed) = both();
+    let late = both();
+    let (first, second) = (server.path("1"), server.path("2"));
+    let making = thread::spawn(move || reader.found(&first, typed).unwrap());
+    display.take(&second, shown).unwrap();
+    let (mut a, _) = making.join().unwrap();
+
+    // Now it is full. New devices learn that at once, and those that met before when they go on.
+    let ((display, reader), ..) = both();
+    assert_eq!(
+        (display.plan(), reader.plan()),
+        (Plan::NoVault, Plan::NoVault)
+    );
+    let ((display, reader), shown, typed) = late;
+    assert_eq!(reader.plan(), Plan::Found);
+    let (third, fourth) = (server.path("3"), server.path("4"));
+    let refused = thread::spawn({
+        let third = third.clone();
+        move || reader.found(&third, typed).unwrap_err()
+    });
+    let told = display.take(&fourth, shown).unwrap_err();
+    assert!(told.to_string().contains("declined"), "{told}");
+    assert!(matches!(refused.join().unwrap(), Error::Refused(f) if f.code == Code::NotAllowed));
+    assert!(!third.exists() && !fourth.exists());
+    // The one vault still works, also for replacing it, and a link still makes another one.
+    let mut b = server.join("b", &mut a);
+    let key = b.device();
+    a.remove(&key).unwrap();
+    assert_eq!(b.sync().unwrap(), Outcome::Removed);
+    server.create("with a link");
+
+    let closed = Server::new();
+    let (display, reader) = meet(&closed.origin, new().introduce(), new().introduce());
+    assert_eq!(display.plan(), Plan::NoVault);
+    assert_eq!(reader.plan(), Plan::NoVault);
+}
+
+#[test]
+fn a_vault_refused_at_the_second_attempt_leaves_no_file() {
+    let port = free_port();
+    let proxy = Proxy::new(port);
+    let server = Arc::new(open_server_at(
+        port,
+        proxy.origin.clone(),
+        "open_vaults = 1",
+    ));
+    let new = || NewDevice::new("test", "x", PERSONAL);
+    let (shown, typed) = (new(), new());
+    let (display, reader) = meet(&proxy.origin, shown.introduce(), typed.introduce());
+    let (first, second) = (server.path("1"), server.path("2"));
+    let other = server.clone();
+    proxy.lose(b"POST /v1/vaults/", move || {
+        // Someone else takes the last place meanwhile.
+        other.create("other");
+    });
+    let making = thread::spawn({
+        let first = first.clone();
+        move || reader.found(&first, typed).unwrap_err()
+    });
+    let taking = thread::spawn(move || display.take(&second, shown).unwrap_err());
+    let refused = making.join().unwrap();
+    assert!(
+        matches!(&refused, Error::Refused(f) if f.code == Code::NotAllowed),
+        "{refused:?}"
+    );
+    assert!(taking.join().unwrap().to_string().contains("declined"));
+    assert!(!first.exists());
 }

@@ -246,15 +246,15 @@ function pskExample(equal: Equal) {
 /** A TV lets a laptop in. Both sides are played, and every message has to come out the same. */
 function exchange(f: any, equal: Equal) {
   pskExample(equal);
-  const device = (d: any, vault: connect.Held | null): connect.Introduction => ({
+  const device = (d: any, holds: connect.Holding): connect.Introduction => ({
     app: d.app,
     name: d.name,
     deliveryPub: fromHex(d.delivery_pub),
-    vault,
+    holds,
   });
   const vault = fromHex(f.vault);
   const tv = device(f.display, { vault, generation: f.generation, gives: f.gives });
-  const laptop = device(f.reader, null);
+  const laptop = device(f.reader, connect.PERSONAL);
   const shown = connect.display(
     fromHex(f.secret),
     fromHex(f.display_secret_key),
@@ -310,6 +310,29 @@ function exchange(f: any, equal: Equal) {
   equal("join request", map({ join, token }), f.join_request);
   const session = new Uint8Array(16).fill(0x1b);
   equal("join answer", map({ session, expires_s: 600 }), f.join_answer);
+
+  const held = (n: number, gives: boolean | null) => ({ vault: new Uint8Array(16).fill(n), generation: 0, gives });
+  const holdings: Record<string, connect.Holding> = {
+    nothing: null,
+    "could 1": 1,
+    "could 2": 2,
+    "member of a": held(1, null),
+    "administrator of a, gives member": held(1, false),
+    "administrator of a, gives administrator": held(1, true),
+    "administrator of b, gives member": held(2, false),
+  };
+  const named = (plan: connect.Plan) => {
+    if (typeof plan === "string") return plan;
+    if ("give" in plan && plan.makes) return "found";
+    const [what, isAdmin] = "give" in plan ? ["give", plan.give] : ["take", plan.take];
+    return `${what} ${isAdmin ? "administrator" : "member"}`;
+  };
+  equal("number of plans", f.plans.length, 49);
+  for (const [display, reader, shows, reads] of f.plans) {
+    const [a, b] = [device(f.reader, holdings[display]!), device(f.reader, holdings[reader]!)];
+    equal(`plan: ${display}, ${reader}`, named(connect.plan(a, b, false)), shows);
+    equal(`plan: ${reader}, ${display}`, named(connect.plan(b, a, true)), reads);
+  }
 
   const d = f.digits;
   const nonces = [fromHex(f.reader_nonce), fromHex(f.display_nonce)] as const;

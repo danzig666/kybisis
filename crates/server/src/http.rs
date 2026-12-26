@@ -176,6 +176,7 @@ pub struct App {
     pub replays: Replays,
     pub relay: Relay,
     pub limiter: Limiter,
+    pub new_vaults: Limiter,
     /// A proxy tells where requests come from.
     behind_proxy: bool,
     pub counters: Counters,
@@ -439,7 +440,8 @@ impl App {
             waiters,
             replays: Replays::default(),
             relay: Relay::default(),
-            limiter: Limiter::default(),
+            limiter: Limiter::calls(),
+            new_vaults: Limiter::vaults(),
             behind_proxy,
             counters: Counters::default(),
             started_ms: now_ms(),
@@ -647,6 +649,7 @@ impl App {
             Action::Replace => (MAX_NOTE + MAX_ROSTER + MAX_ESCROW) as u64 + room,
             _ => room,
         };
+        let from = sender(request.headers(), peer, self.behind_proxy);
         let body = self.authenticate(id, action, request, max_body).await?;
         let malformed = |_| StoreError::from(Code::BadRequest);
         let now = now_ms();
@@ -656,7 +659,13 @@ impl App {
                     return Err(Code::NotAllowed.into());
                 }
                 let create = Create::decode(&body).map_err(malformed)?;
+                let app = self.clone();
                 self.write(id, move |cell| {
+                    // Repeating a request that had arrived costs nothing. So whoever is told to
+                    // come back later knows that there is no vault.
+                    if create.authorization.is_none() && !store::exists(cell.db, id)? {
+                        app.new_vaults.spend(from, Instant::now())?;
+                    }
                     cell.reserve(create.manifest.len() as u64, false)?;
                     store::create(cell.db, &cell.live.limits, id, &create, now)
                 })
@@ -997,14 +1006,23 @@ impl App {
 
     async fn info(self: &Arc<App>) -> Result<Answer, StoreError> {
         let live = self.shared.get();
-        let default_vault_bytes = self
-            .read(|db| Ok(store::server_policy(db)?.default_bytes()))
+        let limits = live.limits;
+        let (default_vault_bytes, has_room) = self
+            .read(move |db| {
+                let default = store::server_policy(db)?.default_bytes();
+                Ok((default, store::has_room(db, &limits)?))
+            })
             .await?;
+        // When it is full, devices know before their users compare anything.
+        let create = match live.create {
+            Creation::Open if !has_room => Creation::Key,
+            other => other,
+        };
         let info = Info {
             versions: vec![wire::VERSION],
             service: self.identity.service,
             cell: self.identity.cell,
-            create: live.create.name().to_owned(),
+            create: create.name().to_owned(),
             default_vault_bytes,
             max_batch_bytes: live.limits.fragment,
             max_page_bytes: live.limits.snapshot_page,

@@ -19,14 +19,14 @@
   "vault": "00000005abababababababababababab",
   "generation": 7,
   "gives": false,
-  "value": "054 335",
+  "value": "596 537",
   "granted": {
     "origin": "https://sync.example.org",
     "admin_pub": "1818181818181818181818181818181818181818181818181818181818181818",
     "secret": "1919191919191919191919191919191919191919191919191919191919191919"
   },
   "from_reader": [
-    "9d14e85bf841307bbdbc466b7ced0e06d836df62c7cfa549f65027deb656d341307102944db0ddd92055298a6ad2981f65e1d83fe9af2e4947f1a8ebcddb90c8e36813a11149742cd64a3592691b7ea85a5c5acf1392caa4c934145c784ca7a5ba9fb4f426531b915d4c64a8daca0568974d49c2531491ea993d234aa601347f5ea6be4a487999a3ac1c09d6af42fb28ab6d05a83bb79b",
+    "9d14e85bf841307bbdbc466b7ced0e06d836df62c7cfa549f65027deb656d341307102944db0ddd92055298a6ad2981f65e1d83fe9af2e4947f1a8ebcddb90c8e36813a11149742cd64a3592691b7ea85a5c5acf1392caa4c934145c784ca7a5ba9fb4f426531b915d4c64a8daca0568974d49c2531491ea993d234aa601347f5ea6be4a48796dffa26a8ed51b4e85319fc58cda89efa5",
     "9b7f33952c74e0d88d334174c97faf6baec40d7e12a6829678555cfa108a96aedba0fe6b8b4e971e4bb002cdffce0573e812b1a306cb93de",
     "8f18ed25b41551339748dad954370261e705c8019c",
     "fa4113dde7ebc4e06e838f62d5ed32568d9705357b53"
@@ -47,7 +47,7 @@
     "from_reader": [
       "042360ca78ac54dd9efcf170ee8b9c8300a0019bb274c7b5f66f6a9021656b9f63c269e93ff0c67f2eaf14f5ce472346802875fd3969cc6cfa90fcc2e4411b2bbe",
       "78ddd4efa2b696433a3ba8abd86c262e572157fe29d771b25a101053f7d6c83d",
-      "66846fc3f80829aa84f9626a59ef5aaeee89c75fd8a78265798bd99c1f797a7da1eb89dd756f343fc591eac95e2c265f0815083b592217aeffcbedd1cf88dadc16ea57a1719969256170310d2797b483184bd66bc75853e66ba7eaf0c7a57003f2dd679a8a7e1ff917ff6fe8f310bcc2f37ea03c9c9c0a",
+      "66846fc3f80829aa84f9626a59ef5aaeee89c75fd8a78265798bd99c1f797a7da1eb89dd756f343fc591eac95e2c265f0815083b592217aeffcbedd1cf88dadc16ea57a1719969256170310d2797b483184bd66bc75853e66ba7eaf0c7a57003f2dd679a8a7eebdad23b6af12188c70f915cc346c4f74f",
       "6410ce6017741f7a863aa7a1766a19647443ff2d77680d25f6fd77a150c652ec569293358b68acf80d099f002b1591d942924d89b46b83d7"
     ],
     "from_display": [
@@ -55,8 +55,304 @@
       "a0b594c32a48dc780ac385e5bebb7842ee5bb7854268c6c36af5650177c18e9c",
       "17a94ba9e397c62a69d17a27a46268d2bc8ec650f52e7f7409fb93878a5194f42884fb1ebb10d3b40482edb80e83a2a30080555c7ee7d73381968dab2bede16af86ec5f10b13d06f035d13dbc267274675085b5966bb8ba341466001b5da86505730715f2547bdacfb862044f730210b25a2b54e1b43dd3d5f101aa136abf4e06596bd9da391f795cfadbcdfa136f4"
     ],
-    "value": "176 530",
+    "value": "458 497",
     "join_request": "a2646a6f696e643030303765746f6b656e501a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
     "open_answer": "a3676c6f6361746f7264303030376773657373696f6e501b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b69657870697265735f73190258"
-  }
+  },
+  "plans": [
+    [
+      "nothing",
+      "nothing",
+      "no vault",
+      "no vault"
+    ],
+    [
+      "nothing",
+      "could 1",
+      "take member",
+      "found"
+    ],
+    [
+      "nothing",
+      "could 2",
+      "take member",
+      "found"
+    ],
+    [
+      "nothing",
+      "member of a",
+      "no administrator",
+      "no administrator"
+    ],
+    [
+      "nothing",
+      "administrator of a, gives member",
+      "take member",
+      "give member"
+    ],
+    [
+      "nothing",
+      "administrator of a, gives administrator",
+      "take administrator",
+      "give administrator"
+    ],
+    [
+      "nothing",
+      "administrator of b, gives member",
+      "take member",
+      "give member"
+    ],
+    [
+      "could 1",
+      "nothing",
+      "found",
+      "take member"
+    ],
+    [
+      "could 1",
+      "could 1",
+      "take member",
+      "found"
+    ],
+    [
+      "could 1",
+      "could 2",
+      "take member",
+      "found"
+    ],
+    [
+      "could 1",
+      "member of a",
+      "no administrator",
+      "no administrator"
+    ],
+    [
+      "could 1",
+      "administrator of a, gives member",
+      "take member",
+      "give member"
+    ],
+    [
+      "could 1",
+      "administrator of a, gives administrator",
+      "take administrator",
+      "give administrator"
+    ],
+    [
+      "could 1",
+      "administrator of b, gives member",
+      "take member",
+      "give member"
+    ],
+    [
+      "could 2",
+      "nothing",
+      "found",
+      "take member"
+    ],
+    [
+      "could 2",
+      "could 1",
+      "found",
+      "take member"
+    ],
+    [
+      "could 2",
+      "could 2",
+      "take member",
+      "found"
+    ],
+    [
+      "could 2",
+      "member of a",
+      "no administrator",
+      "no administrator"
+    ],
+    [
+      "could 2",
+      "administrator of a, gives member",
+      "take member",
+      "give member"
+    ],
+    [
+      "could 2",
+      "administrator of a, gives administrator",
+      "take administrator",
+      "give administrator"
+    ],
+    [
+      "could 2",
+      "administrator of b, gives member",
+      "take member",
+      "give member"
+    ],
+    [
+      "member of a",
+      "nothing",
+      "no administrator",
+      "no administrator"
+    ],
+    [
+      "member of a",
+      "could 1",
+      "no administrator",
+      "no administrator"
+    ],
+    [
+      "member of a",
+      "could 2",
+      "no administrator",
+      "no administrator"
+    ],
+    [
+      "member of a",
+      "member of a",
+      "same vault",
+      "same vault"
+    ],
+    [
+      "member of a",
+      "administrator of a, gives member",
+      "same vault",
+      "same vault"
+    ],
+    [
+      "member of a",
+      "administrator of a, gives administrator",
+      "same vault",
+      "same vault"
+    ],
+    [
+      "member of a",
+      "administrator of b, gives member",
+      "two vaults",
+      "two vaults"
+    ],
+    [
+      "administrator of a, gives member",
+      "nothing",
+      "give member",
+      "take member"
+    ],
+    [
+      "administrator of a, gives member",
+      "could 1",
+      "give member",
+      "take member"
+    ],
+    [
+      "administrator of a, gives member",
+      "could 2",
+      "give member",
+      "take member"
+    ],
+    [
+      "administrator of a, gives member",
+      "member of a",
+      "same vault",
+      "same vault"
+    ],
+    [
+      "administrator of a, gives member",
+      "administrator of a, gives member",
+      "same vault",
+      "same vault"
+    ],
+    [
+      "administrator of a, gives member",
+      "administrator of a, gives administrator",
+      "same vault",
+      "same vault"
+    ],
+    [
+      "administrator of a, gives member",
+      "administrator of b, gives member",
+      "two vaults",
+      "two vaults"
+    ],
+    [
+      "administrator of a, gives administrator",
+      "nothing",
+      "give administrator",
+      "take administrator"
+    ],
+    [
+      "administrator of a, gives administrator",
+      "could 1",
+      "give administrator",
+      "take administrator"
+    ],
+    [
+      "administrator of a, gives administrator",
+      "could 2",
+      "give administrator",
+      "take administrator"
+    ],
+    [
+      "administrator of a, gives administrator",
+      "member of a",
+      "same vault",
+      "same vault"
+    ],
+    [
+      "administrator of a, gives administrator",
+      "administrator of a, gives member",
+      "same vault",
+      "same vault"
+    ],
+    [
+      "administrator of a, gives administrator",
+      "administrator of a, gives administrator",
+      "same vault",
+      "same vault"
+    ],
+    [
+      "administrator of a, gives administrator",
+      "administrator of b, gives member",
+      "two vaults",
+      "two vaults"
+    ],
+    [
+      "administrator of b, gives member",
+      "nothing",
+      "give member",
+      "take member"
+    ],
+    [
+      "administrator of b, gives member",
+      "could 1",
+      "give member",
+      "take member"
+    ],
+    [
+      "administrator of b, gives member",
+      "could 2",
+      "give member",
+      "take member"
+    ],
+    [
+      "administrator of b, gives member",
+      "member of a",
+      "two vaults",
+      "two vaults"
+    ],
+    [
+      "administrator of b, gives member",
+      "administrator of a, gives member",
+      "two vaults",
+      "two vaults"
+    ],
+    [
+      "administrator of b, gives member",
+      "administrator of a, gives administrator",
+      "two vaults",
+      "two vaults"
+    ],
+    [
+      "administrator of b, gives member",
+      "administrator of b, gives member",
+      "same vault",
+      "same vault"
+    ]
+  ]
 }

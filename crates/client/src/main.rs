@@ -7,7 +7,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use kybisis_client::{Display, Error, Lost, NewDevice, Outcome, Session};
 use kybisis_core::cbor::Value;
-use kybisis_core::connect::{Digits, Plan};
+use kybisis_core::connect::{Digits, PERSONAL, Plan};
 use kybisis_core::wire::to_text;
 use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -392,7 +392,7 @@ fn connect(
         Some(_) => None,
         None => {
             let app = app.ok_or_else(|| invalid("name the application with --app"))?;
-            Some(NewDevice::new(&app, name))
+            Some(NewDevice::new(&app, name, PERSONAL))
         }
     };
     let own = match (&session, &device) {
@@ -439,6 +439,7 @@ fn connect(
     };
     let question = match met.plan() {
         Plan::Give(is_admin) => format!("Let {other:?} {} this vault?", role(is_admin)),
+        Plan::Found => format!("Make a vault for this device and {other:?}?"),
         Plan::Take(is_admin) => {
             format!(
                 "Connect to the vault of {other:?}, to {} it?",
@@ -449,7 +450,9 @@ fn connect(
             let _ = met.decline();
             return Err(invalid(match refused {
                 Plan::DifferentApps => "the other device uses another application",
-                Plan::NoVault => "neither device has a vault; create one first",
+                Plan::NoVault => {
+                    "neither device has a vault; create one with a link from the service first"
+                }
                 Plan::SameVault => "both devices use this vault already",
                 Plan::TwoVaults => "each device has a vault; combining them is not possible yet",
                 _ => "the device with the vault may not add devices; use one that manages it",
@@ -469,15 +472,22 @@ fn connect(
         return Err(invalid("not connected"));
     }
     println!("Waiting for the other device to agree.");
-    match (&mut session, device) {
-        (Some(session), _) => {
-            if met.give(session)? {
-                println!("Connected.");
+    let given = |done| {
+        println!(
+            "{}",
+            if done {
+                "Connected."
             } else {
-                println!(
-                    "The other device did not answer. `devices` lists it, and you can `remove` it."
-                );
+                "The other device did not answer. `devices` lists it, and you can `remove` it."
             }
+        );
+    };
+    match (&mut session, device) {
+        (Some(session), _) => given(met.give(session)?),
+        (None, Some(device)) if met.plan() == Plan::Found => {
+            let (mut session, done) = met.found(data, device)?;
+            given(done);
+            report(session.sync()?, &session);
         }
         (None, Some(device)) => {
             let mut session = met.take(data, device)?;

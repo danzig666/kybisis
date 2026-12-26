@@ -12,6 +12,7 @@ import {
   type Meeting,
   type Message,
   type Plan,
+  PERSONAL,
 } from "./connect.ts";
 import { fromText, toText } from "./http.ts";
 import { publicKey } from "./hpke.ts";
@@ -24,6 +25,8 @@ import { decodeExchange, encodeJoin, encodeOpen } from "./wire.ts";
 /** The relay answers a waiting request at the latest after this many seconds. */
 const WAIT_S = 20;
 const PAUSE_MS = 500;
+/** For the first calls. Nobody has anything to look at before they succeed. */
+const PATIENCE_MS = 20_000;
 /** Longer than the relay takes to allow an address one more attempt. */
 const LONG_PAUSE_MS = 5000;
 
@@ -63,7 +66,7 @@ async function persist<T>(host: Host, until: number, signal: AbortSignal | undef
 /** One side of an exchange at the relay. The relay forgets it after ten minutes. */
 class Talk {
   readonly until: number;
-  private readonly relay: Service;
+  readonly relay: Service;
   private readonly path: string;
   private readonly token: Bytes;
   private readonly signal: AbortSignal | undefined;
@@ -92,7 +95,7 @@ class Talk {
       side === "display" ? ["", encodeOpen(join as Bytes, token, true)] : ["/join", encodeJoin(join, token)];
     let answer: Bytes;
     try {
-      answer = await persist(host, host.now() + 20_000, signal, () =>
+      answer = await persist(host, host.now() + PATIENCE_MS, signal, () =>
         relay.plain("POST", `/v1/connect${path}`, body, undefined, signal),
       );
     } catch (error) {
@@ -105,9 +108,14 @@ class Talk {
     return { talk: new Talk(relay, `/v1/connect/${toText(session)}/${side}`, token, until, signal), locator };
   }
 
+  /** Repeats what fails because of the connection, for as long as the relay knows this exchange. */
+  persist<T>(run: () => Promise<T>): Promise<T> {
+    return persist(this.relay.host, this.until, this.signal, run);
+  }
+
   private async call(method: string, rest: string, body?: Bytes): Promise<Bytes> {
     try {
-      return await persist(this.relay.host, this.until, this.signal, () =>
+      return await this.persist(() =>
         this.relay.plain(method, this.path + rest, body, this.token, this.signal),
       );
     } catch (error) {
@@ -167,8 +175,17 @@ export interface Display {
   wait(): Promise<Met>;
 }
 
+/** What `own` can really offer at this relay. The vault would be made there. */
+async function at(host: Host, relay: string, own: Introduction, signal: AbortSignal | undefined): Promise<Introduction> {
+  if (typeof own.holds !== "number") return own;
+  const service = new Service(relay, host);
+  const { create } = await persist(host, host.now() + PATIENCE_MS, signal, () => service.info());
+  return create === "open" ? own : { ...own, holds: null };
+}
+
 /** Gets a place at the relay for a new code. */
-export async function show(host: Host, relay: string, own: Introduction, signal?: AbortSignal): Promise<Display> {
+export async function show(host: Host, relay: string, self: Introduction, signal?: AbortSignal): Promise<Display> {
+  const own = await at(host, relay, self, signal);
   const random = () => host.random(32);
   const shown = display(random(), random(), random(), own);
   const { talk, locator } = await Talk.enter(host, relay, "display", joinId(shown.code), signal);
@@ -218,19 +235,21 @@ export function read(host: Host, code: string, relay: string | undefined, own: I
   return at < 0 ? readDigits(host, code, relay, own, signal) : readLink(host, code.trim(), own, signal);
 }
 
-async function readLink(host: Host, link: string, own: Introduction, signal?: AbortSignal): Promise<Met> {
+async function readLink(host: Host, link: string, self: Introduction, signal?: AbortSignal): Promise<Met> {
   const [relay, text] = link.split(CONNECT);
   const code = fromText(text ?? "", 64);
   if (!relay || !code) throw invalid("this is not a link to connect a device", "not a code");
+  const own = await at(host, relay, self, signal);
   const started = checked("invalid", () => reader(code, host.random(32), host.random(32), own));
   const { talk } = await Talk.enter(host, relay, "reader", joinId(code), signal);
   return talk.during(() => greet(talk, started));
 }
 
-async function readDigits(host: Host, code: string, relay: string | undefined, own: Introduction, signal?: AbortSignal) {
+async function readDigits(host: Host, code: string, relay: string | undefined, self: Introduction, signal?: AbortSignal) {
   const digits = parseDigits(code);
   if (!digits) throw invalid("these are not digits to connect a device", "not a code");
   if (!relay) throw invalid("without a relay, digits do not lead anywhere; use the link", "no relay");
+  const own = await at(host, relay, self, signal);
   const started = digitReader(digits.locator + digits.secret, host.random(48), host.random(32), own);
   const { talk } = await Talk.enter(host, relay, "reader", digits.locator, signal);
   return talk.during(async () => {
@@ -299,14 +318,36 @@ export class Met {
 
   /**
    * The user agrees: adds the other device to this one's vault. Gives false if it is on the list and
-   * did not say in time that it has stored its access.
+   * did not say in time that it has stored its access. If the plan is to make a vault, this makes it
+   * where the devices met, with the key from `newDevice`.
    */
-  async give(session: Session): Promise<boolean> {
+  async give(session: Session, delivery?: Bytes): Promise<boolean> {
     const { plan, other } = this;
     if (typeof plan === "string" || !("give" in plan)) throw invalid("there is nothing to give");
     const grant = await this.talk.during(async () => {
       await this.confirm();
-      return this.meeting.grant(await admit(session, other.name, other.deliveryPub, plan.give));
+      if (plan.makes) {
+        try {
+          const { relay } = this.talk;
+          // If only the answer got lost, there is a vault, and the exchange with it completes this.
+          const refused = await this.talk.persist(async () => {
+            try {
+              await (session.isFree ? session.found(relay.origin, this.meeting.own.name, delivery!) : session.sync());
+            } catch (error) {
+              // The next turn can be ten minutes away. Nobody waits that long.
+              if (isRefusal(error, "rate_limited")) return error;
+              throw error;
+            }
+          });
+          if (refused) throw refused;
+        } catch (error) {
+          // The other side need not wait for something that will not come.
+          await this.decline();
+          throw error;
+        }
+      }
+      const admitted = await this.talk.persist(() => admit(session, other.name, other.deliveryPub, plan.give));
+      return this.meeting.grant(admitted);
     });
     // It is on the list now, whatever happens from here on.
     let done = false;
@@ -337,8 +378,8 @@ export class Met {
 }
 
 /** What a device without a vault tells another one, and the key it will be known by. */
-export function newDevice(session: Session, name: string): { delivery: Bytes; own: Introduction } {
+export function newDevice(session: Session, name: string, suited = PERSONAL): { delivery: Bytes; own: Introduction } {
   const delivery = session.random(32);
-  return { delivery, own: { app: session.app, name, deliveryPub: publicKey(delivery), vault: null } };
+  return { delivery, own: { app: session.app, name, deliveryPub: publicKey(delivery), holds: suited } };
 }
 

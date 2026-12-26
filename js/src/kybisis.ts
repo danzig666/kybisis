@@ -1,7 +1,7 @@
 // What an app uses. Everything works at once and without a network. Connecting to other devices is up
 // to the user, and what is here already goes along.
 
-import { Background, page, type Surroundings } from "./background.ts";
+import { Background, isTelevision, page, type Surroundings } from "./background.ts";
 import { compareBytes, toHex, type Bytes } from "./bytes.ts";
 import { decode, encode, type Value } from "./cbor.ts";
 import { EARLIEST_MS } from "./clock.ts";
@@ -36,6 +36,11 @@ export interface Options {
   host?: Host;
   /** Default: a page. */
   surroundings?: Surroundings;
+  /**
+   * Whether anyone in the room can use this device. If two new devices connect, the other one gets to
+   * manage them, unless both are shared. Default: on televisions.
+   */
+  isShared?: boolean;
 }
 
 /** What to tell the user. `messages.ts` has a sentence for each. */
@@ -262,6 +267,7 @@ export class Kybisis {
   readonly session: Session;
   readonly relay: string | undefined;
   readonly deviceName: string;
+  readonly isShared: boolean;
   private readonly around: Surroundings;
   private readonly background: Background;
   private readonly listeners = new Set<{ collection: string; changed: (items: readonly Item[]) => void; last: Items }>();
@@ -282,6 +288,7 @@ export class Kybisis {
     this.session = session;
     this.relay = options.relay?.replace(/\/+$/, "");
     this.deviceName = options.deviceName ?? "";
+    this.isShared = options.isShared ?? isTelevision();
     this.around = options.surroundings ?? page;
     this.background = new Background(session, this.around, (result) => this.heard(result));
     this.vault = this.vaultNow();

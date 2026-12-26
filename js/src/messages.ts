@@ -50,6 +50,7 @@ const en = {
   opening: "One moment…",
   checking: "Looking for the other device…",
   confirmGive: (other: string) => `Let ${other} in?`,
+  confirmMake: (other: string) => `Sync with ${other}, and manage it from here?`,
   confirmTake: (other: string) => `Connect to ${other}?`,
   unnamed: "the other device",
   shares: "Both devices will have everything this app stores, and nothing else.",
@@ -83,6 +84,7 @@ const en = {
     "two vaults": "Both devices are connected already, but not to each other. Disconnect one of them first.",
     "same vault": "These devices are connected already.",
     "setup refused": "This setup link was used already or has expired. Ask for a new one.",
+    "too many": "This sync server has set up many devices from here just now. Try again in ten minutes.",
     failed: "That didn't work.",
   } satisfies Record<Trouble, string>,
 
@@ -176,6 +178,7 @@ const hu: Messages = {
   opening: "Egy pillanat…",
   checking: "A másik eszköz keresése…",
   confirmGive: (other) => `Beengeded ezt: ${other}?`,
+  confirmMake: (other) => `${other}: szinkronizálod, és innen kezeled?`,
   confirmTake: (other) => `Csatlakozol ehhez: ${other}?`,
   unnamed: "a másik eszköz",
   shares: "Mindkét eszközön meglesz minden, amit ez az alkalmazás tárol, más semmi.",
@@ -209,6 +212,7 @@ const hu: Messages = {
     "two vaults": "Mindkét eszköz csatlakoztatva van már, de nem egymáshoz. Előbb válaszd le az egyiket.",
     "same vault": "Ezek az eszközök már össze vannak kötve.",
     "setup refused": "Ezt a beállító hivatkozást már használták, vagy lejárt. Kérj újat.",
+    "too many": "Erről a helyről most sok eszközt állítottak be ezen a kiszolgálón. Próbáld újra tíz perc múlva.",
     failed: "Ez nem sikerült.",
   },
 

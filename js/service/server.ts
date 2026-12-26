@@ -53,18 +53,18 @@ export class Server {
   readonly origin: string;
   private child: ChildProcess | undefined;
 
-  private constructor(port: number) {
+  private constructor(port: number, top: string, storage: string) {
     this.dir = mkdtempSync(join(tmpdir(), "kybisis-"));
     this.origin = `http://127.0.0.1:${port}`;
     writeFileSync(
       join(this.dir, "kybisis.toml"),
-      `origin = "${this.origin}"\nlisten = "127.0.0.1:${port}"\ndata_dir = "data"\ncreate = "key"\n` +
-        `browser_origins = ["*"]\n\n[tls]\nmode = "off"\n\n[storage]\ndefault_vault_mib = 1\n`,
+      `origin = "${this.origin}"\nlisten = "127.0.0.1:${port}"\ndata_dir = "data"\n${top}\n` +
+        `browser_origins = ["*"]\n\n[tls]\nmode = "off"\n\n[storage]\ndefault_vault_mib = 1\n${storage}\n`,
     );
   }
 
-  static async start(): Promise<Server> {
-    const server = new Server(await freePort());
+  static async start(top = 'create = "key"', storage = ""): Promise<Server> {
+    const server = new Server(await freePort(), top, storage);
     await server.resume();
     return server;
   }

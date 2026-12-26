@@ -4,8 +4,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use kybisis_core::connect::{
-    Broken, ConnectCode, DigitReader, Digits, Held, Introduction, Invitation, Meeting, Message,
-    Plan, Reader,
+    Broken, ConnectCode, DigitReader, Digits, Held, Holding, Introduction, Invitation, Meeting,
+    Message, Plan, Reader,
 };
 use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::wire::{Code, Exchange, Join, Open, Place, bytes_from_text, to_text};
@@ -17,6 +17,8 @@ use crate::session::Session;
 /// The relay answers a waiting request at the latest after this many seconds.
 const WAIT_S: u64 = 20;
 const PAUSE: Duration = Duration::from_millis(500);
+/// For the first calls. Nobody has anything to look at before they succeed.
+const PATIENCE: Duration = Duration::from_secs(20);
 /// Longer than the relay takes to allow an address one more attempt.
 const LONG_PAUSE: Duration = Duration::from_secs(5);
 
@@ -26,14 +28,18 @@ pub struct NewDevice {
     app: String,
     name: String,
     delivery: DeliveryKey,
+    suited: u64,
 }
 
 impl NewDevice {
-    pub fn new(app: &str, name: &str) -> NewDevice {
+    /// `suited` tells how well this device can manage others, in case both are new:
+    /// [`kybisis_core::connect::PERSONAL`] or [`kybisis_core::connect::SHARED`].
+    pub fn new(app: &str, name: &str, suited: u64) -> NewDevice {
         NewDevice {
             app: app.to_owned(),
             name: name.to_owned(),
             delivery: DeliveryKey::new(random()),
+            suited,
         }
     }
 
@@ -42,7 +48,7 @@ impl NewDevice {
             app: self.app.clone(),
             name: self.name.clone(),
             delivery_pub: self.delivery.public(),
-            vault: None,
+            holds: Holding::Could(self.suited),
         }
     }
 }
@@ -56,13 +62,27 @@ impl Session {
             app: self.identity.app.clone(),
             name: name.unwrap_or_default(),
             delivery_pub: key,
-            vault: Some(Held {
+            holds: Holding::Vault(Held {
                 vault: self.place.vault,
                 generation: self.place.generation,
                 gives: self.is_admin().then_some(as_admin),
             }),
         }
     }
+}
+
+/// What `own` can really offer at this relay. The vault would be made there.
+fn at(relay: &str, own: Introduction) -> Result<Introduction, Error> {
+    let could = matches!(own.holds, Holding::Could(_));
+    if !could {
+        return Ok(own);
+    }
+    let mut http = Http::new(relay)?;
+    if persist(Instant::now() + PATIENCE, || http.info())?.create == "open" {
+        return Ok(own);
+    }
+    let holds = Holding::Nothing;
+    Ok(Introduction { holds, ..own })
 }
 
 /// One side of an exchange at the relay. The relay forgets it after ten minutes.
@@ -119,7 +139,7 @@ impl Talk {
         body: &[u8],
     ) -> Result<(Talk, Option<String>), Error> {
         let mut http = Http::new(relay)?;
-        let soon = Instant::now() + Duration::from_secs(20);
+        let soon = Instant::now() + PATIENCE;
         let answer = persist(soon, || http.relay(&Method::POST, path, None, Some(body)));
         let exchange = match answer {
             Ok(answer) => Exchange::decode(&answer)?,
@@ -200,6 +220,7 @@ pub struct Display {
 impl Display {
     /// Gets a place at the relay for a new code.
     pub fn new(relay: &str, own: Introduction) -> Result<Display, Error> {
+        let own = at(relay, own)?;
         let invitation = Invitation::new(random(), random());
         let (talk, locator) = Talk::open(relay, invitation.code().join())?;
         let digits = locator.and_then(|locator| Digits::new(&locator, random()));
@@ -269,6 +290,7 @@ pub fn read(link: &str, own: Introduction) -> Result<Met, Error> {
     let (relay, code) = link.trim().split_once("/c#connect=").ok_or_else(bad)?;
     let bytes = bytes_from_text(code).ok_or_else(bad)?;
     let code = ConnectCode::new(bytes.try_into().map_err(|_| bad())?);
+    let own = at(relay, own)?;
     let (reader, first) = Reader::new(&code, own, random(), random())?;
     let talk = Talk::join(relay, Place::Code(code.join()))?;
     greet(talk, reader, &first)
@@ -276,6 +298,7 @@ pub fn read(link: &str, own: Introduction) -> Result<Met, Error> {
 
 /// Connects to the device that shows `digits` and uses the same relay.
 pub fn read_digits(relay: &str, digits: &Digits, own: Introduction) -> Result<Met, Error> {
+    let own = at(relay, own)?;
     let (reader, point) = DigitReader::new(digits, &random());
     let mut talk = Talk::join(relay, Place::Locator(digits.locator().to_owned()))?;
     talk.send(&point)?;
@@ -345,8 +368,56 @@ impl Met {
             return Err(Error::Invalid("there is nothing to give".to_owned()));
         };
         self.confirm()?;
+        self.hand_over(session, is_admin)
+    }
+
+    /// The user agrees, and both devices are new: makes a vault where they met, and adds the other
+    /// device to it. The second value is what [`Met::give`] returns.
+    pub fn found(mut self, path: &Path, device: NewDevice) -> Result<(Session, bool), Error> {
+        if path.exists() {
+            return Err(Error::Local("there is a device already".to_owned()));
+        }
+        if self.plan() != Plan::Found {
+            return Err(Error::Invalid("one of the devices has a vault".to_owned()));
+        }
+        self.confirm()?;
+        let relay = self.talk.http.origin().to_owned();
+        let NewDevice {
+            app,
+            name,
+            delivery,
+            ..
+        } = device;
+        let made = persist(self.talk.until, || {
+            let attempt = if path.exists() {
+                // An earlier attempt got lost, or its answer did.
+                Session::open(path).and_then(|session| session.settle(path))
+            } else {
+                let delivery = DeliveryKey::new(*delivery.expose());
+                Session::found(path, &relay, &app, &name, delivery, None)
+            };
+            match attempt {
+                // The next turn can be ten minutes away. Nobody waits that long.
+                Err(Error::Refused(f)) if f.code == Code::RateLimited => Ok(Err(Error::Refused(f))),
+                other => other.map(Ok),
+            }
+        });
+        let mut session = match made.and_then(|made| made) {
+            Ok(session) => session,
+            Err(error) => {
+                // The other side need not wait for something that will not come.
+                let _ = self.decline();
+                return Err(error);
+            }
+        };
+        let done = self.hand_over(&mut session, false)?;
+        Ok((session, done))
+    }
+
+    fn hand_over(mut self, session: &mut Session, is_admin: bool) -> Result<bool, Error> {
         let other = self.other().clone();
-        let granted = session.admit(&other.name, other.delivery_pub, is_admin)?;
+        let admit = || session.admit(&other.name, other.delivery_pub, is_admin);
+        let granted = persist(self.talk.until, admit).inspect_err(|_| self.talk.end())?;
         // It is on the list now, whatever happens from here on.
         let grant = self.meeting.grant(&granted)?;
         let done = self.talk.send(&grant).is_ok() && matches!(self.receive(), Ok(Message::Done));

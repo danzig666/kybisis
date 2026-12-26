@@ -7,6 +7,7 @@ import { Connecting, type Step } from "../src/connecting.ts";
 import { Kybisis, type Options } from "../src/kybisis.ts";
 import { newRecovery } from "../src/members.ts";
 import type { Host } from "../src/service.ts";
+import { Session } from "../src/session.ts";
 import { webHost } from "../src/web.ts";
 import { Server, storage } from "./server.ts";
 
@@ -212,4 +213,43 @@ test("without a relay, links still work", async () => {
   await b.step("code", (s) => s.trouble === "no relay");
   void b.flow.enter((await a.code()).link);
   await agree(a, b);
+});
+
+test("two new devices make a vault, if the service lets them", async () => {
+  servers.push((server = await Server.start('create = "open"', "open_vaults = 4")));
+  const pair = async (shown: boolean, typed: boolean) => {
+    const [a, b] = [await open("a", { isShared: shown }), await open("b", { isShared: typed })];
+    await put(a, "1");
+    await put(b, "2");
+    a.flow.start();
+    void b.flow.enter((await a.code()).digits!);
+    return [a, b] as const;
+  };
+  for (const [shown, typed, makes] of [[true, true, 1], [false, true, 0], [true, false, 1]] as const) {
+    const sides = await pair(shown, typed);
+    const steps = [await sides[0].step("confirm"), await sides[1].step("confirm")];
+    assert.deepEqual(steps.map((s) => s.direction), makes ? ["take", "give"] : ["give", "take"]);
+    await agree(...sides);
+    // The maker is done before the other one has sent what it brought. Without a page it does not
+    // wait for news.
+    for (const side of [sides[1 - makes]!, sides[makes]!]) {
+      await side.sync.sync();
+      assert.equal(ids(side), "1,2");
+    }
+    assert.deepEqual(sides.map((s) => s.sync.status.isAdmin), makes ? [false, true] : [true, false]);
+  }
+  const [a, b] = await pair(false, false);
+  await a.step("confirm");
+  assert.equal((await b.step("confirm")).makes, true);
+  // Someone else takes the last place meanwhile.
+  const other = await Session.open(webHost, storage()(), "test");
+  await other.found(server.origin, "x", other.random(32));
+  await Promise.all([a.flow.confirm(), b.flow.confirm()]);
+  assert.equal((await b.step("failed")).trouble, "no vault");
+  await a.step("code", (s) => s.trouble === "declined");
+  for (const side of [a, b]) assert.equal(side.sync.status.state, "local");
+  assert.deepEqual([ids(a), ids(b)], ["1", "2"]);
+  // From now on the service says so before anyone compares anything.
+  const [c, d] = await pair(false, false);
+  for (const side of [c, d]) assert.equal((await side.step("failed")).trouble, "no vault");
 });

@@ -144,16 +144,108 @@ test("closing the screen ends the wait at once", async () => {
   await assert.rejects(read(webHost, shown.link, undefined, own), refusal(/expired/));
 });
 
-test("a connection that keeps failing does not stop it", async () => {
+test("a connection that keeps failing does not stop it", async (t) => {
+  // The relay limits how many attempts one address may make, so this one is not shared.
+  const own = await Server.start();
+  t.after(() => own.stop());
   const host = new Flaky();
-  const [a, b] = [await server.create("a"), await local()];
+  const [a, b] = [await own.create("a"), await local()];
   host.lose = (n) => (n % 3 === 0 ? "before" : n % 4 === 0 ? "after" : undefined);
-  const { delivery, own } = newDevice(b, "b");
-  const shown = await show(host, server.origin, a.introduce(false));
-  const [giving, taking] = await Promise.all([shown.wait(), read(host, shown.digits!, server.origin, own)]);
+  const { delivery, own: self } = newDevice(b, "b");
+  const shown = await show(host, own.origin, a.introduce(false));
+  const [giving, taking] = await Promise.all([shown.wait(), read(host, shown.digits!, own.origin, self)]);
   assert.equal(await agree(a, giving, b, delivery, taking), true);
   assert.equal(await b.sync(), "current");
   assert.ok(host.lost > 5);
+});
+
+test("two new devices make one vault over a connection that keeps failing", async () => {
+  const open = await Server.start('create = "open"');
+  try {
+    // At the same time, because most of this is waiting before the next attempt.
+    await Promise.all([0, 1, 2, 3].map(async (phase) => {
+      const host = new Flaky();
+      host.lose = (n) => ((n + phase) % 3 === 0 ? "before" : (n + phase) % 4 === 0 ? "after" : undefined);
+      const [a, b] = [await local(), await local(host)];
+      const [taker, maker] = [newDevice(a, "a"), newDevice(b, "b")];
+      const shown = await show(webHost, open.origin, taker.own);
+      const [taking, making] = await Promise.all([shown.wait(), read(host, shown.link, undefined, maker.own)]);
+      assert.deepEqual(making.plan, { give: false, makes: true });
+      const [done] = await Promise.all([making.give(b, maker.delivery), taking.take(a, taker.delivery, true)]);
+      assert.equal(done, true);
+      assert.ok(host.lost > 5);
+      assert.equal(await a.sync(), "current");
+      assert.deepEqual([names(a).sort(), a.device.place.isAdmin, b.device.place.isAdmin], [["a", "b"], false, true]);
+    }));
+  } finally {
+    await open.stop();
+  }
+});
+
+test("a vault that the service refuses only at the second attempt leaves nothing behind", async (t) => {
+  const own = await Server.start('create = "open"', "open_vaults = 1");
+  t.after(() => own.stop());
+  let attempts = 0;
+  const host: Host = {
+    ...webHost,
+    async request(request) {
+      if (request.method === "POST" && request.url.includes("/v1/vaults/") && attempts++ === 0) {
+        // Someone else takes the last place meanwhile.
+        const other = await local();
+        await other.found(own.origin, "x", other.random(32));
+        throw new Error("the connection failed");
+      }
+      return webHost.request(request);
+    },
+  };
+  const [a, b] = [await local(), await local(host)];
+  await put(b, "1", "mine");
+  const [taker, maker] = [newDevice(a, "a"), newDevice(b, "b")];
+  const shown = await show(webHost, own.origin, taker.own);
+  const [taking, making] = await Promise.all([shown.wait(), read(host, shown.link, undefined, maker.own)]);
+  const [made, taken] = await Promise.allSettled([
+    making.give(b, maker.delivery),
+    taking.take(a, taker.delivery, true),
+  ]);
+  assert.equal(attempts, 2);
+  assert.equal((made as PromiseRejectedResult).reason.failure.code, "not_allowed");
+  assert.equal((taken as PromiseRejectedResult).reason.reason, "declined");
+  assert.ok(a.isFree && b.isFree);
+  assert.equal(text(b, "1"), "mine");
+});
+
+test("an address that made many vaults is told at once, as often as it tries", async (t) => {
+  const own = await Server.start('create = "open"');
+  t.after(() => own.stop());
+  for (let n = 0; n < 9; n++) {
+    const session = await local();
+    await session.found(own.origin, "x", session.random(32));
+  }
+  // The answer to the last one gets lost. Its keys must not, and asking again must work: this
+  // device would otherwise take the refusal to mean that there is no vault.
+  const host = new Flaky();
+  let answers = 0;
+  host.lose = (_, method, path) =>
+    method === "POST" && path.startsWith("/v1/vaults/") && answers++ === 0 ? "after" : undefined;
+  const last = await local(host);
+  await assert.rejects(last.found(own.origin, "x", last.random(32)), { problem: "offline" });
+  assert.equal(last.isFree, false);
+  assert.equal(await last.sync(), "current");
+  assert.equal(answers, 2);
+  const [a, b] = [await local(), await local()];
+  for (const attempt of [1, 2]) {
+    const [taker, maker] = [newDevice(a, "a"), newDevice(b, "b")];
+    const shown = await show(webHost, own.origin, taker.own);
+    const [taking, making] = await Promise.all([shown.wait(), read(webHost, shown.link, undefined, maker.own)]);
+    const start = performance.now();
+    const [made] = await Promise.allSettled([
+      making.give(b, maker.delivery),
+      taking.take(a, taker.delivery, true),
+    ]);
+    assert.equal((made as PromiseRejectedResult).reason.failure.code, "rate_limited", `attempt ${attempt}`);
+    assert.ok(performance.now() - start < 4000);
+    assert.ok(a.isFree && b.isFree);
+  }
 });
 
 test("each implementation imports what the other exports", async () => {

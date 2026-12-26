@@ -71,7 +71,7 @@ repeat and alter requests, and restore a backup.
 
 **Not tested:** power loss (only the death of the process), a full disk (only a simulated lack of
 space), many vaults or devices at once, certificate renewal, Cloudflare Tunnel, and any Linux other
-than Ubuntu 24.04. **Not built:** limits per address (except for connecting) or per vault, compression, removing a vault, a
+than Ubuntu 24.04. **Not built:** limits per address (except for connecting and for new vaults without a link) or per vault, compression, removing a vault, a
 container image and the Home Assistant app.
 
 ## 0.3
@@ -82,7 +82,7 @@ container image and the Home Assistant app.
 | Repair of a vault the service has lost | Done |
 | Device panel | The list and the operations are there, as `kybisis-client devices` and `remove`. **Open:** a panel. It comes with the first app. |
 | Connecting by QR code | Done in the service and the command line, in either direction: [`connect.rs`](../crates/server/tests/connect.rs). The [exchange](../spec/PROTOCOL.md#14-connecting-devices) has fixtures, checked in Rust and TypeScript. **Open:** a review by someone else, and a camera or screen in an app. |
-| Connecting by digits | Done in the service and the command line, with SPAKE2 on [P-256](plan-review.md#1-there-are-no-official-test-vectors-for-spake2-on-edwards25519). The four examples of RFC 9382 and own fixtures are checked in Rust and TypeScript. **Open:** a review by someone else, a digit pad in an app, and two TVs that create a vault while they connect. |
+| Connecting by digits | Done in the service and the command line, with SPAKE2 on [P-256](plan-review.md#1-there-are-no-official-test-vectors-for-spake2-on-edwards25519). The four examples of RFC 9382 and own fixtures are checked in Rust and TypeScript. **Open:** a review by someone else, and a digit pad in an app. |
 | Recovery sheet | Done in the service and the command line: [`recovery.rs`](../crates/server/tests/recovery.rs). The [formats](../spec/PROTOCOL.md#15-recovery-sheet) have fixtures, checked in Rust and TypeScript. **Open:** a review by someone else, and a sheet to print from an app. |
 | Portable export | Done in the command line: [`archive.rs`](../crates/server/tests/archive.rs). The [content](../spec/PROTOCOL.md#16-exported-files) has fixtures. The Rust client opens a file from the age format's JavaScript library. **Open:** the same in an app. An import of 20,000 records takes 2 seconds on a PC, but the time grows with the square of the number. |
 | Two computers and an offline third device pass the lifecycle, `create = "closed"` and restore tests | Done as far as removal goes, with separate programs' state on one computer: [`devices.rs`](../crates/server/tests/devices.rs). **Open:** on separate computers. |
@@ -99,7 +99,7 @@ answers, also for the notes and repairs.
 | TypeScript SDK | Done: [what an app calls](apps.md), storage in IndexedDB and in userscript managers, connecting by QR code, link, digits or recovery sheet, undo, export and import. [Tests](../js/service) with the real server cover sharing a vault with the Rust client, editing before connecting, lost requests and answers, several tabs, a full vault, removing devices and restored services. They run on both kinds of storage. |
 | Web UI | Done: a [panel](../js/src/panel.ts) in English and Hungarian for pointers, keyboards, screen readers and remote controls. [Tests](../js/browser) use it in Chrome, under a strict content security policy, with the library functions that Chromium 68 lacks removed, with a simulated camera, and as a userscript with a stand-in for its manager. **Open:** people who try it. |
 | A private relay works without a shared service | Done: the web client uses the relay of the server it is told, and connects by link without any. |
-| Two devices without a vault make one while connecting | **Open.** One of them first needs a setup link from the server. |
+| Two devices without a vault make one while connecting | Done where the server has `create = "open"`, in the command line and the web client. Elsewhere one of them first needs a setup link from the server. **Open:** when a phone or computer joins a television's vault later, the offer to let it manage the vault instead. |
 
 ## Measurements
 

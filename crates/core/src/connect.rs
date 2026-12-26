@@ -76,20 +76,37 @@ pub struct Held {
     pub gives: Option<bool>,
 }
 
+/// What a device brings along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holding {
+    /// No vault, and no service that would let this device make one without asking.
+    Nothing,
+    /// It could make a vault. If both could, the one with the higher number does, because that device
+    /// manages the others from then on. See [`SHARED`] and [`PERSONAL`].
+    Could(u64),
+    Vault(Held),
+}
+
+/// A television or another device that anyone in the room can use.
+pub const SHARED: u64 = 1;
+/// A phone or a computer.
+pub const PERSONAL: u64 = 2;
+
 /// What a device says about itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Introduction {
     pub app: String,
     pub name: String,
     pub delivery_pub: [u8; 32],
-    pub vault: Option<Held>,
+    pub holds: Holding,
 }
 
 impl Introduction {
     fn to_value(&self) -> Result<Value, Error> {
-        let vault = match &self.vault {
-            None => Value::Null,
-            Some(held) => Value::Array(vec![
+        let holds = match &self.holds {
+            Holding::Nothing => Value::Null,
+            Holding::Could(suited) => Value::uint(*suited)?,
+            Holding::Vault(held) => Value::Array(vec![
                 Value::bytes(held.vault.0),
                 Value::uint(held.generation)?,
                 held.gives.map_or(Value::Null, Value::Bool),
@@ -99,21 +116,22 @@ impl Introduction {
             Value::text(&self.app),
             Value::text(&self.name),
             Value::bytes(self.delivery_pub),
-            vault,
+            holds,
         ]))
     }
 
     fn from_value(value: &Value) -> Result<Introduction, Error> {
-        let [app, name, key, vault] = value.as_array()? else {
+        let [app, name, key, holds] = value.as_array()? else {
             return Err(Error::Shape("an introduction has four parts"));
         };
-        let vault = match vault {
-            Value::Null => None,
+        let holds = match holds {
+            Value::Null => Holding::Nothing,
+            Value::Int(_) => Holding::Could(holds.as_uint()?),
             held => {
                 let [vault, generation, gives] = held.as_array()? else {
                     return Err(Error::Shape("a vault has three parts"));
                 };
-                Some(Held {
+                Holding::Vault(Held {
                     vault: VaultId(vault.as_fixed()?),
                     generation: generation.as_uint()?,
                     gives: match gives {
@@ -128,7 +146,7 @@ impl Introduction {
             app: app.as_text()?.to_owned(),
             name: name.as_text()?.to_owned(),
             delivery_pub: key.as_fixed()?,
-            vault,
+            holds,
         })
     }
 }
@@ -138,10 +156,12 @@ impl Introduction {
 pub enum Plan {
     /// This device gives access, `true` for the administrator role.
     Give(bool),
+    /// This device makes a vault first, manages it, and lets the other one read and change it.
+    Found,
     /// This device receives access.
     Take(bool),
     DifferentApps,
-    /// Neither has one to share.
+    /// Neither has one to share or could make one.
     NoVault,
     TwoVaults,
     SameVault,
@@ -149,16 +169,22 @@ pub enum Plan {
     NoAdministrator,
 }
 
-pub fn plan(own: &Introduction, other: &Introduction) -> Plan {
+/// `reads` tells whether this device is the reader. Of two that are equally suited, that one makes
+/// the vault: someone is using it right now.
+pub fn plan(own: &Introduction, other: &Introduction, reads: bool) -> Plan {
     if own.app != other.app {
         return Plan::DifferentApps;
     }
-    match (&own.vault, &other.vault) {
-        (None, None) => Plan::NoVault,
-        (Some(a), Some(b)) if a.vault == b.vault => Plan::SameVault,
-        (Some(_), Some(_)) => Plan::TwoVaults,
-        (Some(held), None) => held.gives.map_or(Plan::NoAdministrator, Plan::Give),
-        (None, Some(held)) => held.gives.map_or(Plan::NoAdministrator, Plan::Take),
+    match (own.holds, other.holds) {
+        (Holding::Vault(a), Holding::Vault(b)) if a.vault == b.vault => Plan::SameVault,
+        (Holding::Vault(_), Holding::Vault(_)) => Plan::TwoVaults,
+        (Holding::Vault(held), _) => held.gives.map_or(Plan::NoAdministrator, Plan::Give),
+        (_, Holding::Vault(held)) => held.gives.map_or(Plan::NoAdministrator, Plan::Take),
+        (Holding::Nothing, Holding::Nothing) => Plan::NoVault,
+        (Holding::Could(_), Holding::Nothing) => Plan::Found,
+        (Holding::Nothing, Holding::Could(_)) => Plan::Take(false),
+        (Holding::Could(a), Holding::Could(b)) if (a, reads) > (b, !reads) => Plan::Found,
+        (Holding::Could(_), Holding::Could(_)) => Plan::Take(false),
     }
 }
 
@@ -622,6 +648,7 @@ impl Answered {
         Ok(Meeting::new(
             self.own,
             self.other,
+            false,
             value,
             self.lines.display,
             self.lines.reader,
@@ -693,6 +720,7 @@ impl Reader {
         let meeting = Meeting::new(
             self.own,
             other,
+            true,
             value,
             self.lines.reader,
             self.lines.display,
@@ -705,6 +733,7 @@ impl Reader {
 pub struct Meeting {
     own: Introduction,
     other: Introduction,
+    reads: bool,
     value: u32,
     outgoing: Line,
     incoming: Line,
@@ -721,6 +750,7 @@ impl Meeting {
     fn new(
         own: Introduction,
         other: Introduction,
+        reads: bool,
         value: u32,
         outgoing: Line,
         incoming: Line,
@@ -728,6 +758,7 @@ impl Meeting {
         Meeting {
             own,
             other,
+            reads,
             value,
             outgoing,
             incoming,
@@ -740,7 +771,7 @@ impl Meeting {
     }
 
     pub fn plan(&self) -> Plan {
-        plan(&self.own, &self.other)
+        plan(&self.own, &self.other, self.reads)
     }
 
     /// Six digits. The user has to see that both devices show the same.
@@ -762,7 +793,12 @@ impl Meeting {
         if self.confirmed != [true; 2] {
             return Err(Broken::NotConfirmed);
         }
-        if self.plan() != Plan::Give(granted.access.is_admin) {
+        let agreed = match self.plan() {
+            Plan::Give(is_admin) => is_admin == granted.access.is_admin,
+            Plan::Found => !granted.access.is_admin,
+            _ => false,
+        };
+        if !agreed {
             return Err(Broken::Unexpected);
         }
         self.outgoing.seal(vec![
@@ -829,17 +865,17 @@ impl Meeting {
 mod tests {
     use super::*;
 
-    fn device(name: &str, vault: Option<Held>) -> Introduction {
+    fn device(name: &str, holds: Holding) -> Introduction {
         Introduction {
             app: "org.example.notes".to_owned(),
             name: name.to_owned(),
             delivery_pub: [name.len() as u8; 32],
-            vault,
+            holds,
         }
     }
 
-    fn held(gives: Option<bool>) -> Option<Held> {
-        Some(Held {
+    fn held(gives: Option<bool>) -> Holding {
+        Holding::Vault(Held {
             vault: VaultId([7; 16]),
             generation: 3,
             gives,
@@ -872,8 +908,11 @@ mod tests {
     fn access_goes_to_the_side_without_a_vault() {
         for is_admin in [false, true] {
             for display_gives in [false, true] {
-                let mut sides = [device("TV", None), device("Laptop", None)];
-                sides[usize::from(!display_gives)].vault = held(Some(is_admin));
+                let mut sides = [
+                    device("TV", Holding::Nothing),
+                    device("Laptop", Holding::Nothing),
+                ];
+                sides[usize::from(!display_gives)].holds = held(Some(is_admin));
                 let [display, reader] = sides;
                 let (display, reader) = meet(display, reader);
                 assert_eq!(display.value(), reader.value());
@@ -903,7 +942,10 @@ mod tests {
 
     #[test]
     fn access_is_not_taken_before_this_user_agrees() {
-        let (mut giver, mut taker) = meet(device("a", held(Some(false))), device("bb", None));
+        let (mut giver, mut taker) = meet(
+            device("a", held(Some(false))),
+            device("bb", Holding::Nothing),
+        );
         let yes = giver.confirm().unwrap();
         taker.receive(&yes).unwrap();
         // A changed program on the other side skips its own check.
@@ -915,20 +957,60 @@ mod tests {
     #[test]
     fn combinations_that_cannot_work_are_named() {
         let (none, member, admin) = (
-            device("a", None),
+            device("a", Holding::Nothing),
             device("b", held(None)),
             device("c", held(Some(false))),
         );
-        let mut elsewhere = admin.clone();
-        elsewhere.vault.as_mut().unwrap().vault = VaultId([6; 16]);
+        let elsewhere = device(
+            "d",
+            Holding::Vault(Held {
+                vault: VaultId([6; 16]),
+                generation: 3,
+                gives: Some(false),
+            }),
+        );
+        let could = device("e", Holding::Could(PERSONAL));
         let mut other_app = none.clone();
         other_app.app = "org.example.tasks".to_owned();
-        assert_eq!(plan(&none, &none), Plan::NoVault);
-        assert_eq!(plan(&none, &member), Plan::NoAdministrator);
-        assert_eq!(plan(&member, &none), Plan::NoAdministrator);
-        assert_eq!(plan(&member, &admin), Plan::SameVault);
-        assert_eq!(plan(&elsewhere, &admin), Plan::TwoVaults);
-        assert_eq!(plan(&other_app, &admin), Plan::DifferentApps);
+        assert_eq!(plan(&none, &none, true), Plan::NoVault);
+        assert_eq!(plan(&none, &member, true), Plan::NoAdministrator);
+        assert_eq!(plan(&member, &none, true), Plan::NoAdministrator);
+        assert_eq!(plan(&member, &admin, true), Plan::SameVault);
+        assert_eq!(plan(&elsewhere, &admin, true), Plan::TwoVaults);
+        assert_eq!(plan(&other_app, &admin, true), Plan::DifferentApps);
+        // Whoever has one does not make another.
+        assert_eq!(plan(&could, &member, true), Plan::NoAdministrator);
+        assert_eq!(plan(&could, &admin, true), Plan::Take(false));
+        assert_eq!(plan(&admin, &could, true), Plan::Give(false));
+    }
+
+    #[test]
+    fn exactly_one_of_two_new_devices_makes_the_vault() {
+        let holdings = [
+            Holding::Nothing,
+            Holding::Could(SHARED),
+            Holding::Could(PERSONAL),
+        ];
+        for (d, display) in holdings.into_iter().enumerate() {
+            for (r, reader) in holdings.into_iter().enumerate() {
+                let (display, reader) = meet(device("TV", display), device("Phone", reader));
+                let plans = (display.plan(), reader.plan());
+                let expected = match (d, r) {
+                    (0, 0) => (Plan::NoVault, Plan::NoVault),
+                    _ if d > r => (Plan::Found, Plan::Take(false)),
+                    _ => (Plan::Take(false), Plan::Found),
+                };
+                assert_eq!(plans, expected, "{d} {r}");
+            }
+        }
+        let could = Holding::Could(SHARED);
+        let (mut taker, mut maker) = meet(device("TV", could), device("TV 2", could));
+        let yes = [taker.confirm().unwrap(), maker.confirm().unwrap()];
+        maker.receive(&yes[0]).unwrap();
+        taker.receive(&yes[1]).unwrap();
+        assert_eq!(maker.grant(&granted(true)), Err(Broken::Unexpected));
+        let grant = maker.grant(&granted(false)).unwrap();
+        assert_eq!(taker.receive(&grant), Ok(Message::Grant(granted(false))));
     }
 
     #[test]
@@ -936,7 +1018,7 @@ mod tests {
         let invitation = Invitation::new([1; 32], [2; 32]);
         let mut guess = invitation.code().clone();
         guess.0[..32].fill(0);
-        let own = device("relay", None);
+        let own = device("relay", Holding::Nothing);
         let (_, first) = Reader::new(&guess, own.clone(), [3; 32], [4; 32]).unwrap();
         let result = invitation.answer(&first, own, [5; 32]);
         assert!(matches!(result, Err(Broken::Forged)));
@@ -947,8 +1029,10 @@ mod tests {
     fn someone_who_saw_the_code_cannot_answer_the_real_reader() {
         let invitation = Invitation::new([1; 32], [2; 32]);
         let code = invitation.code().clone();
-        let (reader, _first) = Reader::new(&code, device("real", None), [3; 32], [4; 32]).unwrap();
-        let (_, forged) = Reader::new(&code, device("thief", None), [6; 32], [7; 32]).unwrap();
+        let (reader, _first) =
+            Reader::new(&code, device("real", Holding::Nothing), [3; 32], [4; 32]).unwrap();
+        let (_, forged) =
+            Reader::new(&code, device("thief", Holding::Nothing), [6; 32], [7; 32]).unwrap();
         let own = device("TV", held(Some(false)));
         let (_, reply) = invitation.answer(&forged, own, [5; 32]).unwrap();
         assert!(matches!(reader.meet(&reply), Err(Broken::Forged)));
@@ -965,7 +1049,10 @@ mod tests {
             };
             let real = Invitation::new(fresh(1), fresh(2));
             let theirs = Invitation::new(fresh(3), fresh(4));
-            let (tv, laptop) = (device("TV", None), device("Laptop", None));
+            let (tv, laptop) = (
+                device("TV", Holding::Nothing),
+                device("Laptop", Holding::Nothing),
+            );
             let their_code = theirs.code().clone();
             let (reader, first) =
                 Reader::new(&their_code, laptop.clone(), fresh(5), fresh(6)).unwrap();
@@ -987,7 +1074,7 @@ mod tests {
     fn a_nonce_other_than_the_promised_one_is_refused() {
         let invitation = Invitation::new([1; 32], [2; 32]);
         let code = invitation.code().clone();
-        let own = device("a", None);
+        let own = device("a", Holding::Nothing);
         let (mut reader, first) = Reader::new(&code, own.clone(), [3; 32], [4; 32]).unwrap();
         let (answered, reply) = invitation.answer(&first, own, [5; 32]).unwrap();
         reader.nonce = [6; 32];
@@ -997,7 +1084,10 @@ mod tests {
 
     #[test]
     fn altered_repeated_and_swapped_messages_are_refused() {
-        let (mut a, mut b) = meet(device("a", held(Some(false))), device("bb", None));
+        let (mut a, mut b) = meet(
+            device("a", held(Some(false))),
+            device("bb", Holding::Nothing),
+        );
         let yes = a.confirm().unwrap();
         for n in 0..yes.len() {
             let mut altered = yes.clone();
@@ -1028,7 +1118,7 @@ mod tests {
         let (reader, proof) = reader.prove(&answer)?;
         let (display, proof) = display.check(&proof)?;
         let reader = reader.check(&proof)?;
-        let (reader, hello) = reader.introduce(device("Laptop", None), [5; 32])?;
+        let (reader, hello) = reader.introduce(device("Laptop", Holding::Nothing), [5; 32])?;
         let own = device("TV", held(Some(false)));
         let (display, reply) = display.answer(&hello, own, [6; 32])?;
         let (reader, open) = reader.meet(&reply)?;
@@ -1096,8 +1186,12 @@ mod tests {
             let (reader, proof) = reader.prove(&answer).unwrap();
             let (display, proof) = display.check(&proof).unwrap();
             let reader = reader.check(&proof).unwrap();
-            let (reader, hello) = reader.introduce(device("a", None), nonce).unwrap();
-            let (display, reply) = display.answer(&hello, device("b", None), [6; 32]).unwrap();
+            let (reader, hello) = reader
+                .introduce(device("a", Holding::Nothing), nonce)
+                .unwrap();
+            let (display, reply) = display
+                .answer(&hello, device("b", Holding::Nothing), [6; 32])
+                .unwrap();
             let (reader, open) = reader.meet(&reply).unwrap();
             assert_eq!(display.meet(&open).unwrap().value(), reader.value());
             reader.value()
@@ -1113,7 +1207,7 @@ mod tests {
         assert!(!plain.was_typed(&point), "it shows no digits");
         assert!(plain.exchange(&point, &[4; 48]).is_err());
         let both = || Invitation::new([1; 32], [2; 32]).with_digits(digits.clone());
-        let own = || device("a", None);
+        let own = || device("a", Holding::Nothing);
         assert!(both().answer(&point, own(), [5; 32]).is_err());
         let shortest = Introduction {
             app: String::new(),

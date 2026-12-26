@@ -115,6 +115,8 @@ pub struct Limits {
     pub tail_entries: u64,
     /// Reserved by all unfinished uploads together.
     pub staging_pool: u64,
+    /// Nobody needs a link to create a vault while there are fewer than this.
+    pub open_vaults: u64,
 }
 
 pub fn cursor(seq: u64, tag: [u8; 8]) -> Cursor {
@@ -415,15 +417,35 @@ pub fn create(
     }
     check_size(&request.roster, MAX_ROSTER as u64)?;
     check_new(db, limits, id, request)?;
-    let token = request.authorization.ok_or(Code::NotAllowed)?;
-    let used = db.execute(
-        "DELETE FROM authorizations WHERE token_digest = ? AND expires_at > ?",
-        params![token_digest(token), now],
-    )?;
-    if used == 0 {
+    let allowed = match request.authorization {
+        Some(token) => {
+            let used = db.execute(
+                "DELETE FROM authorizations WHERE token_digest = ? AND expires_at > ?",
+                params![token_digest(token), now],
+            )?;
+            used > 0
+        }
+        None => has_room(db, limits)?,
+    };
+    if !allowed {
         return Err(Code::NotAllowed.into());
     }
     insert(db, limits, id, request, &Origin::default())
+}
+
+/// Whether a vault can be created without a link.
+pub fn has_room(db: &Connection, limits: &Limits) -> Result<bool> {
+    if limits.open_vaults == 0 {
+        return Ok(false);
+    }
+    let sql = "SELECT COUNT(*) FROM vaults WHERE state = 'active'";
+    let vaults: u64 = db.query_row(sql, [], |r| r.get(0))?;
+    Ok(vaults < limits.open_vaults)
+}
+
+pub fn exists(db: &Connection, id: VaultId) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM vaults WHERE id = ?)";
+    Ok(db.query_row(sql, [id.0], |r| r.get(0))?)
 }
 
 fn create_digest(request: &Create) -> [u8; 32] {
