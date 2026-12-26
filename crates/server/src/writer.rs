@@ -15,6 +15,7 @@ use kybisis_core::wire::Code;
 use rusqlite::Connection;
 use tokio::sync::oneshot;
 
+use crate::config::Creation;
 use crate::store::{self, Limits, StoreError};
 
 const QUEUE: usize = 1024;
@@ -27,10 +28,10 @@ pub struct Live {
     pub limits: Limits,
     /// Free space on the disk that only compaction may still use, down to half of it.
     pub disk_reserve: u64,
-    /// Whether setup links work. There is no way to create a vault without one.
-    pub create: bool,
+    pub create: Creation,
     /// Web origins that may read responses, or `*`.
     pub browser_origins: Vec<String>,
+    pub log_requests: bool,
 }
 
 /// The current settings, shared by everyone. Only the writer replaces them, between writes.
@@ -192,11 +193,12 @@ fn run(db: Connection, jobs: &Receiver<Job>, shared: &Shared, free: &FreeSpace, 
         {
             shared.set(live);
         }
-        for finish in finishes {
-            finish(failed);
-        }
+        // Waiting readers first, so an answered write is one that was announced.
         if failed.is_none() && cell.changed != Changed::default() {
             notify(cell.changed);
+        }
+        for finish in finishes {
+            finish(failed);
         }
     }
 }

@@ -9,6 +9,7 @@ use kybisis_core::pages::{PageKind, page_digest, pages_root};
 use kybisis_core::quota::MIB;
 use kybisis_core::sync::Cursor;
 use kybisis_core::wire::{Append, Code, Commit, Create, Page, Upload};
+use kybisis_server::config::Creation;
 use kybisis_server::store::{self, Identity, Limits, PIN_MS, StoreError};
 use kybisis_server::writer::{Changed, Live, Shared, Writer};
 use rusqlite::Connection;
@@ -486,8 +487,9 @@ fn service() -> Service {
     let shared = Shared::new(Live {
         limits: LIMITS,
         disk_reserve: 10 * MIB,
-        create: true,
+        create: Creation::Key,
         browser_origins: Vec::new(),
+        log_requests: false,
     });
     let news = Arc::new(Mutex::new(Vec::new()));
     let free = Arc::new(AtomicU64::new(1 << 40));
