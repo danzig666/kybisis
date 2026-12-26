@@ -27,7 +27,9 @@ use crate::store::{self, Identity, StoreError};
 use crate::tls::{ACME_ALPN, Acme, Certificates, server_config};
 use crate::writer::{Shared, Writer};
 
-const HANDSHAKE_TIME: Duration = Duration::from_secs(10);
+/// Includes the wait for the processor. When very many devices come back at once, that is most of it, and
+/// giving up would waste what was done already.
+const HANDSHAKE_TIME: Duration = Duration::from_secs(60);
 /// Longer than the longest wait, so a client that polls keeps its connection.
 const IDLE_TIME: Duration = Duration::from_secs(75);
 const DRAIN_TIME: Duration = Duration::from_secs(10);

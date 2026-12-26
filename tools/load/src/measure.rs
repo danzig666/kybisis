@@ -98,6 +98,8 @@ struct Process {
     memory: u64,
     /// In hundredths of a second.
     processor: u64,
+    /// Bytes that came from the disk and not from the system's cache.
+    disk: Option<u64>,
 }
 
 fn process(id: u32) -> Option<Process> {
@@ -108,7 +110,10 @@ fn process(id: u32) -> Option<Process> {
     // The name before this can have spaces in it.
     let fields: Vec<_> = stat.rsplit_once(')')?.1.split_whitespace().collect();
     let ticks = |n: usize| fields.get(n)?.parse::<u64>().ok();
+    let io = std::fs::read_to_string(format!("/proc/{id}/io")).unwrap_or_default();
+    let disk = io.lines().find_map(|l| l.strip_prefix("read_bytes: "));
     Some(Process {
+        disk: disk.and_then(|n| n.parse().ok()),
         memory: kib * 1024,
         processor: ticks(11)? + ticks(12)?,
     })
@@ -172,10 +177,15 @@ impl Watch {
             }
             _ => "not measured".to_owned(),
         };
+        let disk = |n: Option<Process>| n.and_then(|p| p.disk);
+        let read = match (disk(self.before[0]), disk(now[0])) {
+            (Some(a), Some(b)) => mib(b.saturating_sub(a)),
+            _ => "not measured".to_owned(),
+        };
         let peaks = self.peaks.lock().expect("nobody panics holding it");
         format!(
-            "\nServer: {} processor cores on average, {} of memory at most, write-ahead log up to {}. \
-             The load itself took {} cores.\n",
+            "\nServer: {} processor cores on average, {} of memory at most, write-ahead log up to {}, \
+             {read} read from the disk. The load itself took {} cores.\n",
             cores(0),
             peaks.memory.map_or("not measured".to_owned(), mib),
             mib(peaks.log),

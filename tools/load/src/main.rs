@@ -61,6 +61,9 @@ struct Options {
     /// Devices in each second that connect anew, ask for news once and leave, while many wait
     #[arg(long, default_value_t = 500)]
     checks: u64,
+    /// Leave out everything but the devices that wait
+    #[arg(long)]
+    only_waiting: bool,
     /// HTTPS, as devices use it
     #[arg(long)]
     tls: bool,
@@ -652,6 +655,30 @@ async fn run(options: &Options, report: &mut String) -> Result<(), Failure> {
         vaults: options.vaults,
         heads: Mutex::default(),
     });
+    if !options.only_waiting {
+        everything(&world, options, &database, report).await?;
+    }
+    for count in &options.waiters {
+        if *count >= options.vaults - Vault::how_many_large(options.vaults) {
+            return Err("more waiting devices than vaults".into());
+        }
+        crowd(&world, options, &database, *count, report).await?;
+    }
+    writeln!(
+        report,
+        "\nDatabase after all this: {}.",
+        mib(std::fs::metadata(&database)?.len())
+    )?;
+    Ok(())
+}
+
+/// What devices do that do not wait for each other, and housekeeping.
+async fn everything(
+    world: &Arc<World>,
+    options: &Options,
+    database: &Path,
+    report: &mut String,
+) -> Result<(), Failure> {
     let begun = Instant::now();
     let running = Server::start(options, &world.network).await?;
     let server = running.0.id();
@@ -668,9 +695,9 @@ async fn run(options: &Options, report: &mut String) -> Result<(), Failure> {
     )?;
     let time = Some(Duration::from_secs(options.seconds));
     let of = options.busy;
-    let watch = Watch::begin(server, &database);
+    let watch = Watch::begin(server, database);
     let mut times = busy(
-        &world,
+        world,
         options,
         of,
         move |world, mut at, n, until| async move {
@@ -689,21 +716,21 @@ async fn run(options: &Options, report: &mut String) -> Result<(), Failure> {
     report.push_str(&times.row("Is there anything new? No", time));
     report.push_str(&watch.end());
 
-    let watch = Watch::begin(server, &database);
-    let mut times = appends(&world, options).await?;
+    let watch = Watch::begin(server, database);
+    let mut times = appends(world, options).await?;
     report.push('\n');
     report.push_str(HEAD);
     report.push_str(&times.row("A change of 700 bytes", time));
     report.push_str(&watch.end());
 
-    let watch = Watch::begin(server, &database);
+    let watch = Watch::begin(server, database);
     let begun = Instant::now();
     let bytes = Arc::new(AtomicU64::new(0));
     let large = Vault::how_many_large(options.vaults);
     let count = bytes.clone();
     // Every vault has a limit of requests in a minute, so each device has one to itself.
     let devices = large.min(16);
-    let mut times = busy(&world, options, devices, move |world, mut at, n, until| {
+    let mut times = busy(world, options, devices, move |world, mut at, n, until| {
         let bytes = count.clone();
         async move {
             let mut times = Times::default();
@@ -738,20 +765,7 @@ async fn run(options: &Options, report: &mut String) -> Result<(), Failure> {
     report.push_str(&running.queue(options)?);
     drop(running);
 
-    expiry(&world, options, &database, report).await?;
-
-    for count in &options.waiters {
-        if *count >= options.vaults - Vault::how_many_large(options.vaults) {
-            return Err("more waiting devices than vaults".into());
-        }
-        crowd(&world, options, &database, *count, report).await?;
-    }
-    writeln!(
-        report,
-        "\nDatabase after all this: {}.",
-        mib(std::fs::metadata(&database)?.len())
-    )?;
-    Ok(())
+    expiry(world, options, database, report).await
 }
 
 #[tokio::main]
