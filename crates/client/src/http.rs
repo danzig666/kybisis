@@ -376,6 +376,15 @@ impl Http {
         }
     }
 
+    /// A connection to another service, over the same network.
+    pub fn to(&self, origin: &str) -> Result<Http, Error> {
+        Http::check(origin)?;
+        Ok(Http {
+            interrupt: self.interrupt.clone(),
+            ..Http::unchecked(origin, self.network.clone())
+        })
+    }
+
     fn check(origin: &str) -> Result<(), Error> {
         let (scheme, rest) = origin
             .split_once("://")

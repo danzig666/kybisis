@@ -163,7 +163,9 @@ typedef enum KybState {
   /* The device cannot store anything more. */
   KYB_STATE_STORAGE = 9,
   /* Something is wrong that waiting does not resolve. */
-  KYB_STATE_FAILING = 10
+  KYB_STATE_FAILING = 10,
+  /* The vault is moving to another service. Edits stay here until it has arrived. */
+  KYB_STATE_MOVING = 11
 } KybState;
 
 typedef struct KybStatus {
@@ -447,6 +449,18 @@ KybCode kyb_sync(const KybApp *app);
 KybCode kyb_remove_device(const KybApp *app, const uint8_t key[32]);
 /* The user says that a service which was restored from a backup has the right copy. */
 KybCode kyb_confirm_restored(const KybApp *app);
+/* Moves the vault to another service, and all devices with it. `link` is a setup link from its operator,
+ * or its address if anyone can create a vault there. Only for administrators. `has_moved` can be null.
+ * It gets false if the vault stays where it is.
+ *
+ * If this fails, the vault is still here or on its way. This device goes on by itself in
+ * KYB_STATE_MOVING, otherwise with kyb_resume_move. There is no recovery sheet at the other service.
+ * Offer a new one. */
+KybCode kyb_move_to(const KybApp *app, KybText link, bool *has_moved);
+/* Goes on with a move that was interrupted, also one that another administrator began. */
+KybCode kyb_resume_move(const KybApp *app, bool *has_moved);
+/* Gives a move up. It may be too late for that, see `has_moved`. */
+KybCode kyb_cancel_move(const KybApp *app, bool *has_moved);
 /* Makes a recovery sheet, and gives the content of its QR code. Show it once and keep it nowhere. An
  * earlier one stops working. */
 KybCode kyb_new_recovery_sheet(const KybApp *app, KybBuffer **link);

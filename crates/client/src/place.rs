@@ -82,6 +82,14 @@ impl Place {
             .expect("the key was just derived")
     }
 
+    /// The same place, for another owner.
+    pub fn again(&self) -> Place {
+        let access = self.access(true).or_else(|| self.access(false));
+        let access = access.expect("every device is a member");
+        Place::new(self.vault, self.generation, self.admin_pub, &access)
+            .expect("it was the same before")
+    }
+
     pub fn member_pub(&self) -> [u8; 32] {
         self.keys.member.signing_key().verifying_key().to_bytes()
     }
