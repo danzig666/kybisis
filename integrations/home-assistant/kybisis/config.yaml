@@ -1,0 +1,43 @@
+name: Kybisis
+version: "0.7.0"
+slug: kybisis
+description: Private sync for apps. This server stores only what it cannot read.
+url: https://github.com/danzig666/kybisis
+arch:
+  - amd64
+  - aarch64
+stage: experimental
+startup: application
+boot: auto
+watchdog: http://[HOST]:[PORT:8787]/healthz
+# The page with the status and the links. Only administrators see it.
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:sync
+panel_admin: true
+# Other apps, such as a proxy, reach this without a port of the machine.
+ports:
+  8787/tcp: null
+# Copying a database in use would damage the copy.
+backup: cold
+# What tells the server that it was restored. See crates/server/src/home_assistant.rs.
+backup_exclude:
+  - here
+options:
+  origin: ""
+  create: key
+  relay: true
+  default_vault_mib: 1
+  staging_pool_mib: 512
+  disk_reserve_mib: 1024
+  daily_backups: 7
+  log_requests: false
+schema:
+  origin: str
+  create: list(key|open|closed)
+  relay: bool
+  default_vault_mib: int(1,)
+  staging_pool_mib: int(1,)
+  disk_reserve_mib: int(0,)
+  daily_backups: int(0,365)
+  log_requests: bool

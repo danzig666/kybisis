@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use kybisis_server::config::Config;
 use kybisis_server::serve::Service;
-use kybisis_server::{backup, control, install};
+use kybisis_server::{backup, control, home_assistant, install};
 
 /// Storage service for Kybisis. Without a command it starts a trial on this machine.
 #[derive(Debug, Parser)]
@@ -22,6 +22,9 @@ struct Cli {
 enum Command {
     /// Run the service in the foreground
     Serve,
+    /// Run as an app of Home Assistant, with its settings
+    #[command(hide = true)]
+    HomeAssistant,
     /// Set up the service on this Linux machine, or update it
     Install(Install),
     /// Make a link that creates one vault from a device
@@ -143,7 +146,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 .and_then(|()| std::fs::write(&path, TRIAL_CONFIG))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         }
-        return serve(&path, true);
+        return serve(&path, Mode::Trial);
     };
     if let Command::Install(options) = command {
         return install::install(&install::Options {
@@ -158,9 +161,13 @@ fn run(cli: Cli) -> Result<(), String> {
             dry_run: options.dry_run,
         });
     }
+    if let Command::HomeAssistant = command {
+        let path = home_assistant::prepare(Path::new(home_assistant::DATA))?;
+        return serve(&path, Mode::HomeAssistant);
+    }
     let path = find_config(cli.config)?;
     if let Command::Serve = command {
-        return serve(&path, false);
+        return serve(&path, Mode::Plain);
     }
     let config = Config::load(&path)?;
     let send = |words: &str| {
@@ -168,7 +175,9 @@ fn run(cli: Cli) -> Result<(), String> {
         Ok(())
     };
     match command {
-        Command::Serve | Command::Install(_) => unreachable!("handled above"),
+        Command::Serve | Command::HomeAssistant | Command::Install(_) => {
+            unreachable!("handled above")
+        }
         Command::Link => send("link"),
         Command::Status => send("status"),
         Command::Reload => send("reload"),
@@ -215,13 +224,25 @@ fn run(cli: Cli) -> Result<(), String> {
     }
 }
 
-fn serve(path: &Path, trial: bool) -> Result<(), String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Plain,
+    Trial,
+    HomeAssistant,
+}
+
+fn serve(path: &Path, mode: Mode) -> Result<(), String> {
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
         let service = Service::start(path).await?;
         let listener = service.bind().await?;
         eprintln!("kybisis serves {}", service.app.origin);
-        if trial {
+        if mode == Mode::HomeAssistant {
+            home_assistant::settle(Path::new(home_assistant::DATA))?;
+            let page = SocketAddr::from(([0, 0, 0, 0], 8099));
+            home_assistant::show_page(service.clone(), page, home_assistant::SUPERVISOR).await?;
+        }
+        if mode == Mode::Trial {
             println!("Open this link in an app on this machine:\n");
             println!("{}", service.link(60).await?);
         }
