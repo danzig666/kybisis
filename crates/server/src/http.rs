@@ -22,7 +22,7 @@ use kybisis_core::pages::PageKind;
 use kybisis_core::sign::{Role, Target, content_digest, verify_request};
 use kybisis_core::sync::Cursor;
 use kybisis_core::wire::{
-    self, Append, Code, Commit, Create, Exchange, Failure, Info, Join, Upload, from_text,
+    self, Append, Code, Commit, Create, Exchange, Failure, Info, Join, Open, Upload, from_text,
     header as names, to_text,
 };
 use rusqlite::Connection;
@@ -932,15 +932,24 @@ impl App {
             Route::Connect | Route::Join => {
                 let from = sender(&head.headers, peer, self.behind_proxy);
                 let body = self.collect(body, 256).await?;
-                let Join { join, token } = Join::decode(&body).map_err(|_| Code::BadRequest)?;
                 let now = Instant::now();
-                self.limiter.spend(from, now)?;
-                let (session, expires_s) = if route == Route::Connect {
-                    self.relay.open(join, token, random(), now)?
+                let bad = |_| Code::BadRequest;
+                let ((session, expires_s), locator) = if route == Route::Connect {
+                    let open = Open::decode(&body).map_err(bad)?;
+                    self.limiter.spend(from, now)?;
+                    self.relay
+                        .open(open.join, open.token, open.digits, random(), now)?
                 } else {
-                    self.relay.join(join, token, now)?
+                    let Join { join, token } = Join::decode(&body).map_err(bad)?;
+                    self.limiter.spend(from, now)?;
+                    (self.relay.join(&join, token, now)?, None)
                 };
-                Answer::cbor(Exchange { session, expires_s }.encode())
+                let exchange = Exchange {
+                    session,
+                    expires_s,
+                    locator,
+                };
+                Answer::cbor(exchange.encode())
             }
             Route::Send(session, side, n) => {
                 let token = token()?;

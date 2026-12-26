@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use kybisis_core::archive::{self, Header};
 use kybisis_core::cbor::{self, Value};
-use kybisis_core::connect::{Granted, Held, Introduction, Invitation, Reader};
+use kybisis_core::connect::{DigitReader, Digits, Granted, Held, Introduction, Invitation, Reader};
 use kybisis_core::control::{Note, Replace, StoredRoster, Successor, Transition, encode_notes};
 use kybisis_core::delivery::{Access, DeliveryKey};
 use kybisis_core::envelope::{Context, Kind, OVERHEAD, padded_len, seal};
@@ -23,8 +23,8 @@ use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::{Params, Role, Target, content_digest, sign_request};
 use kybisis_core::sync::Cursor;
 use kybisis_core::wire::{
-    Append, Code, Commit, Create, Exchange, Failure, Info, Join, Manifest, Page, SealedEntry,
-    Snapshot, Upload, Usage, to_text,
+    Append, Code, Commit, Create, Exchange, Failure, Info, Join, Manifest, Open, Page, Place,
+    SealedEntry, Snapshot, Upload, Usage, to_text,
 };
 use kybisis_sim::rng::Rng;
 use serde_json::{Value as Json, json};
@@ -792,6 +792,52 @@ fn recovery_fixtures() -> Json {
 }
 
 /// One exchange in which a TV lets a laptop in, with every message.
+/// The same two devices, when the user types.
+fn digit_fixtures(laptop: &Introduction, tv: &Introduction) -> Json {
+    let digits = Digits::new("0007", 1_200_042_u64.to_be_bytes()).expect("a good locator");
+    let reader_random: [u8; 48] = std::array::from_fn(|n| 0xff - n as u8);
+    let display_random: [u8; 48] = std::array::from_fn(|n| 0x80 + n as u8);
+    let (reader_nonce, display_nonce) = ([0x14; 32], [0x13; 32]);
+    let invitation = Invitation::new([0x11; 32], [0x12; 32]).with_digits(digits.clone());
+    let (reader, point_a) = DigitReader::new(&digits, &reader_random);
+    let (display, point_b) = invitation
+        .exchange(&point_a, &display_random)
+        .expect("a good point");
+    let (reader, proof_a) = reader.prove(&point_b).expect("a good point");
+    let (display, proof_b) = display.check(&proof_a).expect("the same digits");
+    let reader = reader.check(&proof_b).expect("the same digits");
+    let (reader, hello) = reader
+        .introduce(laptop.clone(), reader_nonce)
+        .expect("a short message");
+    let (display, reply) = display
+        .answer(&hello, tv.clone(), display_nonce)
+        .expect("a good message");
+    let (reader, open) = reader.meet(&reply).expect("a good message");
+    let display = display.meet(&open).expect("a good message");
+    assert_eq!(reader.value(), display.value());
+    let token = [0x1a; 16];
+    let place = Place::Locator(digits.locator().to_owned());
+    json!({
+        "shown": *digits.grouped(),
+        "locator": digits.locator(),
+        "reader_random": hex(reader_random),
+        "display_random": hex(display_random),
+        "from_reader": [hex(point_a), hex(proof_a), hex(hello), hex(open)],
+        "from_display": [hex(point_b), hex(proof_b), hex(reply)],
+        "value": display.value(),
+        "join_request": hex(Join { join: place, token }.encode().expect("encodable")),
+        "open_answer": hex(
+            Exchange {
+                session: [0x1b; 16],
+                expires_s: 600,
+                locator: Some(digits.locator().to_owned()),
+            }
+            .encode()
+            .expect("encodable")
+        ),
+    })
+}
+
 fn connect_fixtures() -> Json {
     let (secret, key) = ([0x11; 32], [0x12; 32]);
     let (display_nonce, reader_nonce, random) = ([0x13; 32], [0x14; 32], [0x15; 32]);
@@ -857,10 +903,18 @@ fn connect_fixtures() -> Json {
         },
         "from_reader": [hex(hello), hex(open), hex(reader_yes), hex(done)],
         "from_display": [hex(reply), hex(display_yes), hex(grant)],
-        "join_request": hex(Join { join: code.join(), token: [0x1a; 16] }.encode().expect("encodable")),
-        "join_answer": hex(
-            Exchange { session: [0x1b; 16], expires_s: 600 }.encode().expect("encodable")
+        "open_request": hex(
+            Open { join: code.join(), token: [0x1a; 16], digits: true }.encode().expect("encodable")
         ),
+        "join_request": hex(
+            Join { join: Place::Code(code.join()), token: [0x1a; 16] }.encode().expect("encodable")
+        ),
+        "join_answer": hex(
+            Exchange { session: [0x1b; 16], expires_s: 600, locator: None }
+                .encode()
+                .expect("encodable")
+        ),
+        "digits": digit_fixtures(&laptop, &tv),
     })
 }
 

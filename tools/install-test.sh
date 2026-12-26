@@ -16,7 +16,8 @@ step() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAILED: $*" >&2; journalctl -u kybisis --no-pager -n 40 >&2; tail -n 20 "$work/pebble.log" >&2; ss -ltnp >&2; exit 1; }
 client() { "$bin/kybisis-client" --data "$work/$1.db" "${@:2}"; }
 
-# connect <device with the vault> <new device> <its name>: one shows a code, the other reads it.
+# connect <device with the vault> <new device> <its name> [digits]: one shows a code, the other reads it,
+# or gets the digits.
 connect() {
   local shown="$work/$3.shown" read="$work/$3.read" giver code=
   echo y | client "$1" connect > "$shown" &
@@ -26,7 +27,12 @@ connect() {
     sleep 0.1
   done
   [ -n "$code" ] || fail "no code"
-  echo y | client "$2" connect "$code" --app test --name "$3" > "$read" || fail "$3 did not connect"
+  local how=("$code")
+  if [ "${4:-}" = digits ]; then
+    code=$(grep -oE "connect [0-9]{3}-[0-9]{3}-[0-9]{3} " "$shown") || fail "no digits"
+    how=("${code//[^0-9-]/}" --relay "https://$name")
+  fi
+  echo y | client "$2" connect "${how[@]}" --app test --name "$3" > "$read" || fail "$3 did not connect"
   wait "$giver" || fail "$1 did not connect $3"
   [ "$(grep 'same number' "$shown")" = "$(grep 'same number' "$read")" ] || fail "the numbers differ"
 }
@@ -47,8 +53,15 @@ curl -skf https://localhost:15000/roots/0 > /usr/local/share/ca-certificates/peb
 update-ca-certificates > /dev/null
 
 step "Install"
+# Some of GitHub's machines have a program of their own on port 443 of one local address. Then nobody
+# else can have the port on every address. ONE_ADDRESS=true tests that way everywhere.
+where=()
+if [ "${ONE_ADDRESS:-}" = true ] || ss -Hltn 'sport = :443' | grep . ; then
+  where=(--listen 127.0.0.1:443)
+fi
+echo "Listening on: ${where[1]:-every address}"
 begun=$SECONDS
-"$bin/kybisis" install --domain "$name" --agree-tos \
+"$bin/kybisis" install --domain "$name" --agree-tos "${where[@]}" \
   --acme-directory https://localhost:14000/dir --acme-ca /etc/pebble-ca.pem | tee "$work/install.txt" || fail "install"
 link=$(grep -o "https://$name/c#setup=.*" "$work/install.txt") || fail "no link"
 client a create "$link" --app test --name first
@@ -114,7 +127,7 @@ cat > /etc/nginx/nginx.conf <<END
 events {}
 http {
   server {
-    listen 443 ssl;
+    listen 127.0.0.1:443 ssl;
     server_name $name;
     ssl_certificate /etc/nginx/kybisis.pem;
     ssl_certificate_key /etc/nginx/kybisis.pem;
@@ -131,7 +144,7 @@ client b sync
 client b get notes 3 | grep proxied > /dev/null || fail "it does not work behind a proxy"
 
 step "A removed device"
-connect a c third
+connect a c third digits
 client a remove third
 client c sync | grep -i removed > /dev/null || fail "the removed device does not know"
 client b sync

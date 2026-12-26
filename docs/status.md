@@ -12,7 +12,7 @@ as done only if something in this repository, or a result recorded here, shows i
 | Feasibility on target hardware | Partly. See the measurements below. |
 | Real target hardware completes a protected round trip | Partly. The native client did it on an LG C3 with webOS 10, which is newer than the plan's targets. **Open** for those, and for the web client on any TV. |
 | Protocol draft | Done: [`spec/PROTOCOL.md`](../spec/PROTOCOL.md). It lists what is undecided. |
-| Dependency selection | Done for what is built. SPAKE2 is **open**: [`dependencies.md`](dependencies.md) |
+| Dependency selection | Done for what is built: [`dependencies.md`](dependencies.md) |
 | Independent design review | **Open.** Needs a reviewer. The findings so far are the implementer's own: [`plan-review.md`](plan-review.md) |
 
 ## 0.1
@@ -82,7 +82,7 @@ container image and the Home Assistant app.
 | Repair of a vault the service has lost | Done |
 | Device panel | The list and the operations are there, as `kybisis-client devices` and `remove`. **Open:** a panel. It comes with the first app. |
 | Connecting by QR code | Done in the service and the command line, in either direction: [`connect.rs`](../crates/server/tests/connect.rs). The [exchange](../spec/PROTOCOL.md#14-connecting-devices) has fixtures, checked in Rust and TypeScript. **Open:** a review by someone else, and a camera or screen in an app. |
-| Connecting by digits | **Open.** Needs a decision about [SPAKE2](plan-review.md#1-there-are-no-official-test-vectors-for-spake2-on-edwards25519) first. |
+| Connecting by digits | Done in the service and the command line, with SPAKE2 on [P-256](plan-review.md#1-there-are-no-official-test-vectors-for-spake2-on-edwards25519). The four examples of RFC 9382 and own fixtures are checked in Rust and TypeScript. **Open:** a review by someone else, a digit pad in an app, and two TVs that create a vault while they connect. |
 | Recovery sheet | Done in the service and the command line: [`recovery.rs`](../crates/server/tests/recovery.rs). The [formats](../spec/PROTOCOL.md#15-recovery-sheet) have fixtures, checked in Rust and TypeScript. **Open:** a review by someone else, and a sheet to print from an app. |
 | Portable export | Done in the command line: [`archive.rs`](../crates/server/tests/archive.rs). The [content](../spec/PROTOCOL.md#16-exported-files) has fixtures. The Rust client opens a file from the age format's JavaScript library. **Open:** the same in an app. An import of 20,000 records takes 2 seconds on a PC, but the time grows with the square of the number. |
 | Two computers and an offline third device pass the lifecycle, `create = "closed"` and restore tests | Done as far as removal goes, with separate programs' state on one computer: [`devices.rs`](../crates/server/tests/devices.rs). **Open:** on separate computers. |

@@ -15,9 +15,17 @@ Sections 7 and 8 select RFC 9382 with `Ed25519/SHA-256/HKDF/HMAC`. The RFC defin
 its Appendix B has vectors for P-256 only. The libraries looked at so far do not fill the gap (see
 [dependencies](dependencies.md)).
 
-Options: use the P-256 suite, which has vectors but adds a second curve; keep edwards25519 and
-publish vectors made by two independent implementations; or ship QR connection first and digits
-later. No pairing cryptography has been written. **Owner:** protocol maintainer, before 0.3.
+*Built:* the P-256 suite, by the owner's decision of 2026-12-26. All four examples of the RFC are reproduced in
+Rust and TypeScript. The price is a second curve, used for nothing else. **Open:** an independent review.
+
+Also decided for the digits: always four for the locator and five secret ones, on private relays too, so
+there is one form. A reader accepts three to five for the locator, so a relay can change that later. The QR
+code and the digits belong to the same invitation. *Not built:* two devices without a vault that create one
+while they connect. One of them has to create it first.
+
+**Open, for the SDK in 0.4:** whether a device asks for digits only when the user wants them. The command line
+always does. Four digits are easy to guess, so a stranger can take the reader's place and make the user show
+a new code. With the QR code alone nobody could. The stranger learns nothing either way.
 
 ### 2. Stamps from the future must be held, not clamped
 

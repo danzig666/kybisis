@@ -7,7 +7,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use kybisis_client::{Display, Error, Lost, NewDevice, Outcome, Session};
 use kybisis_core::cbor::Value;
-use kybisis_core::connect::Plan;
+use kybisis_core::connect::{Digits, Plan};
 use kybisis_core::wire::to_text;
 use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -38,10 +38,10 @@ enum Command {
     ///
     /// Either of them can be the one that has a vault already.
     Connect {
-        /// The link from the other device's code. Without it, this device shows one.
-        link: Option<String>,
-        /// Where the two meet. Needed to show a code on a device without a vault.
-        #[arg(long, conflicts_with = "link")]
+        /// The link or the digits from the other device. Without it, this device shows both.
+        code: Option<String>,
+        /// Where the two meet. Needed on a device without a vault, unless it has the link
+        #[arg(long)]
         relay: Option<String>,
         /// Name of the application the data belongs to, on a device without a vault
         #[arg(long)]
@@ -149,12 +149,12 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!("Created vault {}", to_text(&session.vault().0));
         }
         Command::Connect {
-            link,
+            code,
             relay,
             app,
             name,
             admin,
-        } => connect(data, link, relay, app, &name, admin)?,
+        } => connect(data, code, relay, app, &name, admin)?,
         Command::Devices => {
             let mut session = Session::open(data)?;
             let own = session.device();
@@ -373,7 +373,7 @@ fn import(data: &Path, file: &Path, overwrite: bool, preview: bool) -> Result<()
 
 fn connect(
     data: &Path,
-    link: Option<String>,
+    code: Option<String>,
     relay: Option<String>,
     app: Option<String>,
     name: &str,
@@ -400,18 +400,31 @@ fn connect(
         (None, Some(device)) => device.introduce(),
         (None, None) => unreachable!("one of them was made above"),
     };
-    let met = match link {
-        Some(link) => kybisis_client::read(&link, own)?,
-        None => {
-            let relay = relay
-                .or_else(|| session.as_ref().map(|s| s.origin().to_owned()))
-                .ok_or_else(|| invalid("name a service where the devices can meet with --relay"))?;
-            let display = Display::new(&relay, own)?;
+    let named = relay.is_some();
+    let relay = relay
+        .or_else(|| session.as_ref().map(|s| s.origin().to_owned()))
+        .ok_or_else(|| invalid("name a service where the devices can meet with --relay"));
+    let typed = code.as_deref().and_then(Digits::parse);
+    let met = match (code, typed) {
+        (_, Some(digits)) => kybisis_client::read_digits(&relay?, &digits, own)?,
+        (Some(_), None) if named => {
+            return Err(invalid("a link has the service in it; leave out --relay"));
+        }
+        (Some(link), None) => kybisis_client::read(&link, own)?,
+        (None, None) => {
+            let display = Display::new(&relay?, own)?;
             println!(
                 "{}\nOn the other device: scan this, or run",
                 qr(&display.link())
             );
             println!("  kybisis-client connect \"{}\"", display.link());
+            if let Some(digits) = display.digits() {
+                println!("or type these digits there:");
+                println!(
+                    "  kybisis-client connect {digits} --relay {}",
+                    display.relay()
+                );
+            }
             println!("Waiting for it, for ten minutes at most.");
             display.wait()?
         }

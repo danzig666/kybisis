@@ -530,11 +530,11 @@ See section 15.
 ## 14. Connecting devices
 
 *Tested by the implementer. **Not reviewed by anyone else.** Do not rely on it before that. The
-fixtures are in [`connect.json`](fixtures/connect.json).*
+fixtures are in [`connect.json`](fixtures/connect.json) and [`spake2.json`](fixtures/spake2.json).*
 
 Two devices meet at a relay, make sure that they talk to each other and to nobody else, and one gives
-the other access. The device that shows the QR code is the **display**, the one that reads it is the
-**reader**. Which of them has a vault does not matter for the exchange.
+the other access. The device that shows the QR code or the digits is the **display**, the one that reads or
+gets them is the **reader**. Which of them has a vault does not matter for the exchange.
 
 ### What it protects against
 
@@ -544,6 +544,9 @@ the other access. The device that shows the QR code is the **display**, the one 
 | Someone who saw the code | Can take the reader's place at the relay. The real reader then cannot join, or gets no valid answer, and shows no value to compare. The user must not confirm on the display. |
 | Someone who made the user scan another code | Can talk to both devices. The two values differ, except with a chance of one in a million for each attempt. |
 | Someone with control over one of the two devices | Everything. |
+
+| Someone who guesses the digits, also the relay | Has one attempt for each invitation, and is right once in 100,000. The two values still differ. |
+| Someone who tries locators | Can take the reader's place, so that the user needs a new code. |
 
 So the comparison is needed, and a device must not offer a way to skip it.
 
@@ -557,12 +560,46 @@ The part after `#` is never sent. Everything here is used for one exchange and a
 
 `join = HKDF-SHA256(secret, info = "ky1/connect-join", L = 16)` finds the exchange at the relay.
 
+### Digits
+
+For a device without a camera, the display shows digits beside the QR code, such as `000-700-042`. The
+**locator** comes first, three to five digits that the relay gives out. The last five are the **secret**: random
+in the display, and never sent. All are text, so leading zeros count. Groups of three with hyphens are only
+for reading, and a reader ignores spaces and hyphens. It has to know the relay already.
+
+Both sides use SPAKE2 (RFC 9382) with the suite P256-SHA256-HKDF-HMAC. The reader is A, with the
+identity `reader`, and the display is B, with the identity `display`. There is no additional data.
+
+- `w` is `HKDF-SHA256(secret as ASCII, no salt, info, L = 48)` as a big-endian number modulo the order of the group.
+  `info` is the encoded array `["ky1", "connect-digits", locator]`. The RFC recommends a slow function here,
+  against someone who can test many guesses. In SPAKE2 nobody can do that afterwards, and 100,000 possibilities
+  would not withstand it with a slow function either.
+- `x` and `y` are made from 48 random bytes in the same way.
+- Points are sent in their uncompressed form of 65 bytes. Anything else is refused, and so are a point that
+  is not on the curve and a `K` that is the unit element.
+
+| | Reader | Display |
+|---|---|---|
+| 0 | `pA` | `pB` |
+| 1 | `cA` | `cB`, only after `cA` was right |
+
+A side stops for good if the other's `c` is wrong, and the display then ends the exchange. An
+invitation takes one first message, whether from a code or from digits. One of 65 bytes is `pA`. The first
+message from a code is always longer.
+
+After that, each of the three keys below is `HKDF-SHA256(Ke, no salt, info, L = 32)`, with the name in the table as
+`info`. The messages below follow with the numbers 2 and up at the relay, while the counter for the nonces
+starts at 0. The reader's *hello* then has no `enc`.
+
+The address of the relay is not part of the calculation. The relay is not trusted in any case, and one
+service can have several addresses.
+
 ### Channel
 
-HPKE (RFC 9180) with the algorithms of section 8, in mode PSK. The recipient is the public key in the
-code, `psk` is the secret, `psk_id` is `ky1/connect`, and `info` is the encoded array
-`["ky1", "connect", public key]`. The reader is the sender in the sense of the RFC. No message is sealed
-with HPKE itself. Both sides export:
+With a QR code, both sides use HPKE (RFC 9180) with the algorithms of section 8, in mode PSK. The
+recipient is the public key in the code, `psk` is the secret, `psk_id` is `ky1/connect`, and `info` is
+the encoded array `["ky1", "connect", public key]`. The reader is the sender in the sense of the RFC. No
+message is sealed with HPKE itself. Both sides export:
 
 | Exporter context | Length | Use |
 |---|---|---|
@@ -571,7 +608,7 @@ with HPKE itself. Both sides export:
 | `ky1 compare` | 32 | Input to the value |
 
 Message number `n` of a side, counted from 0, is ChaCha20-Poly1305 with that side's key, the nonce `n` as
-12 bytes big-endian and no associated data. The reader's message 0 is `enc || ciphertext`. A side accepts
+12 bytes big-endian and no associated data. With a QR code, the reader's message 0 is `enc || ciphertext`. A side accepts
 messages in order only, and stops for good at the first that does not open.
 
 ### Messages
@@ -625,8 +662,8 @@ same side. A repeated call has the same effect as one.
 
 | Call | Body | Answer |
 |---|---|---|
-| `POST /v1/connect` | `join`, `token` | `session` (16 bytes), `expires_s` (integer) |
-| `POST /v1/connect/join` | `join`, `token` | The same, or `conflict` if there is a reader already |
+| `POST /v1/connect` | `join`, `token`, `digits` (true or false) | `session` (16 bytes), `expires_s` (integer), and with `digits` also `locator` (text) |
+| `POST /v1/connect/join` | `join` (bytes, or the locator as text), `token` | `session` and `expires_s`, or `conflict` if there is a reader already |
 | `POST /v1/connect/{session}/{side}/{n}` | The message | Empty |
 | `GET /v1/connect/{session}/{side}/{n}?wait={s}` | | The *other* side's message `n`, or empty if it does not come in time |
 | `DELETE /v1/connect/{session}/{side}` | | Empty. The exchange is over for both. |
@@ -636,6 +673,7 @@ with the token in base64url. Whatever does not exist, has expired, or has anothe
 so nobody learns which it was. A message is at most 4 KiB, and a side sends at most eight. A different
 message under a number already used is `conflict`. Too many calls from one address get `rate_limited`.
 
+The relay picks a random locator among those not in use. This one has four digits and at most 4,096 exchanges.
 The relay keeps this in memory for ten minutes. If it restarts, the user starts over with a new code.
 
 ## 15. Recovery sheet

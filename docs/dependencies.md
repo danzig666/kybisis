@@ -12,6 +12,7 @@ independent review yet.
 | XChaCha20-Poly1305 | `chacha20poly1305` 0.11 | `@noble/ciphers` 2.5 |
 | Ed25519 | `ed25519-dalek` 3 | `@noble/curves` 2.5 |
 | HPKE | `hpke` 0.15 | Own code from the parts above |
+| SPAKE2 | Own code over `p256` 0.14 | Own code over `@noble/curves` |
 | Clearing secrets from memory | `zeroize` 1 | Not possible in JavaScript |
 | Tests and tools only | `serde_json`, `getrandom` | `typescript`, `esbuild`, `age-encryption` 0.3 |
 
@@ -26,6 +27,17 @@ HPKE seals a new vault's secret for each remaining device. Both sides reproduce 
 the host. The JavaScript libraries that were looked at rely on WebCrypto, which is missing on pages
 without HTTPS and in old engines. The two modes that are needed are about 80 lines over
 `@noble`. Connecting devices uses mode PSK, checked against appendix A.2.2.
+
+SPAKE2 connects devices by digits. RFC 9382 has examples only for P-256, so that suite is used instead of the
+one over edwards25519. Both implementations are about 100 lines over a library for the curve, and
+reproduce every value of all four examples. These were the alternatives:
+
+| Candidate | What its documentation says |
+|---|---|
+| `spake2` (RustCrypto) 0.4 and 0.5 prerelease | Never audited. Compatible with the author's Python version, not with the RFC's message form. |
+| `pakery-spake2` 0.6 | Checked against the RFC's P-256 examples, by one author and not audited. There is no JavaScript version, so own code would be needed there anyway. |
+
+`p256` computes in constant time. JavaScript's big numbers cannot promise that.
 
 ### Server and native client
 
@@ -49,18 +61,6 @@ elliptic curves and translations that an export does not use. It is therefore be
 `archive`, and the core and the server do not have it.
 
 ## Open
-
-### SPAKE2 for digit codes (0.3)
-
-RFC 9382 has no test vectors for the edwards25519 suite that the plan selects, only for P-256.
-
-| Candidate | What its documentation says |
-|---|---|
-| `spake2` (RustCrypto) 0.4 and 0.5 prerelease | Never audited. Compatible with the author's Python version, not with the RFC's message form. |
-| `pakery-spake2` 0.6 | Checked against the RFC's P-256 vectors. Its ristretto255 suite is not from the RFC. |
-
-A JavaScript implementation that can talk to either has not been selected. The options are in the
-[plan review](plan-review.md#1-there-are-no-official-test-vectors-for-spake2-on-edwards25519).
 
 ### Raw DEFLATE
 

@@ -28,7 +28,8 @@ You need:
 
 - a Linux machine with systemd, on x86-64 or 64-bit ARM;
 - a DNS name with an A or AAAA record for this machine. If both exist, both must be right;
-- port 443 reachable from the internet and free on the machine. Port 80 is not used.
+- port 443 reachable from the internet and free on the machine. Port 80 is not used. If something else has it
+  on one address, choose another with `--listen 203.0.113.7:443`.
 
 ```sh
 sudo ./kybisis install --domain sync.example.org --agree-tos
@@ -144,14 +145,15 @@ that. Run `kybisis restore` with a backup from it instead of just starting it.
 
 ## Not there yet
 
-Limits per address for anything but connecting, removing a vault, moving to another address, a
-container image, and connecting devices by digits.
+Limits per address for anything but connecting, removing a vault, moving to another address, and a
+container image.
 
 ## Try it with two devices
 
 `connect` prints a QR code and a link. The other device takes the link. Both then show a number, and
 connect only after you say on both that it is the same. The device without a vault can also show the
-code: `kybisis-client connect --relay https://sync.example.org --app notes`.
+code: `kybisis-client connect --relay https://sync.example.org --app notes`. For a device that cannot
+scan, it also shows nine digits: `kybisis-client connect 123-456-789 --relay https://sync.example.org --app notes`.
 
 ```sh
 kybisis-client create "https://sync.example.org/c#setup=..." --app notes

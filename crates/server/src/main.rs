@@ -55,11 +55,12 @@ struct Install {
     /// Address the certificate authority may write to
     #[arg(long)]
     contact: Option<String>,
-    /// Another web server does HTTPS and forwards to --listen
+    /// Another web server does HTTPS and forwards to this one
     #[arg(long)]
     behind_proxy: bool,
-    #[arg(long, default_value = "127.0.0.1:8787", requires = "behind_proxy")]
-    listen: SocketAddr,
+    /// Address and port [default: port 443 on every address, or 127.0.0.1:8787 behind a proxy]
+    #[arg(long)]
+    listen: Option<SocketAddr>,
     /// ACME directory [default: Let's Encrypt]
     #[arg(long)]
     acme_directory: Option<String>,
@@ -147,7 +148,8 @@ fn run(cli: Cli) -> Result<(), String> {
     if let Command::Install(options) = command {
         return install::install(&install::Options {
             domain: options.domain,
-            behind_proxy: options.behind_proxy.then_some(options.listen),
+            behind_proxy: options.behind_proxy,
+            listen: options.listen,
             agree_tos: options.agree_tos,
             contact: options.contact,
             acme_directory: options.acme_directory,

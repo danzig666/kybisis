@@ -4,10 +4,11 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use kybisis_core::connect::{
-    ConnectCode, Held, Introduction, Invitation, Meeting, Message, Plan, Reader,
+    Broken, ConnectCode, DigitReader, Digits, Held, Introduction, Invitation, Meeting, Message,
+    Plan, Reader,
 };
 use kybisis_core::delivery::DeliveryKey;
-use kybisis_core::wire::{Code, Exchange, Join, bytes_from_text, to_text};
+use kybisis_core::wire::{Code, Exchange, Join, Open, Place, bytes_from_text, to_text};
 use ureq::http::Method;
 
 use crate::http::{Error, Http, random};
@@ -92,14 +93,35 @@ fn persist<T>(until: Instant, mut run: impl FnMut() -> Result<T, Error>) -> Resu
 }
 
 impl Talk {
-    fn enter(relay: &str, side: &'static str, join: [u8; 16]) -> Result<Talk, Error> {
-        let mut http = Http::new(relay)?;
+    /// The display's side, and the locator for its digits.
+    fn open(relay: &str, join: [u8; 16]) -> Result<(Talk, Option<String>), Error> {
+        let token = random();
+        let digits = true;
+        let open = Open {
+            join,
+            token,
+            digits,
+        };
+        Talk::enter(relay, "display", "", token, &open.encode()?)
+    }
+
+    fn join(relay: &str, join: Place) -> Result<Talk, Error> {
         let token = random();
         let body = Join { join, token }.encode()?;
-        let path = if side == "reader" { "/join" } else { "" };
+        Ok(Talk::enter(relay, "reader", "/join", token, &body)?.0)
+    }
+
+    fn enter(
+        relay: &str,
+        side: &'static str,
+        path: &str,
+        token: [u8; 16],
+        body: &[u8],
+    ) -> Result<(Talk, Option<String>), Error> {
+        let mut http = Http::new(relay)?;
         let soon = Instant::now() + Duration::from_secs(20);
-        let answer = persist(soon, || http.relay(&Method::POST, path, None, Some(&body)));
-        let Exchange { session, expires_s } = match answer {
+        let answer = persist(soon, || http.relay(&Method::POST, path, None, Some(body)));
+        let exchange = match answer {
             Ok(answer) => Exchange::decode(&answer)?,
             Err(Error::Refused(f)) if f.code == Code::NotFound => return Err(expired()),
             Err(Error::Refused(f)) if f.code == Code::Conflict => {
@@ -109,15 +131,16 @@ impl Talk {
             }
             Err(other) => return Err(other),
         };
-        Ok(Talk {
+        let talk = Talk {
             http,
             side,
-            session,
+            session: exchange.session,
             token,
             sent: 0,
             received: 0,
-            until: Instant::now() + Duration::from_secs(expires_s),
-        })
+            until: Instant::now() + Duration::from_secs(exchange.expires_s),
+        };
+        Ok((talk, exchange.locator))
     }
 
     fn path(&self, rest: &str) -> String {
@@ -178,11 +201,27 @@ impl Display {
     /// Gets a place at the relay for a new code.
     pub fn new(relay: &str, own: Introduction) -> Result<Display, Error> {
         let invitation = Invitation::new(random(), random());
+        let (talk, locator) = Talk::open(relay, invitation.code().join())?;
+        let digits = locator.and_then(|locator| Digits::new(&locator, random()));
         Ok(Display {
-            talk: Talk::enter(relay, "display", invitation.code().join())?,
-            invitation,
+            talk,
+            invitation: match digits {
+                Some(digits) => invitation.with_digits(digits),
+                None => invitation,
+            },
             own,
         })
+    }
+
+    /// For someone who cannot scan the code: digits to type on the other device. It also has to
+    /// know the relay.
+    pub fn digits(&self) -> Option<String> {
+        let digits = self.invitation.digits()?;
+        Some(digits.grouped().to_string())
+    }
+
+    pub fn relay(&self) -> &str {
+        self.talk.http.origin()
     }
 
     /// The content of the QR code.
@@ -192,16 +231,36 @@ impl Display {
     }
 
     /// Waits for a device that has read the code.
-    pub fn wait(mut self) -> Result<Met, Error> {
-        let first = self.talk.receive()?;
-        let (answered, reply) = self.invitation.answer(&first, self.own, random())?;
-        self.talk.send(&reply)?;
-        let meeting = answered.meet(&self.talk.receive()?)?;
-        Ok(Met {
-            talk: self.talk,
-            meeting,
-        })
+    pub fn wait(self) -> Result<Met, Error> {
+        let Display {
+            mut talk,
+            invitation,
+            own,
+        } = self;
+        // This was the only attempt, so the other side need not wait either.
+        match respond(&mut talk, invitation, own) {
+            Ok(meeting) => Ok(Met { talk, meeting }),
+            Err(error) => {
+                talk.end();
+                Err(error)
+            }
+        }
     }
+}
+
+fn respond(talk: &mut Talk, shown: Invitation, own: Introduction) -> Result<Meeting, Error> {
+    let first = talk.receive()?;
+    let (answered, reply) = if shown.was_typed(&first) {
+        let (doubting, point) = shown.exchange(&first, &random())?;
+        talk.send(&point)?;
+        let (channel, proof) = doubting.check(&talk.receive()?)?;
+        talk.send(&proof)?;
+        channel.answer(&talk.receive()?, own, random())?
+    } else {
+        shown.answer(&first, own, random())?
+    };
+    talk.send(&reply)?;
+    Ok(answered.meet(&talk.receive()?)?)
 }
 
 /// Connects to the device that shows `link`.
@@ -211,9 +270,30 @@ pub fn read(link: &str, own: Introduction) -> Result<Met, Error> {
     let bytes = bytes_from_text(code).ok_or_else(bad)?;
     let code = ConnectCode::new(bytes.try_into().map_err(|_| bad())?);
     let (reader, first) = Reader::new(&code, own, random(), random())?;
-    let mut talk = Talk::enter(relay, "reader", code.join())?;
-    talk.send(&first)?;
-    let (meeting, open) = reader.meet(&talk.receive()?)?;
+    let talk = Talk::join(relay, Place::Code(code.join()))?;
+    greet(talk, reader, &first)
+}
+
+/// Connects to the device that shows `digits` and uses the same relay.
+pub fn read_digits(relay: &str, digits: &Digits, own: Introduction) -> Result<Met, Error> {
+    let (reader, point) = DigitReader::new(digits, &random());
+    let mut talk = Talk::join(relay, Place::Locator(digits.locator().to_owned()))?;
+    talk.send(&point)?;
+    let (proving, proof) = reader.prove(&talk.receive()?)?;
+    talk.send(&proof)?;
+    let answer = talk.receive().map_err(|error| match error {
+        // The display ends the exchange if the proof is wrong.
+        Error::Invalid(_) => Broken::WrongDigits.into(),
+        other => other,
+    })?;
+    let channel = proving.check(&answer).inspect_err(|_| talk.end())?;
+    let (reader, hello) = channel.introduce(own, random())?;
+    greet(talk, reader, &hello)
+}
+
+fn greet(mut talk: Talk, reader: Reader, hello: &[u8]) -> Result<Met, Error> {
+    talk.send(hello)?;
+    let (meeting, open) = reader.meet(&talk.receive()?).inspect_err(|_| talk.end())?;
     talk.send(&open)?;
     Ok(Met { talk, meeting })
 }
@@ -249,7 +329,7 @@ impl Met {
         self.talk.send(&yes)?;
         match self.receive()? {
             Message::Yes => Ok(()),
-            _ => Err(kybisis_core::connect::Broken::Unexpected.into()),
+            _ => Err(Broken::Unexpected.into()),
         }
     }
 
@@ -282,7 +362,7 @@ impl Met {
         };
         self.confirm()?;
         let Message::Grant(granted) = self.receive()? else {
-            return Err(kybisis_core::connect::Broken::Unexpected.into());
+            return Err(Broken::Unexpected.into());
         };
         let session = Session::join(path, &device.app, device.delivery, &granted)
             .inspect_err(|_| self.talk.end())?;

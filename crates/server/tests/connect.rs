@@ -6,10 +6,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{Proxy, Server, field, free_port, text};
-use kybisis_client::{Display, Error, Met, NewDevice, Outcome, Session, read};
+use kybisis_client::{Display, Error, Met, NewDevice, Outcome, Session, read, read_digits};
 use kybisis_core::cbor::Value;
-use kybisis_core::connect::{Introduction, Plan};
-use kybisis_core::wire::{Code, Exchange, Failure, Join, to_text};
+use kybisis_core::connect::{Digits, Introduction, Plan};
+use kybisis_core::wire::{Code, Exchange, Failure, Join, Open, Place, to_text};
 
 /// Lets the owner of `display` show a code at `relay` and the owner of `reader` read it.
 fn meet(relay: &str, display: Introduction, reader: Introduction) -> (Met, Met) {
@@ -181,9 +181,10 @@ fn call(method: &str, uri: &str, token: Option<&str>, body: &[u8]) -> Option<Cod
 fn p01_a_stranger_cannot_use_the_relay_for_someone_elses_exchange() {
     let server = Server::new();
     let connect = format!("{}/v1/connect", server.origin);
-    let own = Join {
+    let own = Open {
         join: [1; 16],
         token: [2; 16],
+        digits: true,
     };
     let body = own.encode().unwrap();
     assert_eq!(call("POST", &connect, None, &body), None);
@@ -203,7 +204,7 @@ fn p01_a_stranger_cannot_use_the_relay_for_someone_elses_exchange() {
     // It stops someone who tries codes, and says so.
     let guess = |n: u8| {
         let join = Join {
-            join: [n; 16],
+            join: Place::Code([n; 16]),
             token: [0; 16],
         };
         call(
@@ -276,9 +277,10 @@ fn waiting_at_the_relay_ends() {
     let server = Server::new();
     let connect = format!("{}/v1/connect", server.origin);
     let token = [2; 16];
-    let body = Join {
+    let body = Open {
         join: [1; 16],
         token,
+        digits: false,
     };
     let mut answer = ureq::post(&connect)
         .send(&body.encode().unwrap()[..])
@@ -331,4 +333,137 @@ fn a_device_that_got_no_answer_is_on_the_list() {
     let (mut a, done) = giving.join().unwrap();
     assert!(!done.unwrap());
     assert_eq!(names(&mut a), ["a", "Phone"]);
+}
+
+/// The service refuses without reading the body. The device is still sending it.
+#[test]
+fn a_refusal_arrives_while_the_body_is_on_its_way() {
+    use std::io::{Read, Write};
+    let server = Server::new();
+    let path = format!("/v1/connect/{}/display/0", to_text(&[7; 16]));
+    for size in [1, 200_000] {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        let head = format!("POST {path} HTTP/1.1\r\nhost: test\r\ncontent-length: {size}\r\n\r\n");
+        stream.write_all(head.as_bytes()).unwrap();
+        // By now it has answered.
+        thread::sleep(Duration::from_millis(200));
+        stream.write_all(&vec![0; size]).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let mut answer = Vec::new();
+        let begun = Instant::now();
+        stream.read_to_end(&mut answer).unwrap();
+        assert!(answer.starts_with(b"HTTP/1.1 404"), "{size} bytes");
+        assert!(begun.elapsed() < Duration::from_secs(1));
+    }
+}
+
+#[test]
+fn digits_connect_without_a_camera() {
+    let server = Server::new();
+    let mut a = server.create("a");
+    write(&mut a, "1", "hello");
+    a.sync().unwrap();
+    for (name, vault_shows) in [("Phone", true), ("TV", false)] {
+        let new = NewDevice::new("test", name);
+        let mut sides = [a.introduce(false), new.introduce()];
+        if !vault_shows {
+            sides.reverse();
+        }
+        let [shows, types] = sides;
+        let display = Display::new(&server.origin, shows).unwrap();
+        let digits = display.digits().unwrap();
+        assert_eq!(digits.len(), 11, "{digits}");
+        let typed = Digits::parse(&digits.replace('-', " ")).unwrap();
+        let waiting = thread::spawn(move || display.wait().unwrap());
+        let reader = read_digits(&server.origin, &typed, types).unwrap();
+        let display = waiting.join().unwrap();
+        assert_eq!(display.value(), reader.value());
+        let sides = if vault_shows {
+            (display, reader)
+        } else {
+            (reader, display)
+        };
+        let [giver, mut taken] = agree(&server, name, sides, a, new);
+        a = giver;
+        taken.sync().unwrap();
+        assert_eq!(text(&taken, "1").unwrap(), "hello");
+        // They work once.
+        let again = read_digits(&server.origin, &typed, a.introduce(false));
+        assert!(matches!(again, Err(Error::Invalid(_))));
+    }
+    assert_eq!(names(&mut a), ["a", "Phone", "TV"]);
+}
+
+#[test]
+fn wrong_digits_end_the_invitation() {
+    let server = Server::new();
+    let mut a = server.create("a");
+    a.sync().unwrap();
+    let new = || NewDevice::new("test", "Phone").introduce();
+    let display = Display::new(&server.origin, a.introduce(false)).unwrap();
+    let (digits, link) = (display.digits().unwrap(), display.link());
+    let waiting = thread::spawn(move || display.wait().map(|_| ()));
+    // The last one is wrong, as after a slip of the finger.
+    let (start, last) = digits.split_at(10);
+    let wrong = format!("{start}{}", if last == "0" { "1" } else { "0" });
+    let begun = Instant::now();
+    let refused = read_digits(&server.origin, &Digits::parse(&wrong).unwrap(), new());
+    let message = refused.unwrap_err().to_string();
+    assert!(message.contains("digits were not the same"), "{message}");
+    let message = waiting.join().unwrap().unwrap_err().to_string();
+    assert!(message.contains("digits were not the same"), "{message}");
+    // Nobody waits for the relay to forget it, and nobody gets another guess.
+    assert!(begun.elapsed() < Duration::from_secs(10));
+    assert!(read_digits(&server.origin, &Digits::parse(&digits).unwrap(), new()).is_err());
+    assert!(read(&link, new()).is_err());
+    assert_eq!(names(&mut a), ["a"]);
+}
+
+/// Someone who tries locators, or the relay itself, sends whatever it likes.
+#[test]
+fn a_stranger_in_the_readers_place_gets_nothing() {
+    let server = Server::new();
+    let connect = format!("{}/v1/connect", server.origin);
+    let owner = NewDevice::new("test", "TV");
+    // Not a point, a point of another length, and a good point without the digits.
+    let mut good = vec![4];
+    good.extend(from_hex(
+        "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+    ));
+    good.extend(from_hex(
+        "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+    ));
+    for first in [vec![4; 65], good[..64].to_vec(), good] {
+        let display = Display::new(&server.origin, owner.introduce()).unwrap();
+        let digits = Digits::parse(&display.digits().unwrap()).unwrap();
+        let waiting = thread::spawn(move || display.wait().map(|_| ()));
+        let token = [9; 16];
+        let join = Join {
+            join: Place::Locator(digits.locator().to_owned()),
+            token,
+        };
+        let mut answer = ureq::post(format!("{connect}/join"))
+            .send(&join.encode().unwrap()[..])
+            .unwrap();
+        let exchange = Exchange::decode(&answer.body_mut().read_to_vec().unwrap()).unwrap();
+        assert_eq!(exchange.locator, None);
+        let own = NewDevice::new("test", "Phone").introduce();
+        let taken = read_digits(&server.origin, &digits, own).unwrap_err();
+        assert!(taken.to_string().contains("another device has used"));
+        let side = format!("{connect}/{}/reader", to_text(&exchange.session));
+        let token = to_text(&token);
+        assert_eq!(
+            call("POST", &format!("{side}/0"), Some(&token), &first),
+            None
+        );
+        // The display may have ended it already.
+        call("POST", &format!("{side}/1"), Some(&token), &[7; 32]);
+        assert!(waiting.join().unwrap().is_err());
+    }
+}
+
+fn from_hex(text: &str) -> Vec<u8> {
+    (0..text.len() / 2)
+        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
 }

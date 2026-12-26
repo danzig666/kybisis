@@ -14,7 +14,7 @@ mod session;
 
 #[cfg(feature = "archive")]
 pub use archive::{Import, read_archive};
-pub use connect::{Display, Met, NewDevice, read};
+pub use connect::{Display, Met, NewDevice, read, read_digits};
 pub use http::{Error, Http};
 pub use recovery::{Lost, NewSheet, read_sheet};
 pub use session::{Outcome, Session};
