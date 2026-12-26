@@ -8,7 +8,7 @@ There are two implementations of the client. Everything else is a thin layer ove
 | Platform | Client | Local storage | Background sync | State |
 |---|---|---|---|---|
 | Web page | TypeScript | IndexedDB | No, only while open | [Done](apps.md), tested in Chrome |
-| Chrome and Firefox extension | TypeScript | IndexedDB | Alarms wake it | Planned, 0.6 |
+| Chrome and Firefox extension | TypeScript | IndexedDB | Alarms wake it | [Works](../extension), not published |
 | Userscript | TypeScript | Userscript manager's storage | No, only while a matching page is open | [Done](apps.md#userscripts), not yet tried in a real manager |
 | Android | Rust through UniFFI (Kotlin) | App files, Keystore | Scheduled work | Planned, 0.7 |
 | iOS and iPadOS | Rust through UniFFI (Swift) | App files, Keychain | When the system allows it | Not in the plan yet |
