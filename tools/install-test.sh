@@ -170,4 +170,42 @@ client e create "$link" --app test --name fifth
 sed -n 's/^  Passphrase  //p' "$work/export.txt" | client e import "$work/copy.age" > /dev/null || fail "the import failed"
 client e get notes 4 | grep secret > /dev/null || fail "the import lacks a record"
 
+step "The machine is gone"
+connect d f sixth
+mkdir "$work/elsewhere"
+kybisis backup "$work/elsewhere" > /dev/null
+# After the backup: an edit, and a device that is removed.
+client d put notes 6 text="after the backup"
+client d sync
+client d remove sixth
+# As an operator copies it with the backups.
+cp -r /var/lib/kybisis/backups/transitions "$work/elsewhere/"
+systemctl stop nginx kybisis
+systemctl disable --quiet kybisis
+rm -r /var/lib/kybisis /etc/kybisis /etc/systemd/system/kybisis.service "$(command -v kybisis)"
+systemctl daemon-reload
+userdel kybisis
+client d put notes 7 text="while it was gone"
+if client d sync > /dev/null 2>&1; then fail "there should be no server"; fi
+
+begun=$SECONDS
+"$bin/kybisis" install --domain "$name" --agree-tos "${where[@]}" \
+  --acme-directory https://localhost:14000/dir --acme-ca /etc/pebble-ca.pem > /dev/null || fail "install again"
+systemctl stop kybisis
+kybisis restore --from "$(ls -d "$work"/elsewhere/kybisis-*)" || fail "restore on the new machine"
+systemctl start kybisis
+for _ in $(seq 50); do kybisis status > /dev/null 2>&1 && break; sleep 0.2; done
+if client f sync > "$work/f.txt" 2>&1 && ! grep -i removed "$work/f.txt" > /dev/null; then
+  fail "the restore brought a removed device back"
+fi
+client d sync || true
+client d confirm
+client d sync
+echo "From an empty machine to a synced edit: $((SECONDS - begun)) seconds"
+connect d g seventh
+for n in 4 5 6 7; do
+  client g get notes "$n" > /dev/null || fail "note $n is lost"
+done
+client g get notes 7 | grep "while it was gone" > /dev/null || fail "the edit made meanwhile is lost"
+
 step "Everything works"
