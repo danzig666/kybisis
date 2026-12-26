@@ -29,6 +29,15 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install ${{ env.RUST }} --profile minimal --component clippy,rustfmt
       - run: rustup default ${{ env.RUST }}
+      # Other people's libraries, compiled. Everything here is compiled again each time. Only `main` writes it.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: libraries
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: libraries-${{ matrix.os }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: libraries-${{ matrix.os }}-${{ env.RUST }}-
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Without exports, the command line and the built-in network stack, for programs that bring their own.
@@ -36,6 +45,20 @@ jobs:
       - run: cargo clippy -p kybisis-ffi --no-default-features --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo run --locked -p kybisis-fixtures -- --check
+      - name: Leave only the libraries
+        if: github.ref == 'refs/heads/main' && steps.libraries.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cargo clean --workspace
+          rm -rf target/debug/incremental
+          du -sh target
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.libraries.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: libraries-${{ matrix.os }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
 
   simulator:
     runs-on: ubuntu-latest
