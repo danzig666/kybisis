@@ -55,8 +55,9 @@ class SyncPanelTest {
 
     private fun show(sync: Sync) = screen.setContent { MaterialTheme { SyncPanel(sync) } }
 
+    /** Connecting tries for 20 s before it says that there is no server. */
     private fun see(text: String) =
-        screen.waitUntil("“$text”", 15_000) { screen.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        screen.waitUntil("“$text”", 40_000) { screen.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
 
     private fun press(text: String) {
         see(text)
