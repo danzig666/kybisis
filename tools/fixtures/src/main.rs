@@ -1,9 +1,10 @@
 //! `cargo run -p kybisis-fixtures` rewrites `spec/fixtures/`. With `--check` it changes nothing
 //! and fails if the files differ from what the code produces.
 //!
-//! `-- --histories 1000 --seed 7` prints that many random histories instead, one on each line, for
-//! `js/test/histories.ts`.
+//! `-- --histories 1000 --seed 7` prints that many random histories instead, one on each line, and
+//! `-- --exchanges 1000 --seed 7` random exchanges with the service, both for `js/test/histories.ts`.
 
+mod exchanges;
 mod histories;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -981,15 +982,23 @@ fn replica_fixtures() -> Json {
         .collect()
 }
 
-fn print_histories(count: u64, seed: u64) -> std::io::Result<()> {
+fn sync_fixtures() -> Json {
+    (1..=6)
+        .map(|seed| exchanges::exchange(seed, 60, false, seed % 3 == 0).0)
+        .collect()
+}
+
+type Random = fn(u64) -> (Json, BTreeSet<String>);
+
+fn print(make: Random, count: u64, seed: u64) -> std::io::Result<()> {
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let mut seen = BTreeSet::new();
     for seed in seed..seed + count {
-        let (history, kinds) = histories::history(seed, 200, seed % 4 == 0);
+        let (history, kinds) = make(seed);
         seen.extend(kinds);
         writeln!(out, "{history}")?;
     }
-    eprintln!("{count} histories with {}", Vec::from_iter(seen).join(", "));
+    eprintln!("{count} with {}", Vec::from_iter(seen).join(", "));
     out.flush()
 }
 
@@ -999,11 +1008,21 @@ fn main() -> ExitCode {
         let at = args.iter().position(|a| a == name)?;
         args.get(at + 1)?.parse().ok()
     };
-    if let Some(count) = number("--histories") {
-        return match print_histories(count, number("--seed").unwrap_or(1)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(_) => ExitCode::FAILURE,
-        };
+    let random: [(&str, Random); 2] = [
+        ("--histories", |seed| {
+            histories::history(seed, 200, seed % 4 == 0)
+        }),
+        ("--exchanges", |seed| {
+            exchanges::exchange(seed, 300, seed % 8 == 0, seed % 3 == 0)
+        }),
+    ];
+    for (name, make) in random {
+        if let Some(count) = number(name) {
+            return match print(make, count, number("--seed").unwrap_or(1)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
     }
     let check = std::env::args().any(|a| a == "--check");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/fixtures");
@@ -1018,6 +1037,7 @@ fn main() -> ExitCode {
         ("recovery.json", recovery_fixtures()),
         ("export.json", export_fixtures()),
         ("replica.json", replica_fixtures()),
+        ("sync.json", sync_fixtures()),
     ] {
         let path = dir.join(name);
         let text = serde_json::to_string_pretty(&content).expect("valid JSON") + "\n";

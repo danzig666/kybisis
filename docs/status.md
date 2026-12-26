@@ -95,8 +95,8 @@ answers, also for the notes and repairs.
 | Asked for | State |
 |---|---|
 | Rust and TypeScript agree on fixtures | Done for every format there is |
-| Rust and TypeScript agree on randomized state | Done for a device's copy of a vault: edits, clocks, held writes, sending, reading and repair. CI compares 1,000 new histories of 200 steps on every run, after every step. **Open:** the exchange with the service. |
-| TypeScript SDK | Started: [`replica.ts`](../js/src/replica.ts). **Open:** the exchange with the service, storage, and what an app calls. |
+| Rust and TypeScript agree on randomized state | Done for a device's copy of a vault: edits, clocks, held writes, sending, reading and repair. CI compares 1,000 new histories of 200 steps on every run, after every step. The same for the decisions in the exchange with the service, with 400 random exchanges on every run. |
+| TypeScript SDK | Started: [`replica.ts`](../js/src/replica.ts), [`sync.ts`](../js/src/sync.ts), and the [`session`](../js/src/session.ts) that uses them. [Tests](../js/service) with the real server cover sharing a vault with the Rust client, editing before connecting, lost requests and answers, several users of one store, a full vault, removing devices, recovery sheets and restored services. **Open:** storage in browsers and userscripts; connecting with a code; and what an app calls. |
 | Web UI | **Open** |
 | A private relay works without a shared service | Done in the service: each one has its own relay. **Open** for the web client. |
 

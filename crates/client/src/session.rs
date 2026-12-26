@@ -109,8 +109,10 @@ impl Session {
         // Stored before it is sent, so an answer that gets lost does not lose the vault.
         session.local.set("create", &body)?;
         if let Err(error) = session.finish_creation() {
-            if matches!(error, Error::Refused(_)) {
-                // There is no such vault and never will be.
+            if matches!(&error, Error::Refused(f) if f.code == Code::NotAllowed) {
+                // The link is no good, and there is no such vault. After any other refusal there may
+                // be one: an earlier copy of the request can have arrived, for example. Then the
+                // keys must not get lost.
                 drop(session);
                 let _ = std::fs::remove_file(path);
             }

@@ -9,6 +9,7 @@ import connect from "../../../spec/fixtures/connect.json" with { type: "json" };
 import recovery from "../../../spec/fixtures/recovery.json" with { type: "json" };
 import spake2 from "../../../spec/fixtures/spake2.json" with { type: "json" };
 import replica from "../../../spec/fixtures/replica.json" with { type: "json" };
+import sync from "../../../spec/fixtures/sync.json" with { type: "json" };
 import control from "../../../spec/fixtures/control.json" with { type: "json" };
 import crypto_ from "../../../spec/fixtures/crypto.json" with { type: "json" };
 import http from "../../../spec/fixtures/http.json" with { type: "json" };
@@ -48,7 +49,7 @@ function engine(): Row[] {
 }
 
 function cryptography(): Row[] {
-  const { passed, failed } = runFixtures({ cbor, merge, crypto: crypto_, http, control, connect, recovery, spake2, replica });
+  const { passed, failed } = runFixtures({ cbor, merge, crypto: crypto_, http, control, connect, recovery, spake2, replica, sync });
   const rows: Row[] = [["fixtures", `${passed} passed, ${failed.length} failed`, failed.length === 0]];
   for (const line of failed.slice(0, 5)) rows.push(["", line, false]);
 

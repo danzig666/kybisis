@@ -4,7 +4,8 @@ import { test } from "node:test";
 
 import { decode, encode } from "../src/cbor.ts";
 import { toHex } from "../src/bytes.ts";
-import { runFixtures } from "../src/fixtures.ts";
+import { replayExchange, runFixtures } from "../src/fixtures.ts";
+import { stored } from "./stored.ts";
 
 const load = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../spec/fixtures/${name}.json`, import.meta.url), "utf8"));
@@ -20,15 +21,20 @@ test("the shared fixtures agree with the Rust implementation", () => {
     recovery: load("recovery"),
     spake2: load("spake2"),
     replica: load("replica"),
+    sync: load("sync"),
   });
   assert.deepEqual(failed, []);
   assert.ok(passed > 740, `only ${passed} checks ran`);
 });
 
+test("what is stored after each step is the same device", () => {
+  for (const exchange of load("sync")) assert.equal(replayExchange(exchange, stored(1)), undefined);
+});
+
 test("a wrong expectation is reported", () => {
   const crypto = load("crypto");
   crypto.keys.data_key = crypto.keys.data_key.replace(/^../, "00");
-  const { failed } = runFixtures({ cbor: load("cbor"), merge: load("merge"), crypto, http: load("http"), control: load("control"), connect: load("connect"), recovery: load("recovery"), spake2: load("spake2"), replica: load("replica") });
+  const { failed } = runFixtures({ cbor: load("cbor"), merge: load("merge"), crypto, http: load("http"), control: load("control"), connect: load("connect"), recovery: load("recovery"), spake2: load("spake2"), replica: load("replica"), sync: load("sync") });
   assert.equal(failed.length, 1);
 });
 

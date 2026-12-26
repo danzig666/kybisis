@@ -1,0 +1,174 @@
+// The real server and the Rust client, for the tests in this directory:
+//
+//   cargo build -p kybisis-server -p kybisis-client && npm run test:service --prefix js
+
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import type { Value } from "../src/cbor.ts";
+import { publicKey } from "../src/hpke.ts";
+import { admit } from "../src/members.ts";
+import { SyncError, type Host } from "../src/service.ts";
+import { Session } from "../src/session.ts";
+import { MemoryStore } from "../src/store.ts";
+import { webHost } from "../src/web.ts";
+
+const exe = process.platform === "win32" ? ".exe" : "";
+const bin = process.env.KYBISIS_BIN ?? fileURLToPath(new URL("../../target/debug/", import.meta.url));
+const run = promisify(execFile);
+
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const probe = createServer();
+    probe.on("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as { port: number };
+      probe.close(() => resolve(port));
+    });
+  });
+
+export class Server {
+  readonly dir: string;
+  readonly origin: string;
+  private child: ChildProcess | undefined;
+
+  private constructor(port: number) {
+    this.dir = mkdtempSync(join(tmpdir(), "kybisis-"));
+    this.origin = `http://127.0.0.1:${port}`;
+    writeFileSync(
+      join(this.dir, "kybisis.toml"),
+      `origin = "${this.origin}"\nlisten = "127.0.0.1:${port}"\ndata_dir = "data"\ncreate = "key"\n` +
+        `browser_origins = ["*"]\n\n[tls]\nmode = "off"\n\n[storage]\ndefault_vault_mib = 1\n`,
+    );
+  }
+
+  static async start(): Promise<Server> {
+    const server = new Server(await freePort());
+    await server.resume();
+    return server;
+  }
+
+  async resume(): Promise<void> {
+    const child = spawn(join(bin, `kybisis${exe}`), ["serve", "--config", join(this.dir, "kybisis.toml")], {
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    this.child = child;
+    for (let i = 0; i < 200; i++) {
+      if (child.exitCode !== null) throw new Error("the server ended");
+      if (await fetch(`${this.origin}/healthz`).then((r) => r.ok, () => false)) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("the server does not answer");
+  }
+
+  async pause(): Promise<void> {
+    const child = this.child;
+    this.child = undefined;
+    if (!child || child.exitCode !== null) return;
+    const ended = new Promise((resolve) => child.once("exit", resolve));
+    child.kill();
+    await ended;
+  }
+
+  async stop(): Promise<void> {
+    await this.pause();
+    rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+
+  /** An operator's command. */
+  async command(...args: string[]): Promise<string> {
+    const { stdout } = await run(join(bin, `kybisis${exe}`), [...args, "--config", join(this.dir, "kybisis.toml")]);
+    return stdout;
+  }
+
+  async link(): Promise<string> {
+    return (await this.command("link")).split("\n")[0]!.trim();
+  }
+
+  /** The Rust client, for the device `name`. */
+  async rust(name: string, ...args: string[]): Promise<string> {
+    const { stdout } = await run(join(bin, `kybisis-client${exe}`), ["--data", join(this.dir, `${name}.db`), ...args]);
+    return stdout;
+  }
+
+  rustProcess(name: string, ...args: string[]): ChildProcess {
+    return spawn(join(bin, `kybisis-client${exe}`), ["--data", join(this.dir, `${name}.db`), ...args]);
+  }
+
+  async create(name: string, store = new MemoryStore(), host: Host = webHost): Promise<Session> {
+    const session = await Session.open(host, store, "test");
+    await session.create(await this.link(), name);
+    return session;
+  }
+
+  /** Adds a device without the relay. */
+  async add(admin: Session, name: string, options: { store?: MemoryStore; host?: Host; isAdmin?: boolean } = {}) {
+    const session = await Session.open(options.host ?? webHost, options.store ?? new MemoryStore(), "test");
+    const delivery = webHost.random(32);
+    const granted = await admit(admin, name, publicKey(delivery), options.isAdmin ?? false);
+    await session.join(delivery, granted, true);
+    return session;
+  }
+}
+
+export const fields = (values: Record<string, Value>) => new Map(Object.entries(values));
+
+/** The live values of a record as this device sees them. */
+export function values(session: Session, collection: string, id: string): Record<string, Value> | undefined {
+  const state = session.device.client.replica.get(collection, id);
+  if (!state?.fields) return undefined;
+  const out: Record<string, Value> = {};
+  for (const [name, { op }] of state.fields) if (op !== "clear") out[name] = op.set;
+  return out;
+}
+
+export const put = (session: Session, id: string, text: string) =>
+  session.edit((replica, time, opId) => replica.put("notes", id, fields({ text }), opId(), time));
+
+export const text = (session: Session, id: string) => values(session, "notes", id)?.text;
+
+/** Everything in the collection `notes`, for comparing devices. */
+export function notes(session: Session): string {
+  const view = session.device.client.replica.view().filter((c) => c.collection === "notes" && c.state.fields);
+  return JSON.stringify(view.map((c) => [c.id, text(session, c.id)]));
+}
+
+export const names = (session: Session) => session.device.members.devices.map((d) => d.name).sort();
+
+/** A connection that loses requests and answers. */
+export class Flaky implements Host {
+  /** Every request, and whether it was lost. */
+  readonly log: { method: string; path: string; body: Uint8Array | undefined }[] = [];
+  /** Decides what happens to a request: `before` it arrives, or its answer `after` it did. */
+  lose: (n: number, method: string, path: string) => "before" | "after" | undefined = () => undefined;
+  lost = 0;
+
+  readonly request: Host["request"] = async (request) => {
+    const path = new URL(request.url).pathname;
+    const loss = this.lose(this.log.push({ method: request.method, path, body: request.body }), request.method, path);
+    if (loss) this.lost++;
+    if (loss === "before") throw new Error("the connection failed");
+    const answer = await webHost.request(request);
+    if (loss === "after") throw new Error("the connection broke");
+    return answer;
+  };
+
+  readonly random = webHost.random;
+  readonly now = webHost.now;
+}
+
+/** Repeats something until the connection holds. Everything else that goes wrong counts. */
+export async function insist<T>(run: () => Promise<T>, attempts = 60): Promise<T> {
+  for (let n = 1; ; n++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!(error instanceof SyncError && error.problem === "offline") || n === attempts) throw error;
+    }
+  }
+}

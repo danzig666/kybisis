@@ -41,7 +41,7 @@ function write(value: Value, depth: number): Bytes {
   }
   const entries = [...value].map(([k, v]) => [writeText(k), write(v, depth + 1)] as const);
   entries.sort((a, b) => compareBytes(a[0], b[0]));
-  return concat(head(5, entries.length), ...entries.flatMap(([k, v]) => [k, v]));
+  return concat(head(5, entries.length), ...entries.map(([k, v]) => concat(k, v)));
 }
 
 function writeText(text: string): Bytes {

@@ -9,8 +9,16 @@ import { decode, encode, type Value } from "./cbor.ts";
 import * as connect from "./connect.ts";
 import * as control from "./control.ts";
 import * as recovery from "./recovery.ts";
-import { EditError, fromValue as changeFromValue, Replica, toValue as changeToValue } from "./replica.ts";
+import {
+  EditError,
+  fromValue as changeFromValue,
+  Replica,
+  toValue as changeToValue,
+  View,
+  type Change,
+} from "./replica.ts";
 import * as spake2 from "./spake2.ts";
+import * as sync from "./sync.ts";
 import * as env from "./envelope.ts";
 import { acceptPsk, openFrom, publicKey, sealTo, startPsk } from "./hpke.ts";
 import { signRequest, toText } from "./http.ts";
@@ -26,6 +34,7 @@ export interface Fixtures {
   recovery: any;
   spake2: any;
   replica: any;
+  sync: any;
 }
 
 type Typed = [string, any?];
@@ -170,6 +179,9 @@ export function runFixtures(fixtures: Fixtures): { passed: number; failed: strin
   attempt("the examples of RFC 9382", () => spake2Examples(fixtures.spake2, equal));
   attempt("replicas", () => {
     for (const history of fixtures.replica) equal(`history ${history.seed}`, replay(history), undefined);
+  });
+  attempt("exchanges", () => {
+    for (const exchange of fixtures.sync) equal(`exchange ${exchange.seed}`, replayExchange(exchange), undefined);
   });
   attempt("recovery", () => recover(fixtures.recovery, equal));
   return { passed, failed };
@@ -360,8 +372,10 @@ export function replay(history: any): string | undefined {
   return undefined;
 }
 
+const timeOf = (pair: any) => pair && { wallMs: pair[0], offsetMs: pair[1] ?? undefined };
+
 function repeat(device: Replica, step: any): unknown {
-  const time = step.time && { wallMs: step.time[0], offsetMs: step.time[1] ?? undefined };
+  const time = timeOf(step.time);
   const changes = () => (decode(fromHex(step.changes)) as Value[]).map(changeFromValue);
   switch (step.do) {
     case "settle":
@@ -383,6 +397,8 @@ function repeat(device: Replica, step: any): unknown {
     }
     case "adopt":
       return device.adoptIdentity(fromHex(step.id));
+    case "join":
+      return device.joinDrafts();
     case "withdraw":
       return device.withdraw(fromHex(step.op));
   }
@@ -552,4 +568,148 @@ function replacement(f: any, equal: Equal) {
   const failure = decode(fromHex(f.closed_failure));
   const note = failure instanceof Map ? failure.get("note") : undefined;
   equal("closed", toHex(encode(note ?? null)), toHex(encode([body, signature])));
+}
+
+const short = (value: Value) => toHex(sha256(encode(value)).slice(0, 6));
+const list = (changes: readonly Change[]): Value => changes.map(changeToValue);
+
+/** Everything about a client that its replica does not cover. */
+function smallDigest(client: sync.Client): string {
+  const copy = client.download;
+  const pages = copy?.pages?.map((p) => (p ? list(p) : null)) ?? null;
+  return short([client.smallState(), copy ? [copy.snapshot, copy.through ?? null, pages] : null]);
+}
+
+function requestValue(request: sync.Request): Value[] {
+  const { vault } = request;
+  switch (request.do) {
+    case "read":
+      return ["read", vault, request.after ?? null];
+    case "append":
+      return ["append", vault, request.after, request.batch.opId, list(request.batch.changes)];
+    case "pin":
+      return ["pin", vault, request.snapshot];
+    case "page":
+      return ["page", vault, request.snapshot, request.page];
+    case "publish":
+      return ["publish", vault, request.previous, request.snapshot, request.through, request.pages.map(list)];
+  }
+}
+
+function replyOf(value: any): sync.Reply {
+  const [is, a, b, c, d, e] = value;
+  const changes = (v: any): Change[] => v.map(changeFromValue);
+  switch (is) {
+    case "changes": {
+      const entries = a.map(([cursor, opId, content]: any) => ({ cursor, batch: { opId, changes: changes(content) } }));
+      return { is, entries, through: b, head: c, snapshot: d, readOnly: e, receipt: value[6] ?? undefined };
+    }
+    case "full required":
+      return { is, snapshot: a };
+    case "manifest":
+      return { is, through: a, pages: b };
+    case "page":
+      return { is, changes: changes(a) };
+    case "closed":
+      return { is, successor: a ?? undefined };
+    default:
+      return { is };
+  }
+}
+
+/** Stores a client and starts again from that, as after the end of the program. */
+function reload(client: sync.Client): sync.Client {
+  const again = (value: Value) => decode(encode(value));
+  const changes = (from: readonly Change[]) => (again(list(from)) as Value[]).map(changeFromValue);
+  const { confirmed, outbox } = client.replica.state;
+  const view = new View();
+  for (const change of changes([...confirmed.records.values()])) view.merge(change);
+  view.held = changes(confirmed.held);
+  const pending = outbox.map((p) => ({ ...p, change: changes([p.change])[0]! }));
+  const copy = client.download;
+  const download = copy && { ...copy, pages: copy.pages?.map((p) => p && changes(p)) };
+  return sync.Client.fromStored(again(client.smallState()), view, pending, download);
+}
+
+/** A place where the devices of an exchange are kept. */
+export interface Storage {
+  /** What the device would be after a restart. */
+  reload(device: number, client: sync.Client): sync.Client;
+  /** Called after every step. Returns what is wrong with the stored state. */
+  check(device: number, client: sync.Client): string | undefined;
+}
+
+/** Whether two clients are the same, as far as anyone could tell. */
+export const sameClient = (a: sync.Client, b: sync.Client): boolean =>
+  stateDigest(a.replica) === stateDigest(b.replica) && smallDigest(a) === smallDigest(b);
+
+/** Repeats an exchange that the Rust implementation had. Returns the first difference. */
+export function replayExchange(exchange: any, storage?: Storage): string | undefined {
+  const vault = fromHex(exchange.vault);
+  const devices: sync.Client[] = exchange.devices.map((id: string) => new sync.Client(new Replica(fromHex(id)), vault));
+  const asked: (sync.Request | undefined)[] = [];
+  for (const [n, step] of exchange.steps.entries()) {
+    const what = `exchange ${exchange.seed}, step ${n} (${step.do})`;
+    let client = devices[step.device]!;
+    const unused: Bytes[] = (step.ids ?? []).map(fromHex);
+    let missing = false;
+    const ids = () => {
+      const id = unused.shift();
+      missing ||= id === undefined;
+      return id ?? new Uint8Array(16);
+    };
+    const time = timeOf(step.time);
+    let result: unknown;
+    switch (step.do) {
+      case "ask":
+      case "compact": {
+        const request =
+          step.do === "ask" ?
+            client.nextRequest(timeOf(step.with), ids)
+          : client.compaction({ changes: step.with[0] ?? Infinity, bytes: step.with[1] ?? Infinity }, ids);
+        asked[step.device] = request;
+        const value = request && requestValue(request);
+        result = value && `${value[0]},${short(value)}`;
+        break;
+      }
+      case "answer": {
+        const reply = replyOf(decode(fromHex(step.reply)));
+        client.handle(asked[step.device]!, { restoreId: fromHex(step.restore_id), reply }, time, ids);
+        break;
+      }
+      case "many":
+        for (let i = 0; i < step.with[0]; i++) {
+          const fields = new Map([["a", "x".repeat(step.with[1])]]);
+          client.replica.put("many", String(i), fields, ids(), time);
+        }
+        break;
+      case "reload":
+        client = devices[step.device] = storage ? storage.reload(step.device, client) : reload(client);
+        break;
+      case "retry":
+        client.retrySpace();
+        break;
+      case "clone":
+        client.restoredLocally(fromHex(step.id));
+        break;
+      case "follow":
+        client.follow(fromHex(step.vault));
+        break;
+      case "adopt": {
+        const content = (decode(fromHex(step.changes)) as Value[]).map(changeFromValue);
+        client.adopt(fromHex(step.vault), content, fromHex(step.cursor), fromHex(step.snapshot), time, ids);
+        break;
+      }
+      default:
+        result = repeat(client.replica, step);
+    }
+    const expected = Array.isArray(step.result) ? step.result.join() : (step.result ?? undefined);
+    if (result !== expected) return `${what}: got ${result}, not ${expected}`;
+    if (missing || unused.length > 0) return `${what}: another number of identifiers`;
+    if (stateDigest(client.replica) !== step.state[0]) return `${what}: other records`;
+    if (smallDigest(client) !== step.state[1]) return `${what}: another state of the exchange`;
+    const wrong = storage?.check(step.device, client);
+    if (wrong) return `${what}: ${wrong}`;
+  }
+  return undefined;
 }

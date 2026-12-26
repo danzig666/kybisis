@@ -10,7 +10,8 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --test \"test/*.test.ts\""
+    "test": "node --test \"test/*.test.ts\"",
+    "test:service": "node --test \"service/*.test.ts\""
   },
   "dependencies": {
     "@noble/ciphers": "2.5.0",

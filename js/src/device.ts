@@ -1,0 +1,268 @@
+// The state of one device, and how it is laid out in a store.
+//
+//   identity     who this device is, and the present vault's keys. Absent until it is connected
+//   state        the small part of the exchange, see `Client.smallState`
+//   r...         a confirmed record
+//   held         writes whose stamp is in the future
+//   o<n>         an edit that is not confirmed yet. Their numbers give the order
+//   download     a copy in progress, with its pages in p<n>
+//   roster       the device list as the service has it
+//   batch        the sealed batch being sent
+//   pages_root   what the copy's manifest promises about its pages
+//   create       a request to create the vault, until it is known to have arrived
+//   decision     what this administrator decided about the present vault
+
+import { compareBytes, toHex, type Bytes } from "./bytes.ts";
+import { decode, encode, type Value } from "./cbor.ts";
+import { decodeIdentity, encodeIdentity, NOBODY, type Identity, type Members, type Place } from "./place.ts";
+import { fromValue, Replica, toValue, View, type Change, type Pending, type Phase } from "./replica.ts";
+import { SyncError } from "./service.ts";
+import type { Changes } from "./store.ts";
+import { Client, type StoredDownload } from "./sync.ts";
+import { decodeRoster } from "./wire.ts";
+
+const PHASES: readonly Phase[] = ["draft", "sent", "accepted"];
+const EXTRAS = ["roster", "batch", "pages_root", "create", "decision"] as const;
+export type Extra = (typeof EXTRAS)[number];
+
+/** Stands for the vault while there is none. */
+const NOWHERE = new Uint8Array(16);
+
+const incomplete = (what: string) => new SyncError("storage", `the local copy is damaged: ${what}`);
+
+export class Device {
+  private link: { identity: Identity; place: Place } | undefined;
+  client: Client;
+  /**
+   * Counts the steps of the exchange with the service. An answer is only used if this is what it was
+   * when the question was asked. Otherwise another tab went on, and the answer counts as lost.
+   */
+  epoch = 0;
+  members: Members = NOBODY;
+  readonly extras = new Map<Extra, Bytes>();
+  /** Of the pages of the copy in progress, by number. */
+  readonly digests = new Map<number, Bytes>();
+
+  // What the store has.
+  private readonly small = new Map<string, Bytes>();
+  private confirmed: View | undefined;
+  private keys = new Set<string>();
+  private outbox = new Map<string, { at: number; pending: Pending }>();
+  private pages: readonly (readonly Change[] | undefined)[] = [];
+
+  constructor(client: Client, link?: { identity: Identity; place: Place }) {
+    this.client = client;
+    this.link = link;
+  }
+
+  /** A device without content that is not connected. */
+  static fresh(replicaId: Bytes): Device {
+    return new Device(new Client(new Replica(replicaId), NOWHERE));
+  }
+
+  get isConnected(): boolean {
+    return this.link !== undefined;
+  }
+
+  private get linked() {
+    if (!this.link) throw new SyncError("not connected", "this app is not connected");
+    return this.link;
+  }
+
+  get identity(): Identity {
+    return this.linked.identity;
+  }
+
+  set identity(identity: Identity) {
+    this.linked.identity = identity;
+  }
+
+  get place(): Place {
+    return this.linked.place;
+  }
+
+  /** Undefined if the store has no device. */
+  static load(entries: ReadonlyMap<string, Bytes>): Device | undefined {
+    if (entries.size === 0) return undefined;
+    try {
+      return Device.read(entries);
+    } catch (error) {
+      if (error instanceof SyncError && error.problem === "storage") throw error;
+      throw incomplete((error as Error).message);
+    }
+  }
+
+  private static read(entries: ReadonlyMap<string, Bytes>): Device {
+    const access = entries.get("identity");
+    const link = access && decodeIdentity(access);
+    const need = (name: string): Value => {
+      const content = entries.get(name);
+      if (!content) throw incomplete(name);
+      return decode(content);
+    };
+    const view = new View();
+    const outbox: { at: number; pending: Pending }[] = [];
+    for (const [name, content] of entries) {
+      if (name[0] === "r" && name !== "roster") {
+        view.records.set(name.slice(1), fromValue(decode(content)));
+      } else if (name[0] === "o") {
+        const [opId, phase, change] = parts(decode(content), 3);
+        const pending = { opId: opId as Bytes, phase: PHASES[phase as number]!, change: fromValue(change!) };
+        outbox.push({ at: Number(name.slice(1)), pending });
+      }
+    }
+    if (entries.has("held")) view.held = (need("held") as Value[]).map(fromValue);
+    outbox.sort((a, b) => a.at - b.at);
+
+    const digests = new Map<number, Bytes>();
+    let download: StoredDownload | undefined;
+    if (entries.has("download")) {
+      const [snapshot, through, count] = parts(need("download"), 3);
+      const pages =
+        count === null ? undefined : (
+          Array.from({ length: count as number }, (_, n) => {
+            if (!entries.has(`p${n}`)) return undefined;
+            const [digest, changes] = parts(need(`p${n}`), 2);
+            digests.set(n, digest as Bytes);
+            return (changes as Value[]).map(fromValue);
+          })
+        );
+      download = { snapshot: snapshot as Bytes, through: (through as Bytes | null) ?? undefined, pages };
+    }
+    const [epoch, small] = parts(need("state"), 2);
+    const client = Client.fromStored(small!, view, outbox.map((o) => o.pending), download);
+    if (compareBytes(client.vault, link ? link.place.vault : NOWHERE) !== 0) throw incomplete("two vaults");
+
+    const device = new Device(client, link);
+    device.epoch = epoch as number;
+    for (const [n, digest] of digests) device.digests.set(n, digest);
+    for (const name of EXTRAS) {
+      const content = entries.get(name);
+      if (content) device.extras.set(name, content);
+    }
+    const roster = entries.get("roster");
+    if (roster && link) device.members = link.place.openRoster(decodeRoster(roster));
+
+    for (const name of ["identity", "state", "held", "download", ...EXTRAS]) {
+      const content = entries.get(name);
+      if (content) device.small.set(name, content);
+    }
+    device.confirmed = view;
+    device.keys = new Set(view.records.keys());
+    device.outbox = new Map(outbox.map((o) => [toHex(o.pending.opId), o]));
+    device.pages = client.download?.pages?.slice() ?? [];
+    return device;
+  }
+
+  /** Moves on to another vault and forgets what belongs to the one before it. */
+  enter(identity: Identity, place: Place): void {
+    this.link = { identity, place };
+    this.members = NOBODY;
+    this.extras.clear();
+  }
+
+  /** Connects to a vault. What is here becomes part of it, unless `fresh` starts a new local copy. */
+  connect(identity: Identity, place: Place, fresh?: Bytes): void {
+    if (fresh) this.client = new Client(new Replica(fresh), place.vault);
+    else this.client.follow(place.vault);
+    this.enter(identity, place);
+    this.epoch++;
+  }
+
+  /** Forgets the vault and its keys, and keeps the content. */
+  disconnect(): void {
+    this.link = undefined;
+    this.members = NOBODY;
+    this.extras.clear();
+    this.client.follow(NOWHERE);
+    this.epoch++;
+  }
+
+  /**
+   * What is different from the store. This device takes it as stored from then on, so it has to be
+   * loaded again if storing fails.
+   */
+  takeChanges(): Changes {
+    const changes = new Map<string, Bytes | undefined>();
+    this.records(changes);
+    this.edits(changes);
+    const held = this.client.replica.state.confirmed.held;
+    const copy = this.copy(changes);
+    const small: [string, Bytes | undefined][] = [
+      ["identity", this.link && encodeIdentity(this.link.identity, this.link.place)],
+      ["state", encode([this.epoch, this.client.smallState()])],
+      ["held", held.length > 0 ? encode(held.map(toValue)) : undefined],
+      ["download", copy],
+      ...EXTRAS.map((name): [string, Bytes | undefined] => [name, this.extras.get(name)]),
+    ];
+    for (const [name, content] of small) {
+      const stored = this.small.get(name);
+      if (content === stored || (content && stored && compareBytes(content, stored) === 0)) continue;
+      changes.set(name, content);
+      if (content) this.small.set(name, content);
+      else this.small.delete(name);
+    }
+    return changes;
+  }
+
+  private records(changes: Map<string, Bytes | undefined>) {
+    const { confirmed } = this.client.replica.state;
+    if (confirmed !== this.confirmed) {
+      for (const key of this.keys) if (!confirmed.records.has(key)) changes.set(`r${key}`, undefined);
+      this.keys = new Set(confirmed.records.keys());
+      this.confirmed = confirmed;
+    }
+    for (const key of confirmed.touched) {
+      const record = confirmed.records.get(key);
+      if (!record) continue;
+      changes.set(`r${key}`, encode(toValue(record)));
+      this.keys.add(key);
+    }
+    confirmed.touched.clear();
+  }
+
+  private edits(changes: Map<string, Bytes | undefined>) {
+    const { outbox } = this.client.replica.state;
+    const known = this.outbox;
+    const now = new Map<string, { at: number; pending: Pending }>();
+    const places = [...known.values()].map((o) => o.at);
+    let last = places.length > 0 ? places[places.length - 1]! : 0;
+    // What a repair puts in front of everything else gets numbers before those in use.
+    const ids = outbox.map((p) => toHex(p.opId));
+    const first = ids.findIndex((id) => known.has(id));
+    let before = (places[0] ?? 0) - Math.max(first, 0);
+    outbox.forEach((pending, n) => {
+      const id = ids[n]!;
+      const stored = known.get(id);
+      const at = stored ? stored.at : n < first ? before++ : ++last;
+      now.set(id, { at, pending });
+      if (stored?.pending !== pending) {
+        changes.set(`o${at}`, encode([pending.opId, PHASES.indexOf(pending.phase), toValue(pending.change)]));
+      }
+    });
+    for (const [id, { at }] of known) if (!now.has(id)) changes.set(`o${at}`, undefined);
+    this.outbox = now;
+  }
+
+  /** The copy in progress. Its pages are written once each. */
+  private copy(changes: Map<string, Bytes | undefined>): Bytes | undefined {
+    const copy = this.client.download;
+    const pages = copy?.pages ?? [];
+    if (!copy?.pages) this.digests.clear();
+    this.pages.forEach((page, n) => {
+      if (page && !pages[n]) changes.set(`p${n}`, undefined);
+    });
+    pages.forEach((page, n) => {
+      if (!page || page === this.pages[n]) return;
+      changes.set(`p${n}`, encode([this.digests.get(n) ?? new Uint8Array(0), page.map(toValue)]));
+    });
+    this.pages = pages.slice();
+    if (!copy) return undefined;
+    return encode([copy.snapshot, copy.through ?? null, copy.pages ? copy.pages.length : null]);
+  }
+}
+
+function parts(value: Value, length: number): Value[] {
+  if (!Array.isArray(value) || value.length !== length) throw incomplete("an entry");
+  return value;
+}

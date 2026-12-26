@@ -252,8 +252,12 @@ impl Http {
         body: &[u8],
     ) -> Result<Vec<u8>, Error> {
         match self.signed(keys, role, method, vault, rest, body) {
-            // That answer carried the right time. One more try with it.
-            Err(Error::Refused(failure)) if failure.code == Code::ClockSkew => {
+            // That answer carried the right time, so one more try can succeed. A request that was
+            // used before was delivered twice by something on the way, and the first answer is
+            // lost. Every request can be repeated.
+            Err(Error::Refused(failure))
+                if matches!(failure.code, Code::ClockSkew | Code::Replayed) =>
+            {
                 self.signed(keys, role, method, vault, rest, body)
             }
             other => other,

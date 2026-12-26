@@ -29,7 +29,7 @@ export function fromValue(value: Value): Change {
   return { collection, id, state: record.fromValue(state!) };
 }
 
-const keyOf = (c: { collection: string; id: string }) => `${c.collection.length}:${c.collection}${c.id}`;
+export const keyOf = (c: { collection: string; id: string }) => `${c.collection.length}:${c.collection}${c.id}`;
 
 /** In the order of the UTF-8 bytes. JavaScript's own order differs above U+FFFF. */
 function compareText(a: string, b: string): number {
@@ -86,6 +86,8 @@ const NOTHING: Clock = { ms: 0, counter: 0 };
 export class View {
   readonly records = new Map<string, Change>();
   held: Change[] = [];
+  /** Keys of the records that were merged into. Whoever stores them empties it. */
+  readonly touched = new Set<string>();
 
   /**
    * Merges a change, but holds back fields stamped after `limit`. The vector applies at once.
@@ -111,6 +113,7 @@ export class View {
     const key = keyOf(change);
     const mine = this.records.get(key);
     this.records.set(key, mine ? { ...change, state: merge(mine.state, change.state) } : change);
+    this.touched.add(key);
   }
 
   private hold(change: Change) {
@@ -320,6 +323,39 @@ export class Replica {
     if (size > MAX_CHANGE_BYTES) throw new EditError("too large");
     this.clock = clock;
     this.push({ opId, change, phase: "draft" });
+  }
+
+  /**
+   * Joins the drafts of each record into its first one, so that a device that stays offline or is
+   * not connected yet does not collect an entry for every edit. Drafts from before the clock was
+   * usable stay apart from later ones, because only they get new stamps.
+   */
+  joinDrafts(): void {
+    const plausible = (state: RecordState) => {
+      const last = newest(state);
+      return last && last.ms >= EARLIEST_MS;
+    };
+    const last = new Map<string, number>();
+    const kept: Pending[] = [];
+    for (const pending of this.outbox) {
+      if (pending.phase === "draft") {
+        const key = keyOf(pending.change);
+        const n = last.get(key);
+        const first = n === undefined ? undefined : kept[n];
+        if (n !== undefined && first) {
+          const [a, b] = [first.change.state, pending.change.state];
+          const [x, y] = [plausible(a), plausible(b)];
+          const joined = { ...pending.change, state: merge(a, b) };
+          if ((x === undefined || y === undefined || x === y) && sizeOf(joined) <= MAX_CHANGE_BYTES) {
+            kept[n] = { ...first, change: joined };
+            continue;
+          }
+        }
+        last.set(key, kept.length);
+      }
+      kept.push(pending);
+    }
+    if (kept.length < this.outbox.length) this.outbox = kept;
   }
 
   /**

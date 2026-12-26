@@ -62,3 +62,21 @@ export function signRequest(seed: Bytes, request: Unsigned): Record<string, stri
   headers["signature"] = `ky=:${base64(signature)}:`;
   return headers;
 }
+
+/** Undefined unless `text` is base64url of exactly `length` bytes, in its only valid spelling. */
+export function fromText(text: string, length: number): Bytes | undefined {
+  const out = new Uint8Array(length);
+  let [bits, held, at] = [0, 0, 0];
+  for (const c of text.replace(/-/g, "+").replace(/_/g, "/")) {
+    const six = ALPHABET.indexOf(c);
+    if (six < 0) return undefined;
+    held = ((held << 6) | six) & 0xffff;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      if (at < length) out[at] = (held >> bits) & 255;
+      at++;
+    }
+  }
+  return at === length && toText(out) === text ? out : undefined;
+}
