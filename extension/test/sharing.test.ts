@@ -57,6 +57,8 @@ const use = (tab: Tab, name: string, times: number) =>
 
 const isFirefox = (tab: Tab) => tabs.findIndex((t) => t === tab) === 1 && second.name === "firefox";
 const second = browsers[1] ?? browsers[0]!;
+/** So that a log shows who took part. */
+const who = `${browsers[0]!.name} and ${second.name}`;
 const all: Browser[] = [];
 const tabs: Tab[] = [];
 let server: Server;
@@ -90,7 +92,7 @@ after(async () => {
   await server?.stop();
 });
 
-test("the bookmarks of both are put together, each of them once", async () => {
+test(`${who}: the bookmarks of both are put together, each of them once`, async () => {
   for (const [n, tab] of tabs.entries()) {
     await tab.run(
       `${API}
@@ -107,7 +109,7 @@ test("the bookmarks of both are put together, each of them once", async () => {
   assert.match(other, /^both\[one two own. own.\]$/);
 });
 
-test("they agree again after many changes, whatever is ended", async () => {
+test(`${who}: they agree again after many changes, whatever is ended`, async () => {
   for (let round = 0; round < 6; round++) {
     await Promise.all(tabs.map((tab, n) => use(tab, `r${round}b${n}n`, 6)));
     await sleep((round % 4) * 60);
@@ -119,7 +121,7 @@ test("they agree again after many changes, whatever is ended", async () => {
   assert.equal(new Set(added).size, added.length, looks);
 });
 
-test("it asks before it deletes many of them", async () => {
+test(`${who}: it asks before it deletes many of them`, async () => {
   await tabs[0]!.run(`${API}
     const folder = await bookmarks.create({ parentId: "2", title: "many" });
     for (let n = 0; n < 80; n++) await bookmarks.create({ parentId: folder.id, title: "m" + n, url: "https://m.example/" + n });`);
@@ -141,7 +143,7 @@ test("it asks before it deletes many of them", async () => {
   for (const tab of tabs) assert.equal(await question(tab), "");
 });
 
-test("without it, everything stays as it is", async () => {
+test(`${who}: without it, everything stays as it is`, async () => {
   await tabs[0]!.run(`${API} await api.storage.local.set({ shareBookmarks: false }); await api.runtime.sendMessage("wake")`);
   const before = await look(tabs[0]!);
   await tabs[1]!.run(`${API} for (const n of await bookmarks.search({ title: "many" })) await bookmarks.update(n.id, { title: "changed" })`);
