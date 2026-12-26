@@ -1,0 +1,101 @@
+# Using Kybisis in a TypeScript or JavaScript app
+
+> Experimental. Nothing is published on npm yet, and stored data may become unreadable with any change
+> of the protocol. Build the files yourself: `npm ci && npm run build -w js`.
+
+| File | For |
+|---|---|
+| `js/dist/modules/index.js` | Web apps. About 220 KB, 80 KB compressed. Exporting and the camera load when they are used. |
+| `js/dist/kybisis.js` | Userscripts and pages without modules. One file with everything, about 360 KB, that defines `Kybisis`. |
+
+## An app with a list
+
+```ts
+import { Kybisis, panel } from "./kybisis/index.js";
+
+const sync = await Kybisis.open({
+  app: "org.example.films",             // never changes, and is the same on all platforms
+  relay: "https://sync.example.org",    // the server that helps with codes
+  deviceName: "Living room TV",
+});
+
+const films = sync.collection<{ title: string; seen?: boolean }>("films");
+films.subscribe((items) => draw(items));          // now, and after every change from anywhere
+await films.put("tt0089881", { title: "Ran" });   // stored on this device when this resolves
+await films.patch("tt0089881", { seen: true });
+
+const settings = panel(sync);                     // everything the user needs, as one element
+document.querySelector("#sync")!.append(settings.element);
+```
+
+The app works without a server. The user connects a device in the panel when they want to.
+
+A server lets in only the web pages it knows. Whoever runs it lists the app's address under
+[`browser_origins`](server.md). Userscripts do not need that.
+
+## What to know
+
+- **An edit is done when it is stored here.** Sending it is another matter, and `sync.status` tells about
+  it: `pending` counts what the server does not have yet. Do not show "synced" because `put` returned.
+- **IDs should come from what the record is about,** such as a film's number. Two devices that add the same
+  film then have one record. Use random IDs where two records may have the same content.
+- **Fields merge one by one.** If two devices change different fields of a record, both changes stay. If
+  they change the same field, the later one stays, and the other is in `sync.recent()` on the device
+  that made it.
+- **Deleting wins over editing.** `put` and `patch` do not bring a deleted record back. `recreate` does.
+- **There is no schema.** The library does not check what the fields of a record are. Versions of an app
+  that know a field keep it, and so do versions that do not. Add new fields with new names, treat
+  missing ones as normal, and use another `app` for content that older versions must not touch.
+- **`batch`** stores several edits as one step, which Undo takes back as one. Other devices can still see
+  the parts at different moments.
+- **One edit** can have up to 64 KiB, however many fields it changes. `put` fails with an `EditError` above that.
+  How much a vault holds is up to the server.
+
+## The panel
+
+`panel(sync, { language, remote, describe })` returns an element. It speaks English and Hungarian, works
+with a remote control's arrow keys, and follows the user's dark mode. Call `close()` when the page with
+it goes away. Colours can be set from outside:
+
+```css
+.sync { --kybisis-accent: #7a3fb0; --kybisis-on-accent: #fff; --kybisis-background: #fff; --kybisis-ink: #222; }
+```
+
+It works under a content security policy without `unsafe-inline`, except in browsers before Chromium 73,
+where it then has no style. The policy needs `connect-src` with the address of the server.
+
+An app that draws its own screens can use `Connecting`, which has the same steps without any drawing.
+
+## Userscripts
+
+```js
+// ==UserScript==
+// @name     Favourites
+// @match    https://films.example/*
+// @require  <where you host kybisis.js>
+// @grant    GM.getValue
+// @grant    GM.setValue
+// @grant    GM.deleteValue
+// @grant    GM.listValues
+// @grant    GM.xmlHttpRequest
+// @grant    GM_addValueChangeListener
+// @connect  sync.example.org
+// ==/UserScript==
+
+const manager = {
+  getValue: GM.getValue, setValue: GM.setValue, deleteValue: GM.deleteValue, listValues: GM.listValues,
+  xmlHttpRequest: GM.xmlHttpRequest,
+  // Without this one, tabs hear of each other a few seconds later.
+  addValueChangeListener: typeof GM_addValueChangeListener === "function" ? GM_addValueChangeListener : undefined,
+};
+const host = Kybisis.userscriptHost(manager);
+const sync = await Kybisis.Kybisis.open({
+  app: "org.example.favourites",
+  relay: "https://sync.example.org",
+  host,
+  store: new Kybisis.UserscriptStore(manager, "favourites", host),
+});
+```
+
+Read [what a userscript cannot protect](platforms.md#userscripts) first. Do not put `sync` on `window`, and
+connect devices on a site that you trust.

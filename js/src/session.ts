@@ -99,6 +99,9 @@ export class Session {
   private chainAsked = false;
   private busy: Promise<unknown> = Promise.resolve();
   private waiting: AbortController | undefined;
+  /** How often something ended a wait, and how often it had when the present wait was asked for. */
+  private interruptions = 0;
+  private waitingSince = 0;
 
   /** The app that the content belongs to. */
   readonly app: string;
@@ -243,6 +246,7 @@ export class Session {
 
   /** Ends a wait for news early. */
   interrupt(): void {
+    this.interruptions++;
     this.waiting?.abort();
   }
 
@@ -287,7 +291,13 @@ export class Session {
    * something to send. An edit ends the wait.
    */
   wait(seconds: number): Promise<Outcome> {
-    return this.exclusive(() => this.exchange(seconds));
+    const result = this.exclusive(() => {
+      this.waitingSince = since;
+      return this.exchange(seconds);
+    });
+    // It may be a while until the request is sent. What happens before that ends the wait too.
+    const since = this.interruptions;
+    return result;
   }
 
   async usage(): Promise<Usage> {
@@ -525,6 +535,7 @@ export class Session {
   /** An edit, or something that has to use the exchange, ends the wait. Then it asks again at once. */
   private async interruptible(waitS: number, run: (signal?: AbortSignal) => Promise<Answer>): Promise<Answer> {
     if (waitS === 0) return run();
+    if (this.interruptions !== this.waitingSince) throw new Interrupted();
     const waiting = new AbortController();
     this.waiting = waiting;
     try {

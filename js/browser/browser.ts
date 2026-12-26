@@ -11,6 +11,10 @@ const TYPES: Record<string, string> = { ".js": "text/javascript", ".html": "text
 const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Test</title><main><ul></ul></main><script type="module" src="/page.js"></script></html>`;
 
+/** Somebody else's page, for userscripts. */
+const FOREIGN = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Shop</title>
+<style>button { display: none }</style><main><ul></ul></main></html>`;
+
 /** Another origin than the service, with a policy as strict as a careful website's. */
 export class Site {
   private readonly server: Website;
@@ -28,14 +32,17 @@ export class Site {
 
   static async open(service: string, args: string[] = []): Promise<Site> {
     const server = createServer((request, response) => {
-      const { pathname } = new URL(request.url!, "http://localhost");
-      response.setHeader(
-        "content-security-policy",
-        `default-src 'none'; script-src 'self'; connect-src ${service}; frame-ancestors 'none'; ` +
-          "require-trusted-types-for 'script'",
-      );
+      const { pathname, searchParams } = new URL(request.url!, "http://localhost");
+      const connect = pathname === "/foreign" ? "'none'" : service;
+      if (!searchParams.has("lax")) {
+        response.setHeader(
+          "content-security-policy",
+          `default-src 'none'; script-src 'self'; connect-src ${connect}; frame-ancestors 'none'; ` +
+            "require-trusted-types-for 'script'",
+        );
+      }
       try {
-        const content = pathname === "/" ? PAGE : readFileSync(new URL(`../dist/test${pathname}`, import.meta.url));
+        const content = pathname === "/" ? PAGE : pathname === "/foreign" ? FOREIGN : readFileSync(new URL(`../dist/test${pathname}`, import.meta.url));
         response.setHeader("content-type", TYPES[extname(pathname) || ".html"] ?? "application/octet-stream");
         response.end(content);
       } catch {
@@ -62,14 +69,14 @@ export class Site {
     return context;
   }
 
-  async page(context: BrowserContext, query: Record<string, string> = {}): Promise<Page> {
+  async page(context: BrowserContext, query: Record<string, string> = {}, at = `${this.origin}/`): Promise<Page> {
     const page = await context.newPage();
     page.on("pageerror", (error) => this.errors.push(String(error)));
     page.on("console", (message) => {
       if (/Content Security Policy|Trusted/i.test(message.text())) this.errors.push(message.text());
     });
     page.setDefaultTimeout(8000);
-    await page.goto(`${this.origin}/?${new URLSearchParams(query)}`);
+    await page.goto(`${at}?${new URLSearchParams(query)}`);
     return page;
   }
 

@@ -329,3 +329,16 @@ test("a file brings everything to another device", async () => {
   await b.undo();
   assert.equal(films(b).get("1")?.fields.title, "mine");
 });
+
+test("a tab that was idle syncs once another tab has connected the device", async () => {
+  // Every store of `storage()` belongs to the same device.
+  const share = storage();
+  const [one, two] = [await open({ store: share() }), await open({ store: share() })];
+  assert.equal(two.status.state, "local");
+  await films(one).put("1", { title: "Ran" });
+  await one.session.create(await server.link(), "a");
+  await one.connected();
+  await until("the other tab is current", () => two.status.state === "current" && two.status.pending === 0, 8000);
+  assert.equal(two.devices().length, 1);
+  assert.deepEqual(titles(two), ["Ran"]);
+});

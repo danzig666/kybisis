@@ -273,6 +273,8 @@ export class Kybisis {
   private result: Outcome | Error | "busy" | undefined;
   private syncedMs: number | undefined;
   private last = "";
+  /** The vault that `result` is about. */
+  private vault = "";
   private planned = false;
   private closed = false;
 
@@ -282,6 +284,7 @@ export class Kybisis {
     this.deviceName = options.deviceName ?? "";
     this.around = options.surroundings ?? page;
     this.background = new Background(session, this.around, (result) => this.heard(result));
+    this.vault = this.vaultNow();
     session.keeper.onChange = () => this.onChange();
   }
 
@@ -389,8 +392,22 @@ export class Kybisis {
     return () => void this.listeners.delete(listener);
   }
 
+  private vaultNow(): string {
+    const { device } = this.session.keeper;
+    return device && !this.session.isFree ? toHex(device.place.vault) : "";
+  }
+
   private onChange() {
     this.shown = undefined;
+    const vault = this.vaultNow();
+    if (vault !== this.vault) {
+      this.vault = vault;
+      // Another tab may have connected this device. Nothing else would tell this one to begin.
+      if (vault !== "") {
+        this.result = undefined;
+        this.background.nudge();
+      }
+    }
     // One callback for changes that follow each other closely.
     if (this.planned || this.closed) return;
     this.planned = true;

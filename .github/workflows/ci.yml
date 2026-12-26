@@ -165,6 +165,8 @@ jobs:
       - run: npm run test:service -w js
         env:
           KYBISIS_STORE: userscript
+      # The interface, in the Chrome that the machine has.
+      - run: npm run test:browser -w js
 
   javascript:
     strategy:

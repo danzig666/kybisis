@@ -210,3 +210,18 @@ test("an edit ends the wait for news, and news end it too", async () => {
   assert.equal(a.device.client.replica.state.outbox.length, 0);
   assert.ok(Date.now() - begun < 5000);
 });
+
+test("a wait ends at any moment, also before its request is on the way", async () => {
+  const a = await server.create("a");
+  await a.sync();
+  for (let steps = 0; steps < 40; steps++) {
+    const start = performance.now();
+    const waiting = a.wait(20);
+    for (let n = 0; n < steps; n++) await Promise.resolve();
+    if (steps % 2) await put(a, "1", `edit ${steps}`);
+    else await a.sync();
+    await waiting;
+    const ms = performance.now() - start;
+    assert.ok(ms < 3000, `${ms} ms after ${steps} steps`);
+  }
+});

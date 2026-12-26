@@ -176,9 +176,16 @@ needs its own milestone: the Swift package, Keychain storage and the limits on b
 
 A userscript has no storage of its own with transactions, runs in many tabs at once and stops with
 the page. The SDK therefore needs replaceable storage and HTTP, and a rule for who may write.
-[Platforms](platforms.md#userscripts) has the proposal. It affects the design of the SDK in 0.4.
+[Platforms](platforms.md#userscripts) has the rule that was built.
 
 ### 12. The available TVs cannot prove the oldest targets
 
 The plan targets Chromium 68 and 94 (webOS 5 and webOS 23). The TVs at hand run webOS 10.2.2. Someone
 has to lend older hardware, or the promise has to be narrowed. **Owner:** TV maintainer.
+
+### 17. Apps give no schema
+
+The plan's example passes a `schema` when it opens the database. The protocol has none: a record is a set
+of named fields, and nothing says which ones belong there. An option that the library only stores would
+promise something it does not do, so it was left out. [Using Kybisis in an app](apps.md#what-to-know) says
+how to change content without breaking older versions.
