@@ -200,9 +200,8 @@ impl Session {
             if self.roster.get(device).is_none() {
                 return Ok(());
             }
-            if self.replace(Some(*device))? {
-                return Ok(());
-            }
+            // This may complete an earlier removal instead. Then the next round does this one.
+            self.replace(Some(*device))?;
         }
         Err(too_busy())
     }
@@ -236,33 +235,39 @@ impl Session {
     }
 
     /// One attempt to replace the vault by one without `remove`. Without a device to remove, the
-    /// service has lost the vault. Returns false if something changed in the meantime.
-    fn replace(&mut self, remove: Option<[u8; 32]>) -> Result<bool, Error> {
+    /// service has lost the vault.
+    ///
+    /// An unfinished decision is carried out as it is. An earlier attempt may have reached the
+    /// other devices before a restore, so every device it kept may already have the successor's
+    /// keys. Leaving one more device out of the same successor would not keep it out.
+    ///
+    /// If something changed in the meantime, nothing happens, and the caller looks again.
+    fn replace(&mut self, remove: Option<[u8; 32]>) -> Result<(), Error> {
         let source = self.place.vault;
         let stored = self.local.get("decision")?;
         let stored = stored.map(|d| Decision::decode(&d)).transpose()?;
-        let mut decision = match stored.filter(|d| d.source == source) {
+        let decision = match stored.filter(|d| d.source == source) {
             Some(decision) => decision,
-            None => self.decide()?,
+            None => {
+                let decision = self.decide(remove.into_iter().collect())?;
+                self.local.set("decision", &decision.encode()?)?;
+                decision
+            }
         };
-        if remove.is_some_and(|device| decision.remove.insert(device)) || remove.is_none() {
-            self.local.set("decision", &decision.encode()?)?;
-        }
         let head = match remove {
             Some(_) => match self.client.cursor() {
                 Some(cursor) => Some(cursor),
-                None => return Ok(false),
+                None => return Ok(()),
             },
             None => None,
         };
         match self.attempt(&decision, head) {
-            Ok(()) => Ok(true),
-            Err(Error::Refused(f)) if matches!(f.code, Code::Conflict | Code::Closed) => Ok(false),
-            Err(other) => Err(other),
+            Err(Error::Refused(f)) if matches!(f.code, Code::Conflict | Code::Closed) => Ok(()),
+            result => result,
         }
     }
 
-    fn decide(&self) -> Result<Decision, Error> {
+    fn decide(&self, remove: BTreeSet<[u8; 32]>) -> Result<Decision, Error> {
         let source = self.place.vault;
         let vault = VaultId::new(source.cell(), random())
             .ok_or_else(|| Error::Invalid("the vault names an impossible cell".to_owned()))?;
@@ -273,7 +278,7 @@ impl Session {
             source,
             create: place.creation(&self.identity, Cursor(first))?,
             place,
-            remove: BTreeSet::new(),
+            remove,
         })
     }
 

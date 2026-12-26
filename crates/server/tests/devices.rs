@@ -185,6 +185,48 @@ fn a_removal_survives_lost_answers() {
     assert_eq!(stays.list("notes"), a.list("notes"));
 }
 
+#[test]
+fn a_second_removal_waits_for_the_first() {
+    let port = free_port();
+    let proxy = Proxy::new(port);
+    let server = Server::with(port, proxy.origin.clone(), "");
+    let mut a = server.create("a");
+    let mut c = server.join("c", &mut a);
+    let mut d = server.join("d", &mut a);
+    for session in [&mut a, &mut c, &mut d] {
+        session.sync().unwrap();
+    }
+    let count = |file: &str, table: &str, filter: &str| -> i64 {
+        let db = rusqlite::Connection::open(server.path(file)).unwrap();
+        let sql = format!("SELECT count(*) FROM {table} WHERE {filter}");
+        db.query_row(&sql, [], |r| r.get(0)).unwrap()
+    };
+    // Stopped after the decision was stored and before the service carried it out.
+    let mut budget = 200;
+    loop {
+        proxy.allow(budget);
+        assert!(matches!(a.remove(&c.device()), Err(Error::Offline(_))));
+        budget += 100;
+        // Its file is locked while it is open.
+        drop(a);
+        let decided = count("a", "meta", "key = 'decision'") == 1;
+        a = Session::open(&server.path("a")).unwrap();
+        if decided {
+            break;
+        }
+    }
+    proxy.allow(i64::MAX);
+    let transitions = || count("data/cell-0.db", "transitions", "true");
+    assert_eq!(transitions(), 0);
+    // If the first had arrived and been undone by a restore, `d` could have its successor's keys.
+    // So `d` must not merely be left out of that one.
+    a.remove(&d.device()).unwrap();
+    assert_eq!(transitions(), 2);
+    assert_eq!(names(&mut a), ["a"]);
+    assert_eq!(c.sync().unwrap(), Outcome::Removed);
+    assert_eq!(d.sync().unwrap(), Outcome::Removed);
+}
+
 /// Restores a backup from before a removal. `notes` says whether what happened since is known.
 fn restored(notes: bool) {
     let mut server = Server::new();
