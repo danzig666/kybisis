@@ -1,0 +1,11 @@
+kybisis-trace 1
+scenario clones
+bug ReuseReplicaId
+seed 109
+violation DeletionCounterReused
+---
+put 1 1 0 0
+save-local 1
+delete 1 1
+load-local 1
+delete 1 1

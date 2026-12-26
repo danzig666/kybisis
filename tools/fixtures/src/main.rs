@@ -1,0 +1,413 @@
+//! `cargo run -p kybisis-fixtures` rewrites `spec/fixtures/`. With `--check` it changes nothing
+//! and fails if the files differ from what the code produces.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::ExitCode;
+
+use kybisis_core::cbor::{self, Value};
+use kybisis_core::envelope::{Context, Kind, OVERHEAD, padded_len, seal};
+use kybisis_core::hlc::Stamp;
+use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
+use kybisis_core::keys::AdminSecret;
+use kybisis_core::pages::{PageKind, page_digest, pages_root};
+use kybisis_core::record::{DeletionVector, FieldOp, FieldWrite, RecordState};
+use kybisis_sim::rng::Rng;
+use serde_json::{Value as Json, json};
+
+fn hex(bytes: impl AsRef<[u8]>) -> String {
+    bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// JSON cannot say "integer" or "bytes", so every value is a pair of a type and its content.
+/// Floats are the hexadecimal bits of their binary64 form.
+fn typed(value: &Value) -> Json {
+    match value {
+        Value::Null => json!(["null"]),
+        Value::Bool(b) => json!(["bool", b]),
+        Value::Int(n) => json!(["int", n.to_string()]),
+        Value::Float(n) => json!(["float", format!("{:016x}", n.to_bits())]),
+        Value::Bytes(b) => json!(["bytes", hex(b)]),
+        Value::Text(s) => json!(["text", s]),
+        Value::Array(a) => json!(["array", a.iter().map(typed).collect::<Vec<_>>()]),
+        Value::Map(m) => json!([
+            "map",
+            m.iter()
+                .map(|(k, v)| json!([k, typed(v)]))
+                .collect::<Vec<_>>()
+        ]),
+    }
+}
+
+fn cbor_fixtures() -> Json {
+    let number = |n: f64| Value::number(n).expect("a supported number");
+    let max = cbor::MAX_SAFE_INT;
+    let map = |entries: &[(&str, Value)]| {
+        Value::Map(
+            entries
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    };
+    let mut values = vec![
+        Value::Null,
+        Value::Bool(false),
+        Value::Bool(true),
+        Value::bytes([]),
+        Value::bytes([0xff; 24]),
+        Value::text(""),
+        Value::text("Árvíztűrő tükörfúrógép 🎬"),
+        // Composed and decomposed forms stay different.
+        Value::text("\u{e9}"),
+        Value::text("e\u{301}"),
+        Value::text("x".repeat(256)),
+        Value::Array(vec![]),
+        Value::Array(vec![Value::Int(1), Value::Array(vec![Value::Null])]),
+        map(&[]),
+        map(&[
+            ("b", Value::Int(1)),
+            ("aa", Value::Int(2)),
+            ("a", Value::Int(3)),
+            ("", Value::Int(4)),
+            ("é", Value::Int(5)),
+            ("zz", Value::Int(6)),
+            // UTF-16 code units order these two the other way round.
+            ("\u{ff5e}", Value::Int(7)),
+            ("\u{1f3ac}", Value::Int(8)),
+        ]),
+    ];
+    for n in [
+        0,
+        23,
+        24,
+        255,
+        256,
+        65_535,
+        65_536,
+        4_294_967_295,
+        4_294_967_296,
+        max,
+    ] {
+        values.push(Value::Int(n));
+        values.push(Value::Int(-n));
+    }
+    for n in [
+        1.5,
+        -1.5,
+        1_000_000.5,
+        1.1,
+        0.1,
+        5.960_464_477_539_063e-8, // smallest binary16
+        0.000_060_975_551_605_224_61,
+        1.401_298_464_324_817e-45, // smallest binary32
+        5e-324,
+        3.4e-39,
+        2_251_799_813_685_247.5,
+        2047.5,
+        2048.5,
+        8_388_607.5,
+    ] {
+        values.push(number(n));
+    }
+    let valid: Vec<Json> = values
+        .iter()
+        .map(|v| json!({ "value": typed(v), "hex": hex(cbor::encode(v).expect("encodable")) }))
+        .collect();
+
+    let invalid = [
+        ("integer longer than needed", "1817"),
+        ("length longer than needed", "580161"),
+        ("integer above 2^53-1", "1b0020000000000000"),
+        ("integer below -(2^53-1)", "3b001fffffffffffff"),
+        ("integral number as a float", "f93c00"),
+        ("negative zero", "f98000"),
+        ("float longer than needed", "fa3fc00000"),
+        ("infinity", "f97c00"),
+        ("not a number", "f97e00"),
+        (
+            "integral float outside the safe range",
+            "fb7e37e43c8800759c",
+        ),
+        ("duplicate key", "a2616101616102"),
+        ("keys out of order", "a2616201616101"),
+        ("longer key first", "a262616101616202"),
+        ("integer key", "a10101"),
+        ("indefinite array", "9fff"),
+        ("indefinite text", "7f6161ff"),
+        ("tag", "c100"),
+        ("undefined", "f7"),
+        ("unassigned simple value", "e0"),
+        ("two-byte simple value", "f820"),
+        ("invalid UTF-8", "61ff"),
+        ("encoded surrogate", "63eda080"),
+        ("trailing byte", "0000"),
+        ("truncated text", "6261"),
+        ("array longer than the input", "9bffffffff00000000"),
+        ("empty input", ""),
+        (
+            "nested too deeply",
+            "81818181818181818181818181818181818181818181818181818181818181818180",
+        ),
+    ];
+    let invalid: Vec<Json> = invalid
+        .into_iter()
+        .map(|(why, bytes)| json!({ "why": why, "hex": bytes }))
+        .collect();
+    json!({ "valid": valid, "invalid": invalid })
+}
+
+const TV: ReplicaId = ReplicaId([0x11; 16]);
+const PHONE: ReplicaId = ReplicaId([0x22; 16]);
+const LAPTOP: ReplicaId = ReplicaId([0x33; 16]);
+
+fn vector(counters: &[(ReplicaId, u64)]) -> DeletionVector {
+    let mut v = DeletionVector::default();
+    for (replica, counter) in counters {
+        v.set(*replica, *counter);
+    }
+    v
+}
+
+fn write(ms: u64, counter: u32, replica: ReplicaId, op: FieldOp) -> FieldWrite {
+    FieldWrite {
+        stamp: Stamp {
+            ms,
+            counter,
+            replica,
+        },
+        op,
+    }
+}
+
+fn state(v: &[(ReplicaId, u64)], fields: &[(&str, FieldWrite)]) -> RecordState {
+    let fields = fields
+        .iter()
+        .map(|(k, w)| ((*k).to_owned(), w.clone()))
+        .collect();
+    RecordState::live(vector(v), fields)
+}
+
+fn merge_fixtures() -> Json {
+    const T: u64 = 1_798_000_000_000;
+    let text = |s: &str| FieldOp::Set(Value::text(s));
+    let gone = |v: &[(ReplicaId, u64)]| RecordState::deleted(vector(v));
+    let mut cases: Vec<(String, Vec<RecordState>)> = vec![
+        (
+            "a deletion wins over an offline edit from a fast clock".into(),
+            vec![
+                state(&[], &[("title", write(T, 0, PHONE, text("Film")))]),
+                state(&[], &[("title", write(T * 2, 0, TV, text("Edited")))]),
+                gone(&[(PHONE, 1)]),
+            ],
+        ),
+        (
+            "an add that saw the deletion brings the record back".into(),
+            vec![
+                state(&[], &[("title", write(T, 0, PHONE, text("Film")))]),
+                gone(&[(PHONE, 1)]),
+                state(
+                    &[(PHONE, 1)],
+                    &[("title", write(T + 1, 0, LAPTOP, text("Film")))],
+                ),
+            ],
+        ),
+        (
+            "a delayed patch from before the deletion is ignored".into(),
+            vec![
+                state(
+                    &[(PHONE, 1)],
+                    &[("year", write(T, 0, LAPTOP, text("1994")))],
+                ),
+                state(&[], &[("title", write(T + 9, 0, TV, text("Old")))]),
+            ],
+        ),
+        (
+            "a patch may arrive before the recreation it belongs to".into(),
+            vec![
+                gone(&[(PHONE, 1)]),
+                state(
+                    &[(PHONE, 1)],
+                    &[("title", write(T + 2, 0, TV, text("New")))],
+                ),
+                state(
+                    &[(PHONE, 1)],
+                    &[
+                        ("title", write(T + 1, 0, LAPTOP, text("Film"))),
+                        ("year", write(T + 1, 0, LAPTOP, text("1994"))),
+                    ],
+                ),
+            ],
+        ),
+        (
+            "a second deletion the recreation did not see wins".into(),
+            vec![
+                gone(&[(PHONE, 1)]),
+                gone(&[(TV, 1)]),
+                state(&[(PHONE, 1)], &[("title", write(T, 0, LAPTOP, text("F")))]),
+            ],
+        ),
+        (
+            "two recreations merge".into(),
+            vec![
+                state(&[(PHONE, 1)], &[("title", write(T, 0, TV, text("A")))]),
+                state(&[(PHONE, 1)], &[("year", write(T, 0, LAPTOP, text("B")))]),
+            ],
+        ),
+        (
+            "equal stamps fall back to the encoded operation".into(),
+            vec![
+                state(&[], &[("v", write(T, 0, TV, FieldOp::Set(Value::Int(24))))]),
+                state(&[], &[("v", write(T, 0, TV, text("a")))]),
+                state(&[], &[("v", write(T, 0, TV, FieldOp::Clear))]),
+            ],
+        ),
+        (
+            "a record needs no fields".into(),
+            vec![gone(&[(TV, 1)]), state(&[(TV, 1)], &[])],
+        ),
+    ];
+    let mut rng = Rng::new(2026);
+    for n in 0..200 {
+        let inputs = (0..2 + rng.below(3))
+            .map(|_| random_state(&mut rng))
+            .collect();
+        cases.push((format!("random {n}"), inputs));
+    }
+    let bytes = |s: &RecordState| hex(cbor::encode(&s.to_value().expect("small")).expect("small"));
+    Json::Array(
+        cases
+            .iter()
+            .map(|(name, inputs)| {
+                let mut result = RecordState::deleted(DeletionVector::default());
+                inputs.iter().for_each(|s| result.merge(s));
+                json!({
+                    "name": name,
+                    "inputs": inputs.iter().map(bytes).collect::<Vec<_>>(),
+                    "result": bytes(&result),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn random_state(rng: &mut Rng) -> RecordState {
+    let replicas = [TV, PHONE, LAPTOP];
+    let v: Vec<_> = replicas.iter().map(|r| (*r, rng.below(2))).collect();
+    if rng.below(4) == 0 {
+        return RecordState::deleted(vector(&v));
+    }
+    let mut fields = BTreeMap::new();
+    for name in ["a", "bb", "c"] {
+        let op = match rng.below(6) {
+            0 => continue,
+            1 => FieldOp::Clear,
+            2 => FieldOp::Set(Value::Null),
+            3 => FieldOp::Set(Value::number(rng.below(9) as f64 / 4.0).expect("finite")),
+            4 => FieldOp::Set(Value::text("é".repeat(rng.below(20) as usize))),
+            _ => FieldOp::Set(Value::Int(rng.below(1000) as i64 - 500)),
+        };
+        let author = replicas[rng.below(3) as usize];
+        fields.insert(
+            name.to_owned(),
+            write(1000 + rng.below(3), rng.below(2) as u32, author, op),
+        );
+    }
+    RecordState::live(vector(&v), fields)
+}
+
+fn crypto_fixtures() -> Json {
+    let admin = AdminSecret::new(std::array::from_fn(|i| i as u8));
+    let member = admin.member_secret();
+    let key = member.data_key();
+    let vault = VaultId::new(5, [0xab; 12]).expect("a valid cell");
+    let snapshot = SnapshotId([0x5a; 16]);
+    let context = |kind| Context {
+        vault,
+        generation: 7,
+        kind,
+    };
+    let max = 1 << 18;
+    let sealed: Vec<Json> = [
+        ("batch", Kind::Batch(OpId([0x0f; 16])), 10),
+        ("manifest", Kind::Manifest(snapshot), 251),
+        ("data page", Kind::Page(snapshot, PageKind::Data, 3), 252),
+        ("index page", Kind::Page(snapshot, PageKind::Index, 0), 5000),
+        ("roster", Kind::Roster { revision: 300 }, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(n, (name, kind, length))| {
+        let payload: Vec<u8> = (0..length).map(|i| (i % 251) as u8).collect();
+        let nonce = [n as u8 + 1; 24];
+        let envelope = seal(&key, &context(kind), nonce, &payload, max).expect("fits");
+        json!({
+            "name": name,
+            "aad": hex(context(kind).aad()),
+            "nonce": hex(nonce),
+            "payload_length": length,
+            "envelope_length": envelope.len(),
+            // The payload is bytes 0, 1, ... 250, 0, ... and long envelopes are given as a digest.
+            "envelope_sha256": hex(page_digest(&envelope)),
+            "envelope": if envelope.len() <= 1024 { Json::from(hex(&envelope)) } else { Json::Null },
+        })
+    })
+    .collect();
+    let padding: Vec<Json> = [
+        5, 256, 257, 4096, 4097, 4608, 4609, 8192, 8193, 131_072, 131_073, 250_000, 262_103,
+    ]
+    .into_iter()
+    .map(|n| json!([n, padded_len(n, max - OVERHEAD)]))
+    .collect();
+    let data: Vec<[u8; 32]> = (0..3u8).map(|n| page_digest(&[n])).collect();
+    let index = [page_digest(b"index")];
+    json!({
+        "keys": {
+            "admin_secret": hex(std::array::from_fn::<u8, 32, _>(|i| i as u8)),
+            "member_secret": hex(member.expose()),
+            "admin_pub": hex(admin.signing_key().verifying_key().as_bytes()),
+            "member_pub": hex(member.signing_key().verifying_key().as_bytes()),
+            "data_key": hex(key.expose()),
+        },
+        "vault": { "cell": 5, "id": hex(vault.0) },
+        "envelopes": sealed,
+        "padding": {
+            "budget": max - OVERHEAD,
+            "framed_to_padded": padding,
+        },
+        "pages_root": {
+            "data": data.iter().map(hex).collect::<Vec<_>>(),
+            "index": index.iter().map(hex).collect::<Vec<_>>(),
+            "root": hex(pages_root(&data, &index)),
+            "root_of_nothing": hex(pages_root(&[], &[])),
+        },
+    })
+}
+
+fn main() -> ExitCode {
+    let check = std::env::args().any(|a| a == "--check");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/fixtures");
+    let mut stale = false;
+    for (name, content) in [
+        ("cbor.json", cbor_fixtures()),
+        ("merge.json", merge_fixtures()),
+        ("crypto.json", crypto_fixtures()),
+    ] {
+        let path = dir.join(name);
+        let text = serde_json::to_string_pretty(&content).expect("valid JSON") + "\n";
+        if check {
+            if std::fs::read_to_string(&path).ok().as_deref() != Some(&text) {
+                eprintln!("{name} does not match the code");
+                stale = true;
+            }
+        } else if let Err(error) = std::fs::write(&path, text) {
+            eprintln!("{}: {error}", path.display());
+            stale = true;
+        }
+    }
+    if stale {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}

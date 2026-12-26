@@ -1,0 +1,29 @@
+kybisis-trace 1
+scenario removal-restore
+bug ReplaceUnknownSource
+seed 282
+violation NeverSettles
+---
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+backup
+go 0
+go 0
+go 0
+remove 0 3
+go 0
+remove 0 1
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+restore

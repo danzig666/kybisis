@@ -1,0 +1,42 @@
+kybisis-trace 1
+scenario removal-restore
+bug NewSuccessorPerAttempt
+seed 8805
+violation NeverSettles
+---
+go 0
+go 0
+go 0
+go 2
+go 0
+go 2
+go 0
+go 0
+go 2
+backup
+go 0
+go 2
+go 2
+put 2 0 1 2
+go 2
+go 0
+go 0
+go 2
+go 2
+remove 0 3
+go 0
+go 2
+go 2
+go 2
+go 2
+go 2
+go 2
+go 0
+go 0
+go 0
+go 2
+go 2
+go 0
+go 2
+restore
+go 2
