@@ -249,7 +249,13 @@ impl Session {
             return Err(not_admin());
         }
         for _ in 0..ATTEMPTS {
-            match self.sync()? {
+            let outcome = self.sync()?;
+            if matches!(outcome, Outcome::ReadOnly | Outcome::Unknown) && self.has_arrived()? {
+                // From before the vault moved. There must not be two of them.
+                self.resume_move()?;
+                continue;
+            }
+            match outcome {
                 Outcome::ReadOnly => {
                     if self.fetch_roster()? < self.roster.revision {
                         // Devices were added after the backup.
@@ -396,20 +402,19 @@ impl Session {
         self.save(Touched::All)
     }
 
+    /// What a note says, if this vault's administrator signed it about this vault.
+    pub(crate) fn verified(&self, note: &Note) -> Result<Transition, Error> {
+        note.verified(&self.place.admin_pub)
+            .filter(|t| t.follows(self.place.vault, self.place.generation))
+            .ok_or(Error::Damaged("the note about the closed vault"))
+    }
+
     /// Finds out from a closed vault's note where this device belongs now.
     pub(crate) fn move_on(&mut self, note: Option<&(Vec<u8>, [u8; 64])>) -> Result<Closure, Error> {
         let forged = || Error::Damaged("the note about the closed vault");
         let (body, signature) = note.cloned().ok_or_else(forged)?;
         let note = Note { body, signature };
-        let transition = note
-            .verified(&self.place.admin_pub)
-            .filter(|t| t.follows(self.place.vault, self.place.generation))
-            .ok_or_else(forged)?;
-        if transition.origin.is_some() {
-            return Err(Error::Invalid(
-                "the vault moved to another service, which is not supported yet".to_owned(),
-            ));
-        }
+        let transition = self.verified(&note)?;
         if !transition.grants.contains_key(&self.device()) {
             return Ok(Closure::Revoked);
         }
@@ -417,8 +422,8 @@ impl Session {
         Ok(Closure::Successor(self.place.vault))
     }
 
-    /// Takes the keys to the successor out of a verified transition and stores them.
-    fn follow(&mut self, transition: &Transition, note: Note) -> Result<(), Error> {
+    /// Takes the keys to the successor out of a verified transition.
+    pub(crate) fn granted(&self, transition: &Transition) -> Result<Place, Error> {
         let damaged = || Error::Damaged("the access to the new vault");
         let sealed = transition.grants.get(&self.device()).ok_or_else(damaged)?;
         let access = Access::open(
@@ -437,13 +442,34 @@ impl Session {
         if place.member_pub() != transition.member_pub {
             return Err(damaged());
         }
+        Ok(place)
+    }
+
+    /// Goes to the successor that a verified transition names, and stores that.
+    fn follow(&mut self, transition: &Transition, note: Note) -> Result<(), Error> {
+        let place = self.granted(transition)?;
         let mut identity = self.identity.clone();
-        if place.keys.admin.is_some() {
+        // Another service begins to count anew, and needs none of the notes from before.
+        let http = match &transition.origin {
+            Some(origin) => {
+                identity.origin.clone_from(origin);
+                identity.chain.clear();
+                Some(self.http.to(origin)?)
+            }
+            None => None,
+        };
+        if place.keys.admin.is_some() && http.is_none() {
             identity.chain.push(note);
         }
         // If the program stops before the rest is stored, opening the file again starts from the
         // new vault with the old content and reads the difference.
-        self.data.local.enter(&identity.encode(&place)?)?;
+        self.data
+            .local
+            .enter(&identity.encode(&place)?, http.is_some())?;
+        if let Some(http) = http {
+            self.http = http;
+            self.full_under = None;
+        }
         self.identity = identity;
         self.place = place;
         self.roster = Roster::default();
@@ -456,7 +482,7 @@ impl Session {
 pub(crate) fn blocked(outcome: Outcome) -> Error {
     Error::Refused(
         match outcome {
-            Outcome::ReadOnly => Code::ReadOnly,
+            Outcome::ReadOnly | Outcome::Moving => Code::ReadOnly,
             Outcome::Unknown => Code::UnknownVault,
             _ => Code::NotAllowed,
         }

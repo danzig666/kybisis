@@ -124,6 +124,14 @@ answers, also for the notes and repairs.
 | Container image | [Done](server.md#in-a-container), without rights and with a read-only system. CI uses it on x86-64 and ARM. **Open:** publishing it. |
 | Home Assistant app | [Done](server.md#in-home-assistant), as far as it can be tested without Home Assistant. CI runs it in Docker with the network, settings and data directory that Home Assistant would give it, makes a backup the same way, goes back to it, and the vault waits for its administrator. **Open:** Home Assistant itself, a proxy or tunnel in it, and an app store entry. A restore there also deletes the app's own daily copies and what it knows about removed devices, so a device removed after the backup can read the backup's content until an administrator confirms. |
 
+## 0.8
+
+| Asked for | State |
+|---|---|
+| Move a vault to another server | [Done](server.md#moving-to-another-server) for native apps, C and the command line. The [rules](../sim/src/moving.rs) were searched for every order of events, with lost and late requests and restored backups. [Tests](../crates/server/tests/moving.rs) move vaults between two real servers and lose every request in turn, or its answer, or end the server right after it. Each time the same device goes on, gives up, or another administrator goes on, and all devices end in one vault with every edit. Browsers follow. **Open:** starting a move in a browser, and a real browser that asks for permission. If the old server is restored to before the move and has also lost its notes, its administrator's other devices could accept that copy, and there would be two vaults. |
+| Combine two vaults | Not begun |
+| Load tests with measured numbers, maintenance | Not begun |
+
 ## Measurements
 
 Native probe (`tools/probe`), run from the command line on an LG C3 TV with webOS 10.2.2:

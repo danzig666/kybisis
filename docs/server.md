@@ -180,9 +180,29 @@ contains until an administrator confirms.
 A disk image or snapshot of a machine that was put back is also a restore, but the service cannot know
 that. Run `kybisis restore` with a backup from it instead of just starting it.
 
+## Moving to another server
+
+Every vault can move to another server, and its devices follow without being connected again. It takes one
+administrator's device and a setup link from the other server, because each vault moves by itself:
+
+```sh
+kybisis-client move "https://new.example.org/c#setup=..."
+```
+
+- The content is copied first. The vault takes no changes only for the last few requests, and changes made then
+  wait on the devices.
+- If something fails, `kybisis-client move` goes on where it stopped, and `kybisis-client move --cancel` gives
+  it up. Any other administrator can do that too once the vault takes no more changes.
+- **Keep the old server running** until every device has synchronized once. It tells them where the vault
+  is now. A device that comes back after it is gone has to be connected again.
+- **Make a new recovery sheet.** The one from before has the address of the old server.
+- Web pages can only follow if the new server has their address under `browser_origins`. A browser extension
+  asks for permission to use the new address, and a userscript needs a `@connect` line for it.
+- The old server knows where the vault went, and keeps the backups it made.
+
 ## Not there yet
 
-Limits per address for anything but connecting, removing a vault, and moving to another address.
+Limits per address for anything but connecting, removing a vault, and giving a server another address. A vault can [move](#moving-to-another-server) instead.
 
 ## Try it with two devices
 

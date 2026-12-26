@@ -53,9 +53,9 @@ export class Server {
   readonly origin: string;
   private child: ChildProcess | undefined;
 
-  private constructor(port: number, top: string, storage: string, pages: string[]) {
+  private constructor(port: number, top: string, storage: string, pages: string[], origin?: string) {
     this.dir = mkdtempSync(join(tmpdir(), "kybisis-"));
-    this.origin = `http://127.0.0.1:${port}`;
+    this.origin = origin ?? `http://127.0.0.1:${port}`;
     writeFileSync(
       join(this.dir, "kybisis.toml"),
       `origin = "${this.origin}"\nlisten = "127.0.0.1:${port}"\ndata_dir = "data"\n${top}\n` +
@@ -63,9 +63,13 @@ export class Server {
     );
   }
 
-  /** `pages`: the web pages that may use it. */
-  static async start(top = 'create = "key"', storage = "", pages = ["*"]): Promise<Server> {
-    const server = new Server(await freePort(), top, storage, pages);
+  /** `pages`: the web pages that may use it. `origin`: a way to it that hears the port first. */
+  static async start(
+    top = 'create = "key"', storage = "", pages = ["*"], origin?: string, hear?: (port: number) => void,
+  ): Promise<Server> {
+    const port = await freePort();
+    hear?.(port);
+    const server = new Server(port, top, storage, pages, origin);
     await server.resume();
     return server;
   }

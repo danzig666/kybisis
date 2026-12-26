@@ -485,7 +485,7 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 | `POST /move` (administrator) | *departure* | Empty. The vault takes no more writes. |
 | `GET /move` (administrator) | | *departure*, or `not_found` |
 | `DELETE /move/{attempt}` (administrator) | | Empty. The vault takes writes again. |
-| `POST /move/{attempt}/finish` (administrator) | | Empty. From now on the vault is `closed`. |
+| `POST /move/{attempt}/finish` (administrator) | Empty, or an array with the *note* | Empty. From now on the vault is `closed`. |
 | `POST /arrival` (its administrator) | *create* | Empty |
 | `GET /arrival` (its administrator) | | *arrival* |
 | `POST /arrival/activate` (its administrator) | *activate* | Empty |
@@ -833,14 +833,17 @@ An app shows these numbers first. A file from another `app` is refused.
 ## 17. Moving to another service
 
 *The rules are modelled: [`sim/src/moving.rs`](../sim/src/moving.rs) goes through every order of events. The
-messages have fixtures in [`control.json`](fixtures/control.json). Neither service nor client does it yet.*
+messages have fixtures in [`control.json`](fixtures/control.json). The service, the
+Rust client and, for following, the TypeScript client do it.*
 
 A vault can move to another service, and its devices follow without being connected again. The two services
 do not know each other and do not talk to each other. An administrator's device asks both and does one step
 after the other.
 
 At most one of the two vaults takes writes at any time. In between there can be none, and then edits
-wait on the devices.
+wait on the devices. One case is not covered: the source's service is restored from a backup, and an administrator
+accepts what it has although the vault had moved. That ends with *finish* if the device that moved it had
+not finished yet. If it had, and the service has also lost its copy of the note, there are two vaults.
 
 ### Parts
 
@@ -910,8 +913,13 @@ An administrator asks the source first and then the new vault, and does what fol
 - Everyone can stop at any point and go on later. Any other administrator can go on as soon as the source
   is frozen: `GET /move` has the note, and in it are the address and a grant for each administrator.
 - The device that decides stores the new vault's ID and secrets before it sends anything.
-- If the source was restored from a backup and is not frozen any longer, the administrator hands over the note
-  as in section 9.
+- If the source was restored from a backup and is not frozen any longer, the administrator sends the note
+  with *finish*. The service checks it as if the vault was being frozen, except for the position: the new vault
+  takes writes already, so there is no way back. That also works after another administrator has confirmed the
+  backup. What devices have written there since, they bring along. A note from anyone but an administrator's signed
+  request must not close a vault that was not restored, because it can belong to an attempt that was given up.
+- If the source was replaced after such a restore, the note does not fit any more. The administrator then forgets
+  the new vault, which no other device knows.
 
 ### Afterwards
 

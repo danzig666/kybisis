@@ -170,8 +170,9 @@ impl Local {
         Ok(())
     }
 
-    /// Stores the access to a successor and forgets what belongs to the vault before it.
-    pub fn enter(&self, identity: &[u8]) -> Result<(), Error> {
+    /// Stores the access to a successor and forgets what belongs to the vault before it. `elsewhere` says
+    /// that it is at another service, which ends every move that was begun here.
+    pub fn enter(&self, identity: &[u8], elsewhere: bool) -> Result<(), Error> {
         let tx = self.db.unchecked_transaction()?;
         tx.execute(
             "INSERT OR REPLACE INTO meta VALUES ('identity', ?)",
@@ -181,6 +182,9 @@ impl Local {
             "DELETE FROM meta WHERE key IN ('roster', 'decision', 'batch', 'pages_root')",
             [],
         )?;
+        if elsewhere {
+            tx.execute("DELETE FROM meta WHERE key = 'move'", [])?;
+        }
         Ok(tx.commit()?)
     }
 
