@@ -101,18 +101,9 @@ export class Device {
       return decode(content);
     };
     const view = new View();
-    const outbox: { at: number; pending: Pending }[] = [];
-    for (const [name, content] of entries) {
-      if (name[0] === "r" && name !== "roster") {
-        view.records.set(name.slice(1), fromValue(decode(content)));
-      } else if (name[0] === "o") {
-        const [opId, phase, change] = parts(decode(content), 3);
-        const pending = { opId: opId as Bytes, phase: PHASES[phase as number]!, change: fromValue(change!) };
-        outbox.push({ at: Number(name.slice(1)), pending });
-      }
-    }
+    const outbox = Device.editsIn(entries);
+    for (const [key, record] of Device.recordsIn(entries)) view.records.set(key, record);
     if (entries.has("held")) view.held = (need("held") as Value[]).map(fromValue);
-    outbox.sort((a, b) => a.at - b.at);
 
     const digests = new Map<number, Bytes>();
     let download: StoredDownload | undefined;
@@ -159,6 +150,39 @@ export class Device {
     this.link = { identity, place };
     this.members = NOBODY;
     this.extras.clear();
+  }
+
+  /** What `identity` in a store says. */
+  static linkOf(content: Bytes): { identity: Identity; place: Place } {
+    return decodeIdentity(content);
+  }
+
+  /** The edits in a store that are not confirmed yet, in order, with their numbers. */
+  static editsIn(entries: ReadonlyMap<string, Bytes>): { at: number; pending: Pending }[] {
+    const edits: { at: number; pending: Pending }[] = [];
+    for (const [name, content] of entries) {
+      if (name[0] !== "o") continue;
+      const [opId, phase, change] = parts(decode(content), 3);
+      const pending = { opId: opId as Bytes, phase: PHASES[phase as number]!, change: fromValue(change!) };
+      edits.push({ at: Number(name.slice(1)), pending });
+    }
+    return edits.sort((a, b) => a.at - b.at);
+  }
+
+  /** Who writes the edits in a store. */
+  static authorIn(entries: ReadonlyMap<string, Bytes>): Bytes {
+    const state = entries.get("state");
+    const small = state && parts(decode(state), 2)[1];
+    return Array.isArray(small) && small[1] instanceof Uint8Array ? small[1] : NOWHERE;
+  }
+
+  /** The confirmed records in a store. */
+  static recordsIn(entries: ReadonlyMap<string, Bytes>): Map<string, Change> {
+    const records = new Map<string, Change>();
+    for (const [name, content] of entries) {
+      if (name[0] === "r" && name !== "roster") records.set(name.slice(1), fromValue(decode(content)));
+    }
+    return records;
   }
 
   /** Connects to a vault. What is here becomes part of it, unless `fresh` starts a new local copy. */
