@@ -246,6 +246,20 @@ outbox. The service accepts it only if the previous snapshot is still active and
 is in the current history. It then drops the log through the oldest snapshot it still keeps, pinned
 ones included, and nothing after it.
 
+**No space.** `vault_quota` says that a batch does not fit the allowance (section 10). The batch was never
+accepted, so its changes may go into other batches with new operation IDs. The device then
+
+1. sends the deletions in its outbox first, in batches of their own, because they are small. The order in which changes
+   arrive does not matter for the result,
+2. compacts, since what was deleted takes up space until the next snapshot, and
+3. sends the rest.
+
+If not even a deletion fits, a member waits until there is room. An administrator who has deleted something replaces
+the vault as in section 8, without removing a device. The new snapshot is what is confirmed, merged with the deletions
+in its own outbox and nothing else from there. It keeps every deletion marker, so the other devices bring their edits
+along as after any other replacement. This only happens if the content gets smaller, and once for the
+same situation, because it sends everything again.
+
 ## 8. Generation changes
 
 *Modelled and tested. The fixtures are in [`control.json`](fixtures/control.json).*
@@ -378,6 +392,7 @@ The simulator does not use them.*
 - The active snapshot and the log after it are charged, with padding and overhead.
 - An append must fit exactly or fail as a whole. A compaction must fit or make the vault smaller.
 - Lowering an allowance never removes data. It only stops growth.
+- A successor may take as much as its source holds, also above the allowance.
 - Byte counts in responses are decimal strings. `policy_revision` is `"<server>:<vault>"` and is only
   compared for equality.
 
@@ -852,7 +867,8 @@ An app shows these numbers first. A file from another `app` is refused.
 
 ## 17. Moving to another service
 
-*The rules are modelled: [`sim/src/moving.rs`](../sim/src/moving.rs) goes through every order of events. The
+*The rules are modelled: [`sim/src/moving.rs`](../sim/src/moving.rs) goes through every order of events while
+nothing is restored. What happens after a restore, and *finish* with a note, are only tested, against real services. The
 messages have fixtures in [`control.json`](fixtures/control.json). The service, the
 Rust client and, for following, the TypeScript client do it.*
 

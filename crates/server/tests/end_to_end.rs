@@ -147,6 +147,85 @@ fn a_vault_grows_past_its_allowance_while_devices_are_connected() {
 }
 
 #[test]
+fn deletions_go_ahead_of_what_does_not_fit() {
+    let server = Server::new();
+    let mut a = server.create("a.db");
+    let mut b = server.join("b.db", &mut a);
+    fill(&mut a, 0, 3 * MIB / 2);
+    assert_eq!(a.sync().unwrap(), Outcome::Full);
+    b.sync().unwrap();
+    let there = b.list("blobs").len();
+    let missing = a.list("blobs").len() - there;
+    assert!(missing > 0);
+
+    // The same device deletes something. That waits behind what does not fit.
+    let present: Vec<_> = b.list("blobs").into_iter().map(|(id, _)| id).collect();
+    for id in &present[..missing + 3] {
+        a.delete("blobs", id).unwrap();
+    }
+    assert_eq!(a.sync().unwrap(), Outcome::Current);
+    assert_eq!(a.waiting(), 0);
+    assert_eq!(b.sync().unwrap(), Outcome::Current);
+    assert_eq!(b.list("blobs"), a.list("blobs"));
+    assert_eq!(b.list("blobs").len(), there - 3);
+    assert_eq!(a.vault(), b.vault());
+    assert!(a.usage().unwrap().used_bytes <= MIB as u64);
+}
+
+#[test]
+fn an_administrator_makes_room_where_not_even_a_deletion_fits() {
+    let server = Server::new();
+    let mut a = server.create("a.db");
+    server.quota(&a, "4");
+    let count = fill(&mut a, 0, 3 * MIB);
+    assert_eq!(a.sync().unwrap(), Outcome::Current);
+    let mut b = server.join("b.db", &mut a);
+    b.sync().unwrap();
+    server.quota(&a, "1");
+    let ids: Vec<_> = a.list("blobs").into_iter().map(|(id, _)| id).collect();
+    a.compact().unwrap();
+    let (vault, before) = (a.vault(), a.usage().unwrap().used_bytes);
+
+    // A member cannot do anything about it. Nothing gets lost.
+    b.put("notes", "b", field(Value::text("from b"))).unwrap();
+    b.delete("blobs", &ids[0]).unwrap();
+    for _ in 0..2 {
+        assert_eq!(b.sync().unwrap(), Outcome::Full);
+        assert_eq!((b.waiting(), b.vault()), (2, vault));
+    }
+
+    // Nor does an administrator who only adds something.
+    a.put("notes", "a", field(Value::text("from a"))).unwrap();
+    assert_eq!(a.sync().unwrap(), Outcome::Full);
+    assert_eq!(a.vault(), vault);
+    // This is less, but still more than the allowance.
+    a.delete("blobs", &ids[1]).unwrap();
+    assert_eq!(a.sync().unwrap(), Outcome::Full);
+    assert_ne!(a.vault(), vault);
+    assert_eq!(a.waiting(), 1);
+    let usage = a.usage().unwrap();
+    assert!(usage.over_quota && usage.used_bytes < before);
+    let second = a.vault();
+    assert_eq!(a.sync().unwrap(), Outcome::Full);
+    assert_eq!(a.vault(), second, "once is enough");
+
+    for id in &ids[2..count - 3] {
+        a.delete("blobs", id).unwrap();
+    }
+    assert_eq!(a.sync().unwrap(), Outcome::Current);
+    assert_eq!(b.sync().unwrap(), Outcome::Current);
+    a.sync().unwrap();
+    assert_eq!((a.waiting(), b.waiting()), (0, 0));
+    assert_eq!(a.vault(), b.vault());
+    assert_eq!(a.list("blobs"), b.list("blobs"));
+    assert_eq!(a.list("blobs").len(), 3);
+    assert_eq!(text(&a, "b").unwrap(), "from b");
+    assert_eq!(text(&b, "a").unwrap(), "from a");
+    assert!(!a.usage().unwrap().over_quota);
+    assert_eq!(a.devices().unwrap().len(), 2);
+}
+
+#[test]
 fn sixteen_mebibytes_arrive_over_a_connection_that_keeps_failing() {
     let port = free_port();
     let proxy = Proxy::new(port);

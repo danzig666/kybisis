@@ -123,6 +123,13 @@ pub struct Pending {
     pub phase: Phase,
 }
 
+impl Pending {
+    /// Whether this leaves nothing of the record but the marker.
+    fn is_deletion(&self) -> bool {
+        matches!(self.change.state.body, Body::Deleted)
+    }
+}
+
 /// A fault in the caller's request. Nothing was changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditError {
@@ -550,14 +557,22 @@ impl Replica {
 
     /// The drafts and possibly-lost sends to submit next. They become immutable: persist that
     /// before the request leaves the device.
-    pub fn take_batch(&mut self, max: usize, max_bytes: usize) -> Vec<Pending> {
+    ///
+    /// With `only_deletions` everything else stays where it is. The order does not matter: an edit
+    /// from before a deletion has no effect after it.
+    pub fn take_batch(
+        &mut self,
+        max: usize,
+        max_bytes: usize,
+        only_deletions: bool,
+    ) -> Vec<Pending> {
         let mut batch = Vec::new();
         let mut used = 0;
         for pending in &mut self.outbox {
             if batch.len() == max {
                 break;
             }
-            if pending.phase == Phase::Accepted {
+            if pending.phase == Phase::Accepted || (only_deletions && !pending.is_deletion()) {
                 continue;
             }
             used += pending.change.size();
@@ -577,6 +592,21 @@ impl Replica {
     /// Whether anything still has to be sent.
     pub fn has_unsent(&self) -> bool {
         self.outbox.iter().any(|p| p.phase != Phase::Accepted)
+    }
+
+    /// Whether deletions still have to be sent.
+    pub fn has_unsent_deletions(&self) -> bool {
+        let mut unsent = self.outbox.iter().filter(|p| p.phase != Phase::Accepted);
+        unsent.any(Pending::is_deletion)
+    }
+
+    /// What is confirmed, without what this device has deleted since.
+    pub fn confirmed_after_deletions(&self) -> View {
+        let mut view = self.confirmed.clone();
+        for pending in self.outbox.iter().filter(|p| p.is_deletion()) {
+            view.merge(&pending.change.key, &pending.change.state);
+        }
+        view
     }
 
     /// Records a receipt. The edit stays in the outbox until it is read back.

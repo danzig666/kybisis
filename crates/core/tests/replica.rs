@@ -223,7 +223,7 @@ fn drafts_made_with_a_wrong_clock_are_stamped_once_it_is_corrected() {
         tv.put("third", T);
         assert!(tv.replica.settle_drafts(at(T + 5)));
         assert_eq!(tv.shown().as_deref(), Some("third"));
-        let batch = tv.replica.take_batch(10, usize::MAX);
+        let batch = tv.replica.take_batch(10, usize::MAX, false);
         let stamps: Vec<_> = batch
             .iter()
             .map(|p| p.change.state.fields().unwrap()["title"].stamp)
@@ -262,7 +262,7 @@ fn drafts_of_one_record_become_one() {
 
     // Once sent, an entry is final. Later edits are joined among themselves.
     assert!(tv.replica.settle_drafts(at(T + 100)));
-    let sent = tv.replica.take_batch(10, usize::MAX);
+    let sent = tv.replica.take_batch(10, usize::MAX, false);
     tv.delete();
     tv.put("again", T + 200);
     tv.put("and again", T + 201);
@@ -337,7 +337,7 @@ fn a_deletion_applies_at_once_and_defeats_what_was_held() {
 fn a_receipt_alone_does_not_hide_the_edit() {
     let mut tv = Device::new(1);
     tv.put("Mine", T);
-    let sent = tv.replica.take_batch(10, usize::MAX);
+    let sent = tv.replica.take_batch(10, usize::MAX, false);
     tv.replica.accepted(sent[0].op_id);
     assert!(!tv.replica.has_unsent());
     assert_eq!(tv.shown().as_deref(), Some("Mine"));
@@ -354,7 +354,7 @@ fn state_missing_from_a_restored_service_is_sent_again() {
     phone.patch("After the backup", T + 5).unwrap();
     exchange(&mut [&mut tv, &mut phone]);
     phone.patch("Acknowledged only", T + 6).unwrap();
-    let op = phone.replica.take_batch(1, usize::MAX)[0].op_id;
+    let op = phone.replica.take_batch(1, usize::MAX, false)[0].op_id;
     phone.replica.accepted(op);
 
     let mut n = 100;

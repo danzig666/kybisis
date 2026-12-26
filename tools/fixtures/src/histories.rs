@@ -231,7 +231,7 @@ impl World<'_> {
                 };
                 let (max, bytes) = (1 + self.rng.below(4), 100 + self.rng.below(200_000));
                 self.replicas[r].settle_drafts(time);
-                let batch = self.replicas[r].take_batch(max as usize, bytes as usize);
+                let batch = self.replicas[r].take_batch(max as usize, bytes as usize, false);
                 // It may get lost, or only the receipt.
                 let lost = self.rng.below(4);
                 if lost > 0 {

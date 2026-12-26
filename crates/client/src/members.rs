@@ -15,6 +15,7 @@ use kybisis_core::control::{
 };
 use kybisis_core::delivery::Access;
 use kybisis_core::ids::{OpId, SnapshotId, VaultId};
+use kybisis_core::replica::View;
 use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::Role;
 use kybisis_core::sync::{Closure, Cursor, PAGE, paginate};
@@ -242,6 +243,37 @@ impl Session {
         Err(too_busy())
     }
 
+    /// Makes room in a vault so full that not even a deletion fits: puts a successor in its place
+    /// that is made without what this administrator has deleted. Returns whether anything changed.
+    pub(crate) fn make_room(&mut self) -> Result<bool, Error> {
+        if !self.is_admin() || !self.data.client.needs_successor() {
+            return Ok(false);
+        }
+        let replica = &self.data.client.replica;
+        let size = |view: &View| -> usize { view.changes().map(|c| c.size()).sum() };
+        let after = size(&replica.confirmed_after_deletions());
+        let now = (self.full_under.clone(), after);
+        // One attempt for each situation, because it sends the whole content.
+        if after >= size(replica.confirmed()) || self.tried_room.as_ref() == Some(&now) {
+            return Ok(false);
+        }
+        self.tried_room = Some(now);
+        let before = self.place.vault;
+        match self.replace(BTreeSet::new(), false) {
+            Ok(()) => Ok(true),
+            // It would not have become smaller, or the service has no room to prepare it.
+            Err(Error::Refused(f))
+                if matches!(
+                    f.code,
+                    Code::VaultQuota | Code::StagingCapacity | Code::HostDiskFull
+                ) =>
+            {
+                Ok(before != self.place.vault)
+            }
+            Err(other) => Err(other),
+        }
+    }
+
     /// Accepts a restored service: confirms that its copy of the vault is the right one, or puts a
     /// new one in its place if the copy is gone.
     pub fn confirm(&mut self) -> Result<Outcome, Error> {
@@ -346,7 +378,12 @@ impl Session {
             self.away(|http, _, _| next.call(http, Role::Member, &Method::GET, &after, &[]))?;
         // An earlier attempt may have left its snapshot.
         let previous = Page::decode(&answer)?.snapshot;
-        let view = self.data.client.replica.confirmed().clone();
+        let replica = &self.data.client.replica;
+        let view = if self.data.client.needs_successor() {
+            replica.confirmed_after_deletions()
+        } else {
+            replica.confirmed().clone()
+        };
         let pages = paginate(&view, PAGE);
         self.away(|http, _, identity| {
             next.publish(http, &identity.app, (previous, snapshot), start, &pages)
