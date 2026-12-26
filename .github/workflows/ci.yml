@@ -227,8 +227,23 @@ jobs:
           rustup default ${{ env.RUST }}
       - run: cargo build --locked -p kybisis-server
       - run: sh android/native.sh
+      # Maven Central refuses runners that download a lot. So what a failed run has got is kept too.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &downloads |
+            ~/.gradle/caches/modules-2
+            ~/.m2/repository
+          key: gradle-${{ hashFiles('android/**/*.kts', 'android/gradle.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            gradle-${{ hashFiles('android/**/*.kts', 'android/gradle.properties') }}-
+            gradle-
       - name: Test on this computer, and package
         run: gradle -p android --no-daemon --continue testDebugUnitTest assembleRelease
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always()
+        with:
+          path: *downloads
+          key: gradle-${{ hashFiles('android/**/*.kts', 'android/gradle.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - run: unzip -l android/sample/build/outputs/apk/release/*.apk
 
   platforms:
