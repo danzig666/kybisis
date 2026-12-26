@@ -16,6 +16,7 @@ mod moving;
 mod place;
 mod recovery;
 mod session;
+mod steps;
 mod transport;
 
 pub use crate::http::{Dial, Error, Http, Interrupt, Reason};
@@ -31,6 +32,7 @@ pub use kybisis_core::replica::RecordKey;
 pub use moving::Moved;
 pub use recovery::{Lost, NewSheet, read_sheet};
 pub use session::{Outcome, Session};
+pub use steps::{Changed, Recent};
 pub use transport::{Transport, default_transport};
 
 #[cfg(all(windows, feature = "ureq"))]

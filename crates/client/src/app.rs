@@ -27,6 +27,7 @@ use crate::http::{Dial, Error, Interrupt, Offset, random, time, wall_ms};
 use crate::moving::Moved;
 use crate::recovery::NewSheet;
 use crate::session::{Entrance, Outcome, Session, not_connected};
+use crate::steps::Recent;
 use crate::transport::{Transport, default_transport};
 
 /// The service answers a wait after this many seconds at the latest.
@@ -479,6 +480,23 @@ impl App {
     /// The record must exist.
     pub fn delete(&self, collection: &str, id: &str) -> Result<(), Error> {
         self.batch(|b| b.delete(collection, id))
+    }
+
+    // Recently changed -------------------------------------------------------------------------
+
+    /// The last steps of this device, the newest first: what was edited here, and which edits from
+    /// here were replaced by those of other devices. It keeps up to 100 of them.
+    pub fn recent(&self, limit: usize) -> Result<Vec<Recent>, Error> {
+        self.inner.shared.with(|data| data.recent(limit))?
+    }
+
+    /// Takes back one step of [`App::recent`], or the newest edit. This is a new edit like any other,
+    /// so it can be taken back too. Only fields that the step had changed get their earlier values.
+    pub fn undo(&self, step: Option<i64>) -> Result<(), Error> {
+        let time = self.inner.time();
+        self.inner.shared.with(|data| data.undo(step, time))??;
+        self.inner.interrupt.interrupt();
+        Ok(())
     }
 
     // Earlier times ----------------------------------------------------------------------------

@@ -358,6 +358,38 @@ static void restore(KybApp *one, KybApp *two) {
   kyb_points_free(points);
 }
 
+/* `one` deletes a film and takes that back, and `two` hears of both. */
+static void undo(KybApp *one, KybApp *two) {
+  KybRecent *recent;
+  KybChange change;
+  KybList *record;
+  KybText title;
+  KybBatch *batch = kyb_batch_new();
+  kyb_batch_delete(batch, text("films"), text("2"));
+  CHECK(kyb_commit(one, batch) == KYB_OK && count(one) == 1);
+  kyb_batch_free(batch);
+  until_count(two, 1);
+  CHECK(kyb_recent(one, 1, &recent) == KYB_OK && kyb_recent_count(recent) == 1);
+  change = kyb_recent_get(recent, 0);
+  CHECK(change.id > 0 && change.at_ms > 1600000000000 && !change.is_replaced && change.records == 1);
+  CHECK(is(kyb_recent_collection(recent, 0, 0), "films") && is(kyb_recent_id(recent, 0, 0), "2"));
+  record = kyb_recent_record(recent, 0, 0, true);
+  CHECK(kyb_list_text(record, 0, text("title"), &title) && is(title, "\xc3\x81lom"));
+  kyb_list_free(record);
+  record = kyb_recent_record(recent, 0, 0, false);
+  CHECK(record != NULL && kyb_list_count(record) == 0);
+  kyb_list_free(record);
+  CHECK(kyb_recent_record(recent, 0, 1, true) == NULL && kyb_recent_get(recent, 1).id == 0);
+  CHECK(kyb_recent_id(recent, 0, 1).length == 0);
+  kyb_recent_free(recent);
+  CHECK(kyb_undo(one, change.id + 99) == KYB_INVALID);
+  CHECK(kyb_undo(one, change.id) == KYB_OK && count(one) == 2);
+  until_count(two, 2);
+  CHECK(kyb_undo(one, 0) == KYB_OK && count(one) == 1);
+  CHECK(kyb_undo(one, 0) == KYB_OK && count(one) == 2);
+  until_count(two, 2);
+}
+
 /* None of this may do any harm. */
 static void misuse(KybApp *app, const char *folder) {
   const char *broken = "\xff\xfe";
@@ -410,6 +442,8 @@ static void misuse(KybApp *app, const char *folder) {
   CHECK(kyb_sync(NULL) == KYB_INVALID);
   CHECK(kyb_points(app, NULL) == KYB_INVALID);
   CHECK(kyb_restore(app, NULL, NULL, NULL) == KYB_INVALID);
+  CHECK(kyb_recent(app, 1, NULL) == KYB_INVALID && kyb_recent_count(NULL) == 0);
+  CHECK(kyb_undo(NULL, 0) == KYB_INVALID);
   CHECK(kyb_differences_count(NULL) == 0 && kyb_points_count(NULL) == 0);
   CHECK(kyb_new_recovery_sheet(app, NULL) == KYB_INVALID);
   kyb_fields_free(fields);
@@ -417,6 +451,7 @@ static void misuse(KybApp *app, const char *folder) {
   kyb_fields_free(NULL);
   kyb_batch_free(NULL);
   kyb_list_free(NULL);
+  kyb_recent_free(NULL);
   kyb_points_free(NULL);
   kyb_differences_free(NULL);
   kyb_buffer_free(NULL);
@@ -478,6 +513,7 @@ int main(int argc, char **argv) {
   check_film(one, "2", "\xc3\x81lom");
   kyb_connecting_free(shows);
   restore(one, two);
+  undo(one, two);
   files(one, two, argv[2]);
 
   CHECK(kyb_sync(two) == KYB_OK);

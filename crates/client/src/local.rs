@@ -13,9 +13,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::history::{self, Why};
 use crate::http::{Error, wall_ms};
+use crate::steps::{self, Note};
 
-/// 2: with restore points.
-const SCHEMA: i64 = 2;
+/// 2: with restore points. 3: with recent changes.
+const SCHEMA: i64 = 3;
 
 /// Which confirmed records a step may have changed.
 #[derive(Debug)]
@@ -29,6 +30,8 @@ pub struct Local {
     db: Connection,
     /// The next step begins a restore point for this reason, if there is anything to restore.
     marked: Option<Why>,
+    /// What the next step does to the list of recent changes.
+    note: Option<Note>,
     /// Instead of the device's clock.
     #[cfg(test)]
     pub now_ms: Option<u64>,
@@ -78,9 +81,11 @@ impl Local {
                  phase INTEGER NOT NULL, change BLOB NOT NULL) STRICT;
              CREATE TABLE pages (n INTEGER PRIMARY KEY, digest BLOB, changes BLOB) STRICT;
              {}
+             {}
              PRAGMA user_version = {SCHEMA};
              COMMIT;",
-            history::TABLES
+            history::TABLES,
+            steps::TABLES
         ))?;
         Ok(())
     }
@@ -93,14 +98,15 @@ impl Local {
         let version: i64 = local
             .db
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version == 1 {
-            local.db.execute_batch(&format!(
-                "BEGIN; {} PRAGMA user_version = {SCHEMA}; COMMIT;",
-                history::TABLES
-            ))?;
-        } else if version != SCHEMA {
-            return Err(Error::Local(format!("unknown layout {version}")));
-        }
+        let missing = match version {
+            1 => [history::TABLES, steps::TABLES].concat(),
+            2 => steps::TABLES.to_owned(),
+            SCHEMA => return Ok(local),
+            _ => return Err(Error::Local(format!("unknown layout {version}"))),
+        };
+        local.db.execute_batch(&format!(
+            "BEGIN; {missing} PRAGMA user_version = {SCHEMA}; COMMIT;"
+        ))?;
         Ok(local)
     }
 
@@ -126,6 +132,7 @@ impl Local {
         Local {
             db,
             marked: None,
+            note: None,
             #[cfg(test)]
             now_ms: None,
             outbox: HashMap::new(),
@@ -140,6 +147,11 @@ impl Local {
     /// Begins a restore point with the next step, whether or not that changes anything.
     pub fn mark(&mut self, why: Option<Why>) {
         self.marked = why;
+    }
+
+    /// Changes the list of recent changes together with the next step.
+    pub fn note(&mut self, note: Note) {
+        self.note = Some(note);
     }
 
     fn now_ms(&self) -> u64 {
@@ -197,9 +209,13 @@ impl Local {
         meta: &[(&str, Option<&[u8]>)],
     ) -> Result<(), Error> {
         let marked = self.marked.take();
+        let note = self.note.take();
         let tx = self.db.unchecked_transaction()?;
         // While the file still has what was there before.
         history::keep(&tx, &self.outbox, client, touched, marked, self.now_ms())?;
+        if let Some(note) = note {
+            steps::note(&tx, note, self.now_ms())?;
+        }
         for (key, value) in meta {
             match value {
                 Some(value) => tx.execute(

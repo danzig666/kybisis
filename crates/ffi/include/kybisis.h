@@ -269,6 +269,35 @@ KybCode kyb_batch_delete(KybBatch *batch, KybText collection, KybText id);
 /* Stores the edits on this device. The batch is empty afterwards, also if this fails. */
 KybCode kyb_commit(const KybApp *app, KybBatch *batch);
 
+/* Recently changed ---------------------------------------------------------------------------- */
+
+/* Edits that were made in one step on this device, or that lost together against others'. */
+typedef struct KybChange {
+  int64_t id;
+  /* By this device's clock, in milliseconds since 1970. */
+  uint64_t at_ms;
+  /* Edits from here were replaced by those of another device. Otherwise they were made here. */
+  bool is_replaced;
+  /* How many records it changed. */
+  size_t records;
+} KybChange;
+
+/* The last steps, the newest first and at most `limit`. The library keeps up to 100 of them. */
+typedef struct KybRecent KybRecent;
+KybCode kyb_recent(const KybApp *app, size_t limit, KybRecent **recent);
+void kyb_recent_free(KybRecent *recent);
+size_t kyb_recent_count(const KybRecent *recent);
+KybChange kyb_recent_get(const KybRecent *recent, size_t index);
+KybText kyb_recent_collection(const KybRecent *recent, size_t index, size_t record);
+KybText kyb_recent_id(const KybRecent *recent, size_t index, size_t record);
+/* The record before or after the step. A list with one record, or without any if there was no such record.
+ * If it was there before and after, it only has the fields that are different. */
+KybList *kyb_recent_record(const KybRecent *recent, size_t index, size_t record, bool before);
+
+/* Takes back the step with this `id`, or the newest edit if it is 0. This is a new edit like any other,
+ * so it can be taken back too. */
+KybCode kyb_undo(const KybApp *app, int64_t id);
+
 /* Earlier times ------------------------------------------------------------------------------- */
 
 typedef enum KybWhy {

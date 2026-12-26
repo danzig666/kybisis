@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use http::{Request, Response};
 use kybisis_client::{
     App, Batch, Connecting, DeviceInfo, Difference, Error, Item, Items, Moved, Options, Point,
-    Reason, State, Step, Transport, Trouble, Value, Why,
+    Reason, Recent, State, Step, Transport, Trouble, Value, Why,
 };
 use kybisis_core::cbor;
 
@@ -1454,6 +1454,121 @@ pub unsafe extern "C" fn kyb_usage(app: *const KybApp, usage: *mut KybUsage) -> 
 pub unsafe extern "C" fn kyb_disconnect(app: *const KybApp) -> i32 {
     // SAFETY: The rules of the header.
     unsafe { call(app, App::disconnect) }
+}
+
+// Recently changed -----------------------------------------------------------------------------
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct KybChange {
+    id: i64,
+    at_ms: u64,
+    is_replaced: bool,
+    records: usize,
+}
+
+#[derive(Debug)]
+pub struct KybRecent(Vec<Recent>);
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_recent(
+    app: *const KybApp,
+    limit: usize,
+    recent: *mut *mut KybRecent,
+) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let (app, place) = unsafe { (see(app)?, change(recent)?) };
+        *place = give(KybRecent(app.app.recent(limit)?));
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_recent_free(recent: *mut KybRecent) {
+    // SAFETY: The rules of the header.
+    unsafe { free(recent) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_recent_count(recent: *const KybRecent) -> usize {
+    // SAFETY: The rules of the header.
+    or(0, || unsafe { Some(see(recent).ok()?.0.len()) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_recent_get(recent: *const KybRecent, index: usize) -> KybChange {
+    let none = KybChange {
+        id: 0,
+        at_ms: 0,
+        is_replaced: false,
+        records: 0,
+    };
+    or(none, || {
+        // SAFETY: The rules of the header.
+        let step = unsafe { see(recent) }.ok()?.0.get(index)?;
+        Some(KybChange {
+            id: step.id,
+            at_ms: step.at_ms,
+            is_replaced: step.is_replaced,
+            records: step.changes.len(),
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_recent_collection(
+    recent: *const KybRecent,
+    index: usize,
+    record: usize,
+) -> KybText {
+    // SAFETY: The rules of the header.
+    or(NO_TEXT, || unsafe {
+        let key = &see(recent).ok()?.0.get(index)?.changes.get(record)?.key;
+        Some(key.collection.as_str().into())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_recent_id(
+    recent: *const KybRecent,
+    index: usize,
+    record: usize,
+) -> KybText {
+    // SAFETY: The rules of the header.
+    or(NO_TEXT, || unsafe {
+        let key = &see(recent).ok()?.0.get(index)?.changes.get(record)?.key;
+        Some(key.id.as_str().into())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_recent_record(
+    recent: *const KybRecent,
+    index: usize,
+    record: usize,
+    before: bool,
+) -> *mut KybList {
+    or(std::ptr::null_mut(), || {
+        // SAFETY: The rules of the header.
+        let step = unsafe { see(recent) }.ok()?.0.get(index)?;
+        let one = step.changes.get(record)?;
+        let fields = if before { &one.before } else { &one.after };
+        let id = one.key.id.clone();
+        let item = fields.clone().map(|fields| Arc::new(Item { id, fields }));
+        Some(give(KybList {
+            items: item.into_iter().collect(),
+        }))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_undo(app: *const KybApp, id: i64) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let app = unsafe { see(app)? };
+        Ok(app.app.undo((id != 0).then_some(id))?)
+    })
 }
 
 // Earlier times --------------------------------------------------------------------------------
