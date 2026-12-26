@@ -337,6 +337,10 @@ private fun Sure(model: PanelModel, question: Question, remote: Boolean) {
             stringResource(R.string.kybisis_disconnect) to stringResource(R.string.kybisis_disconnect_sure)
         Question.ConfirmBackup ->
             stringResource(R.string.kybisis_restored_yes) to stringResource(R.string.kybisis_restored)
+        Question.Combine -> stringResource(R.string.kybisis_combine) to listOfNotNull(
+            stringResource(R.string.kybisis_combine_sure),
+            stringResource(R.string.kybisis_combine_last).takeIf { model.isLastAdmin },
+        ).joinToString(" ")
         is Question.Replace ->
             stringResource(R.string.kybisis_replace_yes) to items(R.plurals.kybisis_replace_sure, question.count)
     }
@@ -415,6 +419,9 @@ private fun Connect(model: PanelModel, remote: Boolean) {
             if (step.trouble == Trouble.FAILED) step.error?.let { Dim(it) }
             Buttons {
                 Main(model, stringResource(R.string.kybisis_retry), Modifier.first(remote)) { model.connect() }
+                if (step.trouble == Trouble.TWO_VAULTS) {
+                    Other(model, stringResource(R.string.kybisis_combine)) { model.sure(Question.Combine) }
+                }
                 Back(model)
             }
         }

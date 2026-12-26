@@ -3,6 +3,7 @@ package io.github.danzig666.kybisis.panel
 import android.content.pm.PackageManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -61,7 +62,8 @@ class SyncPanelTest {
 
     private fun press(text: String) {
         see(text)
-        screen.onNodeWithText(text).performScrollTo().performClick()
+        // A title can say the same.
+        screen.onNode(hasText(text) and hasClickAction()).performScrollTo().performClick()
     }
 
     private fun film(title: String) = listOf(Edit.Put("films", title, mapOf("title" to Value.Text(title))))
@@ -104,6 +106,47 @@ class SyncPanelTest {
         press("Restore 1 item")
         see("1 item restored.")
         assertEquals(listOf("Ran"), phone.kybisis.list("films").map { it.id })
+    }
+
+    @Test
+    fun `a phone that is connected elsewhere brings everything along`() {
+        server.start()
+        val (tv, phone) = listOf(open("Living room"), open("Phone"))
+        for ((sync, title) in listOf(tv to "Ran", phone to "Heat")) {
+            sync.kybisis.edit(film(title))
+            val connecting = sync.kybisis.connect()
+            connecting.enter(server.setupLink())
+            connecting.reach<Step.ShowCode> { it.isCreated }
+            connecting.close()
+        }
+        // Something with the same name that was deleted there must not delete it here.
+        phone.kybisis.edit(film("Ran"))
+        phone.kybisis.edit(listOf(Edit.Delete("films", "Ran")))
+
+        fun enter(showing: Connecting) {
+            see("Enter the code from the other device")
+            val digits = showing.reach<Step.ShowCode> { it.code?.digits != null }.code!!.digits!!
+            screen.onNodeWithText("Enter the code from the other device").performTextInput(digits)
+            press("Continue")
+        }
+        show(phone)
+        press("Connect to another device")
+        val first = tv.kybisis.connect()
+        enter(first)
+        see("but not to each other")
+        first.close()
+        press("Bring everything from here")
+        see("This device leaves the devices it is connected to now")
+        press("Bring everything from here")
+        val second = tv.kybisis.connect()
+        enter(second)
+        second.reach<Step.Confirm>()
+        second.confirm(true)
+        press("Yes, it's the same")
+        press("Done")
+        for (sync in listOf(tv, phone)) {
+            until("both films") { sync.kybisis.list("films").map { it.id }.sorted() == listOf("Heat", "Ran") }
+        }
     }
 
     @Test

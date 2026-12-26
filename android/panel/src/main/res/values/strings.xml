@@ -63,6 +63,9 @@
     <string name="kybisis_trouble_not_admin">This device can\'t add others. Use a device that can.</string>
     <string name="kybisis_trouble_no_vault">Neither device is connected yet. Enter a setup link from your sync server on one of them first.</string>
     <string name="kybisis_trouble_two_vaults">Both devices are connected already, but not to each other. Disconnect one of them first.</string>
+    <string name="kybisis_combine">Bring everything from here</string>
+    <string name="kybisis_combine_sure">This device leaves the devices it is connected to now, and takes a copy of everything along. Nothing changes for them. After this, connect the two devices again.</string>
+    <string name="kybisis_combine_last">No other device can add or remove devices there. Let one of them do that first, or make a recovery code.</string>
     <string name="kybisis_trouble_same_vault">These devices are connected already.</string>
     <string name="kybisis_trouble_setup_refused">This setup link was used already or has expired. Ask for a new one.</string>
     <string name="kybisis_trouble_too_many">This sync server has set up many devices from here just now. Try again in ten minutes.</string>

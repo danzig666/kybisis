@@ -46,6 +46,9 @@ internal sealed interface Question {
 
     data object ConfirmBackup : Question
 
+    /** Leave the vault, to connect to another one with everything that is here. */
+    data object Combine : Question
+
     /** Connect, and drop the [count] records that are here. */
     data class Replace(val count: Int) : Question
 }
@@ -91,6 +94,9 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
 
     /** Whether this device can let others in. Otherwise it looks for one that does. */
     val lets get() = status.isConnected && status.state != State.REMOVED
+
+    /** Whether the devices that this one is connected to could not add or remove any without it. */
+    val isLastAdmin get() = devices.size > 1 && devices.none { it.isAdmin && !it.isThis }
 
     init {
         viewModelScope.launch { sync.changes.collect { look() } }
@@ -210,9 +216,17 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
             is Question.Remove -> { -> kybisis.removeDevice(question.device.key) }
             Question.Disconnect -> { -> kybisis.disconnect() }
             Question.ConfirmBackup -> { -> kybisis.confirmRestored() }
+            Question.Combine -> { -> kybisis.disconnect() }
             is Question.Replace -> { -> connecting?.confirm(false) }
         }
-        during(run) { go(back) }
+        during(run) {
+            if (question == Question.Combine) {
+                look()
+                connect()
+            } else {
+                go(back)
+            }
+        }
     }
 
     fun retry() = during({ kybisis.sync() }) { look() }
