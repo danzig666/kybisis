@@ -226,6 +226,7 @@ private fun textOf(state: State) = when (state) {
     State.CLOCK -> R.string.kybisis_state_clock
     State.FULL -> R.string.kybisis_state_full
     State.RESTORED -> R.string.kybisis_state_restored
+    State.MOVING -> R.string.kybisis_state_moving
     State.REMOVED -> R.string.kybisis_state_removed
     State.STORAGE -> R.string.kybisis_state_storage
     State.FAILING -> R.string.kybisis_state_failing

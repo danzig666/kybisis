@@ -14,6 +14,7 @@
     <string name="kybisis_state_clock">Check this device\'s date and time, then try again.</string>
     <string name="kybisis_state_full">Sync storage is full. Changes are saved here.</string>
     <string name="kybisis_state_restored">Changes are saved here. An administrator needs to confirm recovery.</string>
+    <string name="kybisis_state_moving">Changes are saved here. The storage is moving to another server.</string>
     <string name="kybisis_state_removed">This device was disconnected. Your local copy is still available.</string>
     <string name="kybisis_state_storage">Couldn\'t save on this device. Free up space and try again.</string>
     <string name="kybisis_state_failing">Saved here. Syncing doesn\'t work.</string>

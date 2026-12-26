@@ -97,6 +97,29 @@ class DevicesTest {
     }
 
     @Test
+    fun `a vault moves to another server, and the other device follows`() {
+        server.start()
+        val (tv, phone) = listOf(open("tv"), open("phone"))
+        val (showing, reading) = listOf(tv.connect(), phone.connect())
+        showing.enter(server.setupLink())
+        reading.enter(showing.reach<Step.ShowCode> { it.isCreated && it.code != null }.code!!.link)
+        listOf(showing, reading).map { it.reach<Step.Confirm>() }
+        listOf(showing, reading).forEach { it.confirm(true) }
+        listOf(showing, reading).forEach { it.reach<Step.Done>() }
+        assertEquals(Moved.NOT, tv.resumeMove())
+        RealServer().use { other ->
+            other.start()
+            assertEquals(Moved.THERE, tv.moveTo(other.setupLink()))
+            phone.edit(film("after the move"))
+            until("the phone's film on the television") { tv.films() == listOf("after the move") }
+            // Nobody needs the old one any more.
+            server.stop()
+            tv.edit(film("without the old server"))
+            until("the television's film on the phone") { phone.films().size == 2 }
+        }
+    }
+
+    @Test
     fun `without a server everything stays here`() {
         val phone = open("phone")
         val connecting = phone.connect()

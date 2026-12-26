@@ -46,9 +46,13 @@ class RealServer : AutoCloseable {
         return link
     }
 
-    override fun close() {
+    fun stop() {
         process?.destroy()
         process?.waitFor()
+    }
+
+    override fun close() {
+        stop()
         dir.deleteRecursively()
     }
 }
