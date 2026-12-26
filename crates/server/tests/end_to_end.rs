@@ -418,18 +418,27 @@ fn confirmed_edits_survive_the_death_of_the_server() {
     let mut confirmed = 0;
     for round in 0..8 {
         let mut child = server.child.take().unwrap();
+        // Counts edits, because a time says little about how far a slow machine gets.
+        let (enough, wait) = std::sync::mpsc::channel();
         let killer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(60 + 37 * round));
+            wait.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(3 * round));
             child.kill().unwrap();
             child.wait().unwrap();
         });
         let mut n = confirmed;
+        let third = n + 3;
         loop {
             a.put("notes", &format!("{n}"), field(Value::text(format!("{n}"))))
                 .unwrap();
             n += 1;
             match a.sync() {
-                Ok(_) => confirmed = n,
+                Ok(_) => {
+                    confirmed = n;
+                    if n == third {
+                        enough.send(()).unwrap();
+                    }
+                }
                 Err(Error::Offline(_)) => break,
                 Err(other) => panic!("{other}"),
             }
@@ -445,7 +454,7 @@ fn confirmed_edits_survive_the_death_of_the_server() {
         a.sync().unwrap();
         confirmed = n;
     }
-    assert!(confirmed > 20, "only {confirmed} edits");
+    assert!(confirmed >= 24, "only {confirmed} edits");
 }
 
 #[test]
