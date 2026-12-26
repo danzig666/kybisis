@@ -315,7 +315,8 @@ test("an edit that lost is kept, and can be brought back", async () => {
   await films(b).patch("1", { title: "written offline" });
   await films(b).patch("2", { title: "of no use" });
   await films(b).put("3", { title: "new" });
-  await new Promise((r) => setTimeout(r, 20));
+  // Each device knows the service's clock only as exactly as its answers were fast.
+  await new Promise((r) => setTimeout(r, 1000));
   await films(a).put("1", { title: "written later", year: 5 });
   await films(a).delete("2");
   await until("a has sent it", () => a.status.pending === 0);

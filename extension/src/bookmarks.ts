@@ -398,6 +398,7 @@ export async function reconcile(
   collect(edits, base, tree, view, idOf, matched, isFirst, options.random);
   for (let from = 0; from < edits.length; from += 100) await records.write(edits.slice(from, from + 100));
   for (const id of goneHere) delete entries[id];
+  if (edits.length > 0) await options.save?.(base);
 
   await show(base, browser, tree, new View(records.list()), new Set(elsewhere), options);
   return undefined;
@@ -554,8 +555,12 @@ async function show(
   const { entries, standIns } = base;
   const { isFirefox, save } = options;
   let steps = 0;
+  // What it made and could not save anymore is a new bookmark the next time, if the user has moved it by
+  // then. So it saves often, and with many bookmarks after every hundredth part of them.
   const stepped = async () => {
-    if (++steps % 200 === 0) await save?.(base);
+    if (++steps * 100 < Object.keys(entries).length) return;
+    steps = 0;
+    await save?.(base);
   };
   let failed: unknown;
   /** One bookmark that this browser refuses must not stop the others. It tries again the next time. */
