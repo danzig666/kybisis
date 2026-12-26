@@ -7,10 +7,15 @@ export class Storage {
   private readonly tabs = new Set<Tab>();
   readonly values = new Map<string, string>();
   readonly delay: () => number;
+  readonly announces: boolean;
   writes = 0;
+  /** Characters written and read, for measurements. */
+  volume = 0;
 
-  constructor(delay: () => number) {
+  /** Not every manager tells a tab about changes, hence `announces`. */
+  constructor(delay: () => number, announces = true) {
     this.delay = delay;
+    this.announces = announces;
   }
 
   tab(): Tab {
@@ -25,6 +30,7 @@ export class Storage {
 
   write(from: Tab, name: string, value: string | undefined) {
     this.writes++;
+    this.volume += value?.length ?? 0;
     if (value === undefined) this.values.delete(name);
     else this.values.set(name, value);
     for (const tab of this.tabs) {
@@ -41,6 +47,7 @@ export class Tab implements Manager {
   constructor(storage: Storage, seen: Map<string, string>) {
     this.storage = storage;
     this.seen = seen;
+    if (!storage.announces) this.addValueChangeListener = undefined;
   }
 
   /** The value of a name arrives. Values do not arrive in the order in which they were written. */
@@ -52,7 +59,9 @@ export class Tab implements Manager {
   }
 
   async getValue(name: string) {
-    return this.seen.get(name);
+    const value = this.seen.get(name);
+    this.storage.volume += value?.length ?? 0;
+    return value;
   }
 
   async setValue(name: string, value: string) {
@@ -69,7 +78,7 @@ export class Tab implements Manager {
     return [...this.seen.keys()];
   }
 
-  addValueChangeListener(name: string, changed: (n: string, b: unknown, a: unknown, remote: boolean) => void) {
+  addValueChangeListener: Manager["addValueChangeListener"] = (name, changed) => {
     this.listeners.set(name, () => changed(name, undefined, undefined, true));
-  }
+  };
 }

@@ -161,6 +161,10 @@ jobs:
           for pid in "${pids[@]}"; do wait "$pid"; done
       - run: cargo build --locked -p kybisis-server -p kybisis-client
       - run: npm run test:service -w js
+      # The same with the storage of a userscript manager.
+      - run: npm run test:service -w js
+        env:
+          KYBISIS_STORE: userscript
 
   javascript:
     strategy:

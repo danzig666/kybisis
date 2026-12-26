@@ -8,9 +8,8 @@ import { confirm, newRecovery, readSheet, recover, remove, removeRecovery } from
 import { deviceKey } from "../src/place.ts";
 import { SyncError } from "../src/service.ts";
 import { Session } from "../src/session.ts";
-import { MemoryStore } from "../src/store.ts";
 import { webHost } from "../src/web.ts";
-import { Flaky, Server, insist, names, notes, put, text } from "./server.ts";
+import { Flaky, Server, insist, names, notes, put, storage, text } from "./server.ts";
 
 const servers: Server[] = [];
 let server: Server;
@@ -82,8 +81,8 @@ test("a removal by either implementation is followed by the other", async () => 
 });
 
 test("a removal survives lost requests and answers at every point", async () => {
-  const [host, store] = [new Flaky(), new MemoryStore()];
-  let a = await server.create("a", store, host);
+  const [host, open] = [new Flaky(), storage()];
+  let a = await server.create("a", open(), host);
   const stays = await server.add(a, "stays");
   for (let n = 0; n < 20; n++) await put(a, String(n), "some content");
   await a.sync();
@@ -94,7 +93,7 @@ test("a removal survives lost requests and answers at every point", async () => 
     // The connection breaks one request later each time, and the program starts anew.
     for (let budget = 1; ; budget++) {
       assert.ok(budget < 60, "it makes no progress");
-      a = await Session.open(host, store, "test");
+      a = await Session.open(host, open(), "test");
       const from = host.log.length;
       host.lose = (n) => (n - from >= budget ? how : undefined);
       const done = await remove(a, target).then(() => true, (error: SyncError) => {
@@ -133,9 +132,9 @@ test("two administrators who remove at the same time both succeed", async () => 
 });
 
 test("an administrator with two tabs removes a device once", async () => {
-  const store = new MemoryStore();
-  const a = await server.create("a", store);
-  const again = await Session.open(webHost, new MemoryStore(store), "test");
+  const open = storage();
+  const a = await server.create("a", open());
+  const again = await Session.open(webHost, open(), "test");
   const c = await server.add(a, "c");
   await put(again, "1", "content");
   await Promise.all([remove(a, key(c)), remove(again, key(c)), put(again, "2", "meanwhile")]);
@@ -194,7 +193,7 @@ test("a recovery sheet follows the vault, and a new one ends it", async () => {
   const c = await server.add(a, "c");
   await remove(a, key(c));
   // Every device is lost.
-  const open = () => Session.open(webHost, new MemoryStore(), "test");
+  const open = () => Session.open(webHost, storage()(), "test");
   const b = await open();
   await recover(b, readSheet(` ${first.link}\n`), "b");
   assert.equal(await b.sync(), "current");
@@ -220,7 +219,7 @@ test("recovering from a restored service needs the user's word", async () => {
   await server.pause();
   await server.command("restore", "--from", made);
   await server.resume();
-  const b = await Session.open(webHost, new MemoryStore(), "test");
+  const b = await Session.open(webHost, storage()(), "test");
   await assert.rejects(recover(b, sheet, "b"), (e: SyncError) => e.code === "read_only");
   assert.equal(b.isConnected, false);
   await recover(b, sheet, "b", { acceptRestored: true });

@@ -38,70 +38,82 @@ export class IndexedDbStore implements Store {
     this.channel = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(this.name);
   }
 
-  private async transaction(mode: IDBTransactionMode): Promise<IDBTransaction> {
+  /**
+   * `run` makes its requests at once: a transaction without requests ends when the browser gets to
+   * do something else.
+   */
+  private async transaction<T>(mode: IDBTransactionMode, run: (entries: IDBObjectStore, meta: IDBObjectStore) => () => T) {
     for (let attempt = 0; ; attempt++) {
-      if (!this.db) {
-        const db = await open(this.name);
-        const forget = () => {
-          if (this.db === db) this.db = undefined;
-        };
-        // The browser may close it, for example when the user deletes the site's data.
-        db.onclose = forget;
-        db.onversionchange = () => {
-          db.close();
-          forget();
-        };
-        this.db = db;
-      }
+      const db = (this.db ??= await this.open());
+      let tx: IDBTransaction;
       try {
         // Engines that do not know the option always write through to the disk.
-        return this.db.transaction([ENTRIES, META], mode, { durability: "strict" });
+        tx = db.transaction([ENTRIES, META], mode, { durability: "strict" });
       } catch (error) {
+        // The browser has closed the database.
         if (attempt > 0) throw error;
         this.db = undefined;
+        continue;
       }
+      const result = run(tx.objectStore(ENTRIES), tx.objectStore(META));
+      await done(tx);
+      return result();
     }
   }
 
-  async load(): Promise<Contents> {
-    const tx = await this.transaction("readonly");
-    const entries = tx.objectStore(ENTRIES);
-    const [names, values] = [entries.getAllKeys(), entries.getAll()];
-    const revision = tx.objectStore(META).get(REVISION);
-    await done(tx);
-    const found = new Map<string, Bytes>();
-    names.result.forEach((name, n) => found.set(name as string, values.result[n]));
-    return { revision: revision.result ?? 0, entries: found };
+  private async open(): Promise<IDBDatabase> {
+    const db = await open(this.name);
+    const forget = () => {
+      if (this.db === db) this.db = undefined;
+    };
+    // The browser may close it, for example when the user deletes the site's data.
+    db.onclose = forget;
+    db.onversionchange = () => {
+      db.close();
+      forget();
+    };
+    return db;
+  }
+
+  load(): Promise<Contents> {
+    return this.transaction("readonly", (entries, meta) => {
+      const [names, values, revision] = [entries.getAllKeys(), entries.getAll(), meta.get(REVISION)];
+      return () => {
+        const found = new Map<string, Bytes>();
+        names.result.forEach((name, n) => found.set(name as string, values.result[n]));
+        return { revision: revision.result ?? 0, entries: found };
+      };
+    });
   }
 
   async commit(revision: number, changes: Changes): Promise<boolean> {
-    const tx = await this.transaction("readwrite");
-    const [entries, meta] = [tx.objectStore(ENTRIES), tx.objectStore(META)];
-    let current = false;
-    const read = meta.get(REVISION);
-    read.onsuccess = () => {
-      current = (read.result ?? 0) === revision;
-      if (!current) return;
-      for (const [name, value] of changes) {
-        // A view would take all of its buffer along.
-        if (value) entries.put(value.slice(), name);
-        else entries.delete(name);
-      }
-      meta.put(revision + 1, REVISION);
-    };
-    await done(tx);
-    if (current) this.channel?.postMessage(revision + 1);
+    const current = await this.transaction("readwrite", (entries, meta) => {
+      let current = false;
+      const read = meta.get(REVISION);
+      read.onsuccess = () => {
+        current = (read.result ?? 0) === revision;
+        if (!current) return;
+        for (const [name, value] of changes) {
+          // A view would take all of its buffer along.
+          if (value) entries.put(value.slice(), name);
+          else entries.delete(name);
+        }
+        meta.put(revision + 1, REVISION);
+      };
+      return () => current;
+    });
+    if (current) this.channel?.postMessage(null);
     return current;
   }
 
   async clear(): Promise<void> {
-    const tx = await this.transaction("readwrite");
-    tx.objectStore(ENTRIES).clear();
-    const meta = tx.objectStore(META);
-    const read = meta.get(REVISION);
-    read.onsuccess = () => meta.put((read.result ?? 0) + 1, REVISION);
-    await done(tx);
-    this.channel?.postMessage(0);
+    await this.transaction("readwrite", (entries, meta) => {
+      entries.clear();
+      const read = meta.get(REVISION);
+      read.onsuccess = () => meta.put((read.result ?? 0) + 1, REVISION);
+      return () => {};
+    });
+    this.channel?.postMessage(null);
   }
 
   watch(changed: () => void): void {

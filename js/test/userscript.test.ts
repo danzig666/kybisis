@@ -41,6 +41,12 @@ function script(storage: Storage, clock: { ms: number }) {
       author: () => toHex(session.device.client.replica.state.id),
       put: (id: string, text: string) =>
         session.edit((replica, time, op) => replica.put("notes", id, new Map([["text", text]]), op(), time)),
+      /** What the timer does. */
+      look: async () => {
+        await (store as unknown as { look(): Promise<void> }).look();
+        await session.keeper.refresh();
+      },
+      store,
       delete: (id: string) => session.edit((replica, _, op) => replica.delete("notes", id, op())),
       read: () => {
         const view = session.device.client.replica.view().filter((c) => c.state.fields);
@@ -53,6 +59,16 @@ function script(storage: Storage, clock: { ms: number }) {
       },
     };
   };
+}
+
+type Tab = Awaited<ReturnType<ReturnType<typeof script>>>;
+
+/** Waits until every tab has seen what there is. They look by themselves only every few seconds. */
+async function settled(tabs: Tab[]) {
+  for (let n = 0; n < 4; n++) {
+    await pause(15);
+    for (const tab of tabs) await tab.look();
+  }
 }
 
 test("tabs that see each other late lose no edit", async () => {
@@ -85,8 +101,12 @@ test("tabs that see each other late lose no edit", async () => {
           await pause(random(15));
         }
       }
-      await pause(30);
-      for (const tab of tabs) await tab.close();
+      await settled(tabs);
+      for (const tab of tabs) {
+        assert.deepEqual([...tab.read()], [...tabs[0]!.read()], `seed ${seed}: two tabs do not agree`);
+        await tab.close();
+      }
+      await pause(15);
       const last = await open();
       const found = last.read();
       const documents = [...storage.values.keys()].filter((name) => / tab /.test(name)).length;
@@ -137,5 +157,50 @@ test("a page that only reads writes nothing, and old documents go away", async (
   const tab = await open();
   assert.equal(documents(), 1);
   assert.equal(tab.read().size, 6);
+  await tab.close();
+});
+
+test("a tab notices the others where the manager announces nothing", async () => {
+  const storage = new Storage(() => 1, false);
+  const open = script(storage, { ms: 1_800_000_000_000 });
+  const [a, b] = [await open(), await open()];
+  await a.put("1", "content");
+  await pause(3500);
+  assert.equal(b.read().size, 1);
+  for (const tab of [a, b]) await tab.close();
+});
+
+test("what the user deleted does not come back from another tab", async () => {
+  const storage = new Storage(() => 1);
+  const clock = { ms: 1_800_000_000_000 };
+  const open = script(storage, clock);
+  const [a, b, asleep] = [await open(), await open(), await open()];
+  await a.put("1", "secret");
+  await b.put("2", "secret");
+  await asleep.put("3", "secret");
+  await settled([a, b, asleep]);
+  await a.session.keeper.clear();
+  await settled([b]);
+  assert.equal(b.session.keeper.device, undefined);
+  await assert.rejects(b.put("4", "too late"), /was deleted/);
+  await settled([asleep]);
+  const later = await open();
+  assert.equal(later.read().size, 0);
+  await later.put("5", "new");
+  clock.ms += 3_600_000;
+  const last = await open();
+  assert.deepEqual([...last.read().keys()], ["5"]);
+  const kept = [...storage.values.values()].map((v) => new TextDecoder("latin1").decode(fromBase64(v.replace(/[^A-Za-z0-9+/=]/g, ""))));
+  assert.ok(kept.every((text) => !text.includes("secret")));
+  for (const tab of [a, b, asleep, later, last]) await tab.close();
+});
+
+test("a document from a newer version does no harm", async () => {
+  const storage = new Storage(() => 1);
+  storage.values.set("kybisis test tab x 0", base64(new Uint8Array([0x81, 0x02])));
+  const tab = await script(storage, { ms: 1_800_000_000_000 })();
+  await tab.put("1", "content");
+  assert.equal(tab.read().size, 1);
+  assert.ok(storage.values.has("kybisis test tab x 0"));
   await tab.close();
 });

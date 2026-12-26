@@ -164,7 +164,12 @@ export class Session {
         // The link is no good, and there is no such vault. After any other refusal there may be
         // one: an earlier copy of the request can have arrived, for example. Then the keys must not
         // get lost.
-        if (isRefusal(error, "not_allowed")) await this.keeper.update((device) => device.disconnect());
+        if (isRefusal(error, "not_allowed")) {
+          await this.keeper.update((device) => {
+            // Another tab may have used the link, and this one may be in that vault by now.
+            if (device.isConnected && same(device.place.vault, place.vault)) device.disconnect();
+          });
+        }
         throw error;
       }
     });
@@ -336,6 +341,7 @@ export class Session {
     await place.admin(this.service, "POST", "", body);
     const { cursor, snapshot } = decodeCreate(body);
     await this.keeper.update((device) => {
+      if (!device.isConnected || !same(device.place.vault, place.vault)) return;
       if (!device.extras.delete("create")) return;
       device.client.adopt(place.vault, [], cursor, snapshot, this.time(), this.id);
       device.epoch++;

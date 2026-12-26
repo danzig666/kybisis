@@ -6,9 +6,8 @@ import { toText } from "../src/http.ts";
 import { newRecovery, readSheet, recover } from "../src/members.ts";
 import { SyncError } from "../src/service.ts";
 import { Session } from "../src/session.ts";
-import { MemoryStore } from "../src/store.ts";
 import { webHost } from "../src/web.ts";
-import { Flaky, Server, fields, insist, names, notes, put, text } from "./server.ts";
+import { Flaky, Server, fields, insist, names, notes, put, storage, text } from "./server.ts";
 
 let server: Server;
 before(async () => void (server = await Server.start()));
@@ -44,13 +43,13 @@ test("both implementations read, write and compact one vault", async () => {
 });
 
 test("edits from before connecting get into the vault", async () => {
-  const store = new MemoryStore();
-  let a = await Session.open(webHost, store, "test");
+  const open = storage();
+  let a = await Session.open(webHost, open(), "test");
   assert.equal(a.isConnected, false);
   for (let n = 0; n < 50; n++) await put(a, "often", `version ${n}`);
   await put(a, "1", "before");
   await assert.rejects(a.sync(), (e: SyncError) => e.problem === "not connected");
-  a = await Session.open(webHost, store, "test");
+  a = await Session.open(webHost, open(), "test");
   assert.equal(text(a, "often"), "version 49");
   assert.equal(a.device.client.replica.state.outbox.length, 2);
   await a.create(await server.link(), "a");
@@ -58,7 +57,7 @@ test("edits from before connecting get into the vault", async () => {
   assert.equal(await a.sync(), "current");
 
   // One device brings what it has, and the other takes what is there.
-  const b = await Session.open(webHost, new MemoryStore(), "test");
+  const b = await Session.open(webHost, storage()(), "test");
   await put(b, "2", "from b");
   const other = await server.add(a, "c");
   await other.sync();
@@ -83,9 +82,9 @@ test("edits from before connecting get into the vault", async () => {
 test("a link that is no good leaves everything as it was", async () => {
   const link = await server.link();
   await server.create("someone").then((s) => s.close());
-  const a = await Session.open(webHost, new MemoryStore(), "test");
+  const a = await Session.open(webHost, storage()(), "test");
   await put(a, "1", "mine");
-  const used = await Session.open(webHost, new MemoryStore(), "test");
+  const used = await Session.open(webHost, storage()(), "test");
   await used.create(link, "used");
   await assert.rejects(a.create(link, "a"), (e: SyncError) => e.code === "not_allowed");
   assert.equal(a.isConnected, false);
@@ -95,13 +94,13 @@ test("a link that is no good leaves everything as it was", async () => {
 });
 
 test("a lost answer does not lose a new vault", async () => {
-  const [host, store] = [new Flaky(), new MemoryStore()];
+  const [host, open] = [new Flaky(), storage()];
   host.lose = (_, method) => (method === "POST" ? "after" : undefined);
-  const a = await Session.open(host, store, "test");
+  const a = await Session.open(host, open(), "test");
   await put(a, "1", "first");
   await assert.rejects(a.create(await server.link(), "a"), offline);
   assert.equal(a.isConnected, true);
-  const again = await Session.open(webHost, store, "test");
+  const again = await Session.open(webHost, open(), "test");
   assert.equal(await again.sync(), "current");
   assert.equal((await again.usage()).overQuota, false);
   const b = await server.add(again, "b");
@@ -120,7 +119,7 @@ test("a request that something on the way delivers twice counts once", async () 
   // Nothing but the second answer arrives, and it says that the request was used before.
   let calls = 0;
   const host = { ...webHost, request: (r: Parameters<typeof webHost.request>[0]) => (calls++ % 3 === 1 ? twice : webHost).request(r) };
-  const a = await Session.open(host, new MemoryStore(), "test");
+  const a = await Session.open(host, storage()(), "test");
   await a.create(await server.link(), "a");
   for (let n = 0; n < 5; n++) {
     await put(a, String(n), "once");
@@ -130,15 +129,15 @@ test("a request that something on the way delivers twice counts once", async () 
 });
 
 test("a batch is repeated byte for byte, also after a restart", async () => {
-  const [host, store] = [new Flaky(), new MemoryStore()];
-  let a = await server.create("a", store, host);
+  const [host, open] = [new Flaky(), storage()];
+  let a = await server.create("a", open(), host);
   await a.sync();
   await put(a, "1", "sent three times");
   host.lose = (_, method, path) => (method === "POST" && path.endsWith("/log") ? "after" : undefined);
   await assert.rejects(a.sync(), offline);
   await put(a, "2", "made since");
   await assert.rejects(a.sync(), offline);
-  a = await Session.open(host, store, "test");
+  a = await Session.open(host, open(), "test");
   await assert.rejects(a.sync(), offline);
   const batches = host.log.filter((r) => r.path.endsWith("/log")).map((r) => toHex(r.body!));
   assert.equal(batches.length, 3);
@@ -156,8 +155,8 @@ test("a large vault arrives over a connection that keeps failing", async () => {
   for (let n = 0; n < 30; n++) await put(a, String(n), `${n} `.repeat(8000));
   await a.sync();
   await a.exclusive(() => a.compact());
-  const [host, store] = [new Flaky(), new MemoryStore()];
-  const first = await server.add(a, "b", { host, store });
+  const [host, open] = [new Flaky(), storage()];
+  const first = await server.add(a, "b", { host, store: open() });
   await first.close();
   // After a start it takes two requests to get anywhere: one renews the pin, the next gets a page.
   host.lose = (n) => (n % 5 < 3 ? undefined : n % 5 === 3 ? "before" : "after");
@@ -165,7 +164,7 @@ test("a large vault arrives over a connection that keeps failing", async () => {
   // Every attempt is a new start of the program.
   const b = await insist(async () => {
     starts++;
-    const session = await Session.open(host, store, "test");
+    const session = await Session.open(host, open(), "test");
     await session.sync();
     return session;
   });

@@ -7,15 +7,14 @@ import { exportContent, importContent, openExport, previewImport } from "../src/
 import { newDevice, read, show, type Met } from "../src/relay.ts";
 import { Cancelled, SyncError, type Host } from "../src/service.ts";
 import { Session } from "../src/session.ts";
-import { MemoryStore } from "../src/store.ts";
 import { webHost } from "../src/web.ts";
-import { Flaky, Server, names, notes, put, text } from "./server.ts";
+import { Flaky, Server, names, notes, put, storage, text } from "./server.ts";
 
 let server: Server;
 before(async () => void (server = await Server.start()));
 after(() => server.stop());
 
-const local = (host: Host = webHost) => Session.open(host, new MemoryStore(), "test");
+const local = (host: Host = webHost) => Session.open(host, storage()(), "test");
 
 /** Both sides agree, after their users compared the values. */
 async function agree(a: Session, giving: Met, b: Session, delivery: Uint8Array, taking: Met): Promise<boolean> {

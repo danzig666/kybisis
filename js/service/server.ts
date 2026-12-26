@@ -15,12 +15,28 @@ import { publicKey } from "../src/hpke.ts";
 import { admit } from "../src/members.ts";
 import { SyncError, type Host } from "../src/service.ts";
 import { Session } from "../src/session.ts";
-import { MemoryStore } from "../src/store.ts";
+import { MemoryStore, type Store } from "../src/store.ts";
+import { UserscriptStore } from "../src/userscript.ts";
+import { Storage } from "../test/manager.ts";
 import { webHost } from "../src/web.ts";
 
 const exe = process.platform === "win32" ? ".exe" : "";
 const bin = process.env.KYBISIS_BIN ?? fileURLToPath(new URL("../../target/debug/", import.meta.url));
 const run = promisify(execFile);
+
+/** Whether the tests run with the storage of a userscript manager. */
+export const inUserscript = process.env.KYBISIS_STORE === "userscript";
+
+/** One device's storage. Every call gives it to another user, such as a tab. */
+export function storage(): () => Store {
+  if (inUserscript) {
+    let n = 0;
+    const shared = new Storage(() => n++ % 4);
+    return () => new UserscriptStore(shared.tab(), "test", webHost);
+  }
+  const shared = new MemoryStore();
+  return () => new MemoryStore(shared);
+}
 
 const freePort = () =>
   new Promise<number>((resolve, reject) => {
@@ -100,15 +116,15 @@ export class Server {
     return spawn(join(bin, `kybisis-client${exe}`), ["--data", join(this.dir, `${name}.db`), ...args]);
   }
 
-  async create(name: string, store = new MemoryStore(), host: Host = webHost): Promise<Session> {
+  async create(name: string, store = storage()(), host: Host = webHost): Promise<Session> {
     const session = await Session.open(host, store, "test");
     await session.create(await this.link(), name);
     return session;
   }
 
   /** Adds a device without the relay. */
-  async add(admin: Session, name: string, options: { store?: MemoryStore; host?: Host; isAdmin?: boolean } = {}) {
-    const session = await Session.open(options.host ?? webHost, options.store ?? new MemoryStore(), "test");
+  async add(admin: Session, name: string, options: { store?: Store; host?: Host; isAdmin?: boolean } = {}) {
+    const session = await Session.open(options.host ?? webHost, options.store ?? storage()(), "test");
     const delivery = webHost.random(32);
     const granted = await admit(admin, name, publicKey(delivery), options.isAdmin ?? false);
     await session.join(delivery, granted, true);
