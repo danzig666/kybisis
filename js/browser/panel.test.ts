@@ -1,0 +1,251 @@
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import type { BrowserContext, Page } from "playwright-core";
+
+import { Server } from "../service/server.ts";
+import { Site } from "./browser.ts";
+
+let server: Server;
+let site: Site;
+before(async () => {
+  server = await Server.start();
+  site = await Site.open(server.origin);
+});
+after(async () => {
+  await site?.close();
+  await server?.stop();
+});
+
+const pictures = process.env.KYBISIS_PICTURES;
+async function picture(page: Page, name: string) {
+  if (!pictures) return;
+  mkdirSync(pictures, { recursive: true });
+  await page.screenshot({ path: `${pictures}/${name}.png`, fullPage: true });
+}
+
+const open = (context: BrowserContext, name: string, more: Record<string, string> = {}) =>
+  site.page(context, { name, relay: server.origin, ...more });
+const put = (page: Page, id: string, title: string) =>
+  page.evaluate(async ([id, title]) => (await window.app).films.put(id!, { title: title! }), [id, title]);
+const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name });
+const titles = async (page: Page) => (await page.locator("main > ul > li").allTextContents()).join();
+const list = (page: Page, expected: string) =>
+  page.waitForFunction(
+    (expected) => [...document.querySelectorAll("main > ul > li")].map((e) => e.textContent).join() === expected,
+    expected,
+  );
+/** What is visible of the panel. Announcements for screen readers repeat some of it. */
+const on = (page: Page) => page.locator("section");
+/** The text that both screens have to show. */
+const value = (page: Page) => page.locator(".value").last().textContent();
+
+test("two browsers connect with digits and stay in sync", async () => {
+  const [a, b] = [await site.device(), await site.device({ viewport: { width: 390, height: 800 }, colorScheme: "dark" })];
+  const [computer, phone] = [await open(a, "Computer"), await open(b, "Phone")];
+  await put(computer, "1", "Ran");
+  await put(phone, "2", "Heat");
+  await picture(computer, "home-local");
+  await button(computer, "Connect to another device").click();
+  await computer.getByRole("textbox").fill(await server.link());
+  await computer.getByRole("textbox").press("Enter");
+  await on(computer).getByText("Now connect your other devices").waitFor();
+  const digits = await on(computer).getByText(/^(Digits: )?\d{3}-\d{3}-\d{3}$/).textContent();
+  await picture(computer, "code");
+
+  await button(phone, "Connect to another device").click();
+  await button(phone, "Copy link").waitFor();
+  await phone.getByRole("textbox").fill(digits!.replace("Digits: ", ""));
+  await picture(phone, "code-phone");
+  await button(phone, "Continue").click();
+  await on(phone).getByText("Connect to Computer?").waitFor();
+  await on(computer).getByText("Let Phone in?").waitFor();
+  assert.equal(await value(phone), await value(computer));
+  await picture(phone, "confirm-phone");
+  await button(phone, "Yes").click();
+  await on(phone).getByText("Now confirm on Computer").waitFor();
+  await button(computer, "Yes").click();
+  await on(phone).getByText("Connected. 2 items synced.").waitFor();
+  await on(computer).getByText("Connected.").waitFor();
+  await list(phone, "Ran,Heat");
+  await list(computer, "Ran,Heat");
+  await button(phone, "Done").click();
+  await button(computer, "Done").click();
+  await on(phone).getByText("Everything is synced.").waitFor();
+
+  await put(phone, "3", "Alien");
+  await list(computer, "Ran,Heat,Alien");
+  // What is stored survives, and a second tab shares it.
+  await phone.reload();
+  await list(phone, "Ran,Heat,Alien");
+  const tab = await open(b, "Phone");
+  await put(tab, "4", "Mirror");
+  await list(phone, "Ran,Heat,Alien,Mirror");
+  await list(computer, "Ran,Heat,Alien,Mirror");
+  await picture(computer, "home");
+
+  await button(computer, "Recently changed").click();
+  await on(computer).getByText("Ran: added").waitFor();
+  await picture(computer, "recent");
+  await button(computer, "Undo: Ran: added").click();
+  await list(phone, "Heat,Alien,Mirror");
+  await on(computer).getByText("Ran: deleted").waitFor();
+  await button(computer, "Back").click();
+
+  await button(computer, "Recovery code").click();
+  await button(computer, "Make a recovery code").click();
+  await on(computer).getByText(/^(\w{4}-){7}\w{4}$/).waitFor();
+  await computer.getByRole("img", { name: "Recovery code" }).waitFor();
+  await picture(computer, "recovery");
+  await button(computer, "Done").click();
+
+  await button(computer, "Remove: Phone").click();
+  await on(computer).getByText("Remove Phone?").waitFor();
+  await button(computer, /^Remove$/).click();
+  await on(phone).getByText("This device was disconnected.").waitFor();
+  assert.equal(await titles(phone), "Heat,Alien,Mirror");
+  assert.deepEqual(site.errors, []);
+});
+
+test("a remote control is enough", async () => {
+  const [a, b] = [await site.device(), await site.device({ viewport: { width: 1280, height: 720 } })];
+  const phone = await open(a, "Telefon", { language: "hu-HU" });
+  const tv = await open(b, "Television", { remote: "" });
+  await put(phone, "1", "Stalker");
+  await button(phone, "Csatlakozás másik eszközhöz").click();
+  await phone.getByRole("textbox").fill(await server.link());
+  await button(phone, "Tovább").click();
+  await on(phone).getByText("Most csatlakoztasd a többi eszközt").waitFor();
+  const digits = (await phone.locator(".value").first().textContent())!.replace(/\D/g, "");
+
+  const focused = () => tv.evaluate(() => {
+    const active = document.activeElement?.shadowRoot?.activeElement;
+    return (active as HTMLElement | null)?.dataset.name;
+  });
+  await tv.evaluate(() => {
+    const root = document.querySelector("main > div")!.shadowRoot!;
+    root.querySelector<HTMLElement>("button")!.focus();
+  });
+  await tv.keyboard.press("Enter");
+  await tv.locator(".qr").waitFor();
+  await picture(tv, "code-tv");
+  // Some with the number keys, the rest on the screen.
+  for (const digit of digits.slice(0, 5)) await tv.keyboard.press(digit);
+  for (const digit of digits.slice(5)) {
+    const place = (name: string) => {
+      const at = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "erase", "0", "go"].indexOf(name.replace("digit ", ""));
+      return [at % 3, Math.floor(at / 3)] as const;
+    };
+    const [x, y] = place((await focused())!);
+    const [tx, ty] = place(digit);
+    for (let n = 0; n < Math.abs(ty - y); n++) await tv.keyboard.press(ty > y ? "ArrowDown" : "ArrowUp");
+    for (let n = 0; n < Math.abs(tx - x); n++) await tv.keyboard.press(tx > x ? "ArrowRight" : "ArrowLeft");
+    assert.equal(await focused(), `digit ${digit}`);
+    await tv.keyboard.press("Enter");
+  }
+  assert.equal((await tv.locator(".entry").textContent())!.replace(/\D/g, ""), digits);
+  await picture(tv, "typed-tv");
+  await tv.locator("[data-name=go]").focus();
+  await tv.keyboard.press("Enter");
+  await on(tv).getByText("Connect to Telefon?").waitFor();
+  assert.equal(await focused(), "yes");
+  await picture(tv, "confirm-tv");
+  await tv.keyboard.press("Enter");
+  await on(phone).getByText("Beengeded ezt: Television?").waitFor();
+  await picture(phone, "confirm-hu");
+  await button(phone, "Igen, ugyanaz").click();
+  await on(tv).getByText("Connected. 1 item synced.").waitFor();
+  await list(tv, "Stalker");
+  await tv.keyboard.press("Enter");
+  await on(tv).getByText("Everything is synced.").waitFor();
+  await picture(tv, "home-tv");
+  assert.equal(await tv.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  assert.deepEqual(site.errors, []);
+});
+
+test("a file goes from one browser to another", async () => {
+  const [a, b] = [await open(await site.device(), "a"), await open(await site.device(), "b")];
+  for (const n of ["1", "2", "3"]) await put(a, n, `Film ${n}`);
+  await put(b, "1", "Mine");
+  await button(a, "Export and import").click();
+  await button(a, "Export to a file").click();
+  const passphrase = await on(a).getByText(/^(\w{4}-){6}\w{4}$/).textContent();
+  await picture(a, "export");
+  const [download] = await Promise.all([a.waitForEvent("download"), button(a, "Save the file").click()]);
+  assert.match(download.suggestedFilename(), /^test-\d{4}-\d\d-\d\d\.age$/);
+  await button(b, "Export and import").click();
+  await b.getByLabel("Import a file").setInputFiles(await download.path());
+  await b.getByLabel("Passphrase").fill("wrong");
+  await button(b, "Open").click();
+  await on(b).getByText(/That didn't work/).waitFor();
+  await b.getByLabel("Passphrase").fill(passphrase!);
+  await button(b, "Open").click();
+  await on(b).getByText("2 items will be added.").waitFor();
+  await picture(b, "import");
+  await button(b, "Add what is missing").click();
+  await on(b).getByText("Imported.").first().waitFor();
+  await list(b, "Mine,Film 2,Film 3");
+  assert.deepEqual(site.errors, []);
+});
+
+test("the store in IndexedDB keeps its promises", async () => {
+  const context = await site.device();
+  const [one, two] = [await site.page(context), await site.page(context)];
+  const result = await one.evaluate(async () => {
+    const store = new window.IndexedDbStore("contract");
+    const content = (text: string) => new TextEncoder().encode(text);
+    const empty = await store.load();
+    const buffer = content("..value..").subarray(2, 7);
+    const first = await store.commit(0, new Map([["a", buffer], ["b", content("b")]]));
+    // Two commits on one revision: exactly one counts, also between two users.
+    const other = new window.IndexedDbStore("contract");
+    const race = await Promise.all([
+      store.commit(1, new Map([["a", undefined], ["c", content("store")]])),
+      other.commit(1, new Map([["b", undefined], ["c", content("other")]])),
+    ]);
+    const { revision, entries } = await other.load();
+    return { empty: [empty.revision, empty.entries.size], first, race, revision, entries: [...entries].map(([k, v]) => [k, new TextDecoder().decode(v), v.byteLength, v.buffer.byteLength]) };
+  });
+  assert.deepEqual(result.empty, [0, 0]);
+  assert.equal(result.first, true);
+  assert.equal(result.race.filter(Boolean).length, 1);
+  assert.equal(result.revision, 2);
+  const expected = result.race[0] ? [["b", "b", 1, 1], ["c", "store", 5, 5]] : [["a", "value", 5, 5], ["c", "other", 5, 5]];
+  assert.deepEqual(result.entries, expected);
+
+  // Another tab hears of it, and of the end.
+  const heard = two.evaluate(() => {
+    const store = new window.IndexedDbStore("contract");
+    let calls = 0;
+    return new Promise<number[]>((resolve) => {
+      const seen: number[] = [];
+      store.watch(async () => {
+        calls++;
+        const { revision, entries } = await store.load();
+        seen.push(revision, entries.size);
+        if (calls === 2) resolve(seen);
+      });
+      document.title = "ready";
+    });
+  });
+  await two.waitForFunction(() => document.title === "ready");
+  await one.evaluate(async () => {
+    const store = new window.IndexedDbStore("contract");
+    await store.commit(2, new Map([["d", new Uint8Array(3)]]));
+    await new Promise((r) => setTimeout(r, 200));
+    await store.clear();
+  });
+  assert.deepEqual(await heard, [3, 3, 4, 0]);
+
+  // The browser throws the database away while it is in use.
+  const again = await one.evaluate(async () => {
+    const store = new window.IndexedDbStore("contract");
+    await store.load();
+    await new Promise((resolve) => (indexedDB.deleteDatabase("kybisis contract").onsuccess = resolve));
+    const { revision } = await store.load();
+    return [revision, await store.commit(0, new Map([["x", new Uint8Array(1)]]))];
+  });
+  assert.deepEqual(again, [0, true]);
+});

@@ -11,6 +11,8 @@
   "scripts": {
     "check": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
+    "build": "node build.mjs",
+    "test:browser": "node build.mjs && node --test \"browser/*.test.ts\"",
     "test:service": "node --test \"service/*.test.ts\""
   },
   "dependencies": {
@@ -22,6 +24,8 @@
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
     "typescript": "^7.1.0"
   }
 }
