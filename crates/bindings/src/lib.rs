@@ -1,0 +1,894 @@
+//! The native client for languages that UniFFI writes code for. Kotlin is the first.
+//!
+//! This only translates. What the calls do is described in `kybisis_client`, and the names are the
+//! same. Reading never waits. Edits wait for this device's storage, and calls that say so for the
+//! network, so both belong on a thread that nobody looks at.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::sync::Arc;
+use std::time::Instant;
+
+use kybisis_client as client;
+use kybisis_client::RecordKey;
+
+uniffi::setup_scaffolding!("kybisis");
+
+// Values ------------------------------------------------------------------------------------------
+
+/// What a field can hold.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum Value {
+    Null,
+    Bool { value: bool },
+    Int { value: i64 },
+    Float { value: f64 },
+    Bytes { value: Vec<u8> },
+    Text { value: String },
+    Array { values: Vec<Value> },
+    Map { values: HashMap<String, Value> },
+}
+
+type Fields = HashMap<String, Value>;
+
+impl From<&client::Value> for Value {
+    fn from(value: &client::Value) -> Value {
+        match value {
+            client::Value::Null => Value::Null,
+            client::Value::Bool(value) => Value::Bool { value: *value },
+            client::Value::Int(value) => Value::Int { value: *value },
+            client::Value::Float(value) => Value::Float { value: *value },
+            client::Value::Bytes(value) => Value::Bytes {
+                value: value.clone(),
+            },
+            client::Value::Text(value) => Value::Text {
+                value: value.clone(),
+            },
+            client::Value::Array(values) => Value::Array {
+                values: values.iter().map(Value::from).collect(),
+            },
+            client::Value::Map(values) => Value::Map {
+                values: shown(values),
+            },
+        }
+    }
+}
+
+fn shown(fields: &BTreeMap<String, client::Value>) -> Fields {
+    fields.iter().map(|(k, v)| (k.clone(), v.into())).collect()
+}
+
+fn stored(value: Value) -> Result<client::Value, KybisisError> {
+    Ok(match value {
+        Value::Null => client::Value::Null,
+        Value::Bool { value } => client::Value::Bool(value),
+        Value::Int { value } => client::Value::Int(value),
+        // An integral number has one form only, whatever type the app keeps it in.
+        Value::Float { value } => client::Value::number(value).map_err(|_| KybisisError::Edit {
+            reason: "this number cannot be stored".to_owned(),
+        })?,
+        Value::Bytes { value } => client::Value::Bytes(value),
+        Value::Text { value } => client::Value::Text(value),
+        Value::Array { values } => {
+            client::Value::Array(values.into_iter().map(stored).collect::<Result<_, _>>()?)
+        }
+        Value::Map { values } => client::Value::Map(stored_all(values)?),
+    })
+}
+
+fn stored_all(fields: Fields) -> Result<BTreeMap<String, client::Value>, KybisisError> {
+    let stored = fields.into_iter().map(|(k, v)| Ok((k, stored(v)?)));
+    stored.collect()
+}
+
+// Errors ------------------------------------------------------------------------------------------
+
+#[derive(Debug, uniffi::Error)]
+pub enum KybisisError {
+    /// The service cannot be reached. Nothing is lost.
+    Offline {
+        reason: String,
+    },
+    /// The service refused, and trying again does not help.
+    Refused {
+        reason: String,
+    },
+    /// An edit that is not possible, such as patching a deleted record.
+    Edit {
+        reason: String,
+    },
+    /// This device's own storage, such as a full disk or a file that is open already.
+    Local {
+        reason: String,
+    },
+    Interrupted,
+    Other {
+        reason: String,
+    },
+}
+
+impl fmt::Display for KybisisError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KybisisError::Offline { reason }
+            | KybisisError::Refused { reason }
+            | KybisisError::Edit { reason }
+            | KybisisError::Local { reason }
+            | KybisisError::Other { reason } => f.write_str(reason),
+            KybisisError::Interrupted => f.write_str("interrupted"),
+        }
+    }
+}
+
+impl std::error::Error for KybisisError {}
+
+impl From<client::Error> for KybisisError {
+    fn from(error: client::Error) -> KybisisError {
+        let reason = error.to_string();
+        match error {
+            client::Error::Offline(_) => KybisisError::Offline { reason },
+            client::Error::Refused(_) => KybisisError::Refused { reason },
+            client::Error::Edit(_) => KybisisError::Edit { reason },
+            client::Error::Local(_) => KybisisError::Local { reason },
+            client::Error::Interrupted => KybisisError::Interrupted,
+            _ => KybisisError::Other { reason },
+        }
+    }
+}
+
+// The platform ------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct Header {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct HttpRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<Header>,
+    pub body: Vec<u8>,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct HttpAnswer {
+    pub status: u16,
+    pub headers: Vec<Header>,
+    pub body: Vec<u8>,
+}
+
+/// There was no answer.
+#[derive(Debug, uniffi::Error)]
+pub enum NoAnswer {
+    Because { reason: String },
+}
+
+impl fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NoAnswer::Because { reason } = self;
+        f.write_str(reason)
+    }
+}
+
+impl std::error::Error for NoAnswer {}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for NoAnswer {
+    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> NoAnswer {
+        NoAnswer::Because {
+            reason: error.reason,
+        }
+    }
+}
+
+/// Sends requests with the platform's network stack. Several can be on their way at the same time,
+/// from different threads.
+///
+/// It gives the answer whatever its status, and fails only if there is none. It has to check the
+/// certificate, must not follow redirects, sends the path and the query exactly as given, and waits
+/// for at least 60 seconds.
+#[uniffi::export(with_foreign)]
+pub trait Network: Send + Sync {
+    fn send(&self, request: HttpRequest) -> Result<HttpAnswer, NoAnswer>;
+}
+
+struct Host(Arc<dyn Network>);
+
+impl client::Transport for Host {
+    fn run(&self, request: http::Request<Vec<u8>>) -> Result<http::Response<Vec<u8>>, String> {
+        let (parts, body) = request.into_parts();
+        let headers = parts.headers.iter().map(|(name, value)| {
+            let value = value.to_str().map_err(|e| e.to_string())?.to_owned();
+            Ok(Header {
+                name: name.to_string(),
+                value,
+            })
+        });
+        let request = HttpRequest {
+            method: parts.method.to_string(),
+            url: parts.uri.to_string(),
+            headers: headers.collect::<Result<_, String>>()?,
+            body,
+        };
+        let answer = self.0.send(request).map_err(|e| e.to_string())?;
+        let mut response = http::Response::builder().status(answer.status);
+        for Header { name, value } in answer.headers {
+            response = response.header(name, value);
+        }
+        response.body(answer.body).map_err(|e| e.to_string())
+    }
+}
+
+/// Hears that there is something new to see.
+#[uniffi::export(with_foreign)]
+pub trait Listener: Send + Sync {
+    /// Called from any thread, also during calls to [`Kybisis`]. It should only wake up whoever
+    /// draws.
+    fn changed(&self);
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct Options {
+    /// The local copy. It has the keys of the vault, so it belongs where no other app and no backup
+    /// of the system gets it.
+    pub path: String,
+    /// The app's name for itself in reverse domain style. It must never change.
+    pub app: String,
+    /// What other devices call this one.
+    pub device_name: String,
+    /// Where codes for connecting are exchanged, such as `https://sync.example.org`.
+    pub relay: Option<String>,
+    /// Whether anyone in the room can use this device, such as a television.
+    pub is_shared: bool,
+}
+
+// What there is to see ----------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Item {
+    pub id: String,
+    pub fields: Fields,
+}
+
+impl From<&client::Item> for Item {
+    fn from(item: &client::Item) -> Item {
+        Item {
+            id: item.id.clone(),
+            fields: shown(&item.fields),
+        }
+    }
+}
+
+/// What to tell the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum State {
+    /// Not connected to other devices.
+    Local,
+    Syncing,
+    Current,
+    Offline,
+    /// There is a network, but the service does not answer.
+    Unavailable,
+    /// This device's date is wrong, so that no secure connection is possible.
+    Clock,
+    /// The vault is full. Edits stay here.
+    Full,
+    /// The service was restored from a backup, or lost the vault. An administrator has to confirm.
+    Restored,
+    Removed,
+    /// The device cannot store anything more.
+    Storage,
+    Failing,
+}
+
+impl From<client::State> for State {
+    fn from(state: client::State) -> State {
+        match state {
+            client::State::Local => State::Local,
+            client::State::Syncing => State::Syncing,
+            client::State::Current => State::Current,
+            client::State::Offline => State::Offline,
+            client::State::Unavailable => State::Unavailable,
+            client::State::Clock => State::Clock,
+            client::State::Full => State::Full,
+            client::State::Restored => State::Restored,
+            client::State::Removed => State::Removed,
+            client::State::Storage => State::Storage,
+            client::State::Failing => State::Failing,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Progress {
+    pub done: u32,
+    pub of: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Status {
+    pub state: State,
+    /// Edits that are stored here and not known to be at the service.
+    pub pending: u32,
+    pub is_connected: bool,
+    pub is_admin: bool,
+    /// When this device last had everything, by its own clock.
+    pub synced_ms: Option<u64>,
+    /// Parts of the first copy that have arrived.
+    pub progress: Option<Progress>,
+    pub error: Option<String>,
+}
+
+const fn small(count: usize) -> u32 {
+    if count > u32::MAX as usize {
+        u32::MAX
+    } else {
+        count as u32
+    }
+}
+
+impl From<client::Status> for Status {
+    fn from(status: client::Status) -> Status {
+        Status {
+            state: status.state.into(),
+            pending: small(status.pending),
+            is_connected: status.is_connected,
+            is_admin: status.is_admin,
+            synced_ms: status.synced_ms,
+            progress: status.progress.map(|(done, of)| Progress {
+                done: small(done),
+                of: small(of),
+            }),
+            error: status.error.map(|e| e.to_string()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct DeviceInfo {
+    /// Identifies the device in calls to [`Kybisis`].
+    pub key: Vec<u8>,
+    pub name: String,
+    pub is_admin: bool,
+    pub is_this: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Usage {
+    pub limit_bytes: u64,
+    pub used_bytes: u64,
+    pub remaining_bytes: u64,
+    pub over_quota: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Why {
+    /// The first change in an hour, here or from another device.
+    Change,
+    Connect,
+    Import,
+    Restore,
+}
+
+/// A time that can be restored.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Point {
+    pub id: i64,
+    /// By this device's clock.
+    pub at_ms: u64,
+    pub why: Why,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Record {
+    pub collection: String,
+    pub id: String,
+}
+
+/// A record that was different then. Absent fields: there was or is no such record.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Difference {
+    pub record: Record,
+    pub then: Option<Fields>,
+    pub now: Option<Fields>,
+}
+
+/// One of several edits that are stored together, or not at all.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum Edit {
+    /// Creates a record, changes the named fields, or brings a deleted record back.
+    Put {
+        collection: String,
+        id: String,
+        fields: Fields,
+    },
+    /// Changes the named fields. The record must exist.
+    Patch {
+        collection: String,
+        id: String,
+        fields: Fields,
+    },
+    ClearField {
+        collection: String,
+        id: String,
+        field: String,
+    },
+    Delete {
+        collection: String,
+        id: String,
+    },
+}
+
+// The app -----------------------------------------------------------------------------------------
+
+/// An app's content, and its connection to other devices. There can be one for each file.
+#[derive(Debug, uniffi::Object)]
+pub struct Kybisis(client::App);
+
+type Result<T, E = KybisisError> = std::result::Result<T, E>;
+
+#[uniffi::export]
+impl Kybisis {
+    /// Opens what is stored on this device. It does not wait for the network.
+    #[uniffi::constructor]
+    pub fn open(
+        options: Options,
+        network: Arc<dyn Network>,
+        listener: Arc<dyn Listener>,
+    ) -> Result<Arc<Kybisis>> {
+        let mut to = client::Options::new(options.path, &options.app);
+        to.device_name = options.device_name;
+        to.relay = options.relay;
+        to.is_shared = options.is_shared;
+        to.transport = Some(Arc::new(Host(network)));
+        let app = client::App::open(to, move || listener.changed())?;
+        Ok(Arc::new(Kybisis(app)))
+    }
+
+    /// Ends the synchronization and closes the file. Edits that were stored stay.
+    pub fn shut_down(&self) {
+        self.0.close();
+    }
+
+    /// In the order of the IDs.
+    pub fn list(&self, collection: &str) -> Vec<Item> {
+        self.0
+            .list(collection)
+            .values()
+            .map(|i| i.as_ref().into())
+            .collect()
+    }
+
+    pub fn get(&self, collection: &str, id: &str) -> Option<Item> {
+        self.0.get(collection, id).map(|i| i.as_ref().into())
+    }
+
+    /// Stores all of the edits, or none.
+    pub fn edit(&self, edits: Vec<Edit>) -> Result<()> {
+        let mut batch = client::Batch::default();
+        for edit in edits {
+            match edit {
+                Edit::Put {
+                    collection,
+                    id,
+                    fields,
+                } => batch.put(&collection, &id, stored_all(fields)?),
+                Edit::Patch {
+                    collection,
+                    id,
+                    fields,
+                } => {
+                    batch.patch(&collection, &id, stored_all(fields)?);
+                }
+                Edit::ClearField {
+                    collection,
+                    id,
+                    field,
+                } => {
+                    batch.clear_field(&collection, &id, &field);
+                }
+                Edit::Delete { collection, id } => batch.delete(&collection, &id),
+            }
+        }
+        Ok(self.0.batch(|b| *b = batch)?)
+    }
+
+    pub fn status(&self) -> Status {
+        self.0.status().into()
+    }
+
+    /// Whether the user looks at the app. Only then does it wait for news all the time.
+    pub fn set_visible(&self, visible: bool) {
+        self.0.set_visible(visible);
+    }
+
+    pub fn set_online(&self, online: bool) {
+        self.0.set_online(online);
+    }
+
+    /// Synchronizes now, and waits for that.
+    pub fn sync(&self) -> Result<Status> {
+        Ok(self.0.sync()?.into())
+    }
+
+    /// Connects this device with others. It ends when the result is closed.
+    pub fn connect(&self) -> Arc<Connecting> {
+        Arc::new(Connecting(self.0.connect()))
+    }
+
+    pub fn devices(&self) -> Vec<DeviceInfo> {
+        let devices = self.0.devices().into_iter().map(|d| DeviceInfo {
+            key: d.key.to_vec(),
+            name: d.name,
+            is_admin: d.is_admin,
+            is_this: d.is_this,
+        });
+        devices.collect()
+    }
+
+    /// Waits for the network. The device keeps what it has, and gets nothing any more.
+    pub fn remove_device(&self, key: Vec<u8>) -> Result<()> {
+        let key = <[u8; 32]>::try_from(key).map_err(|_| KybisisError::Other {
+            reason: "this is not the key of a device".to_owned(),
+        })?;
+        Ok(self.0.remove_device(key)?)
+    }
+
+    /// Waits for the network.
+    pub fn usage(&self) -> Result<Usage> {
+        let usage = self.0.usage()?;
+        Ok(Usage {
+            limit_bytes: usage.limit_bytes,
+            used_bytes: usage.used_bytes,
+            remaining_bytes: usage.remaining_bytes,
+            over_quota: usage.over_quota,
+        })
+    }
+
+    /// The vault's service was restored from a backup, and the user accepts that.
+    pub fn confirm_restored(&self) -> Result<()> {
+        Ok(self.0.confirm_restored()?)
+    }
+
+    /// Leaves the vault. The content stays on this device.
+    pub fn disconnect(&self) -> Result<()> {
+        Ok(self.0.disconnect()?)
+    }
+
+    /// The times that can be restored, the oldest first.
+    pub fn points(&self) -> Result<Vec<Point>> {
+        let points = self.0.points()?.into_iter().map(|p| Point {
+            id: p.id,
+            at_ms: p.at_ms,
+            why: match p.why {
+                client::Why::Change => Why::Change,
+                client::Why::Connect => Why::Connect,
+                client::Why::Import => Why::Import,
+                client::Why::Restore => Why::Restore,
+            },
+        });
+        Ok(points.collect())
+    }
+
+    pub fn differences(&self, point: i64) -> Result<Vec<Difference>> {
+        let all = self.0.differences(point)?.into_iter().map(|d| Difference {
+            record: Record {
+                collection: d.key.collection,
+                id: d.key.id,
+            },
+            then: d.then.as_ref().map(shown),
+            now: d.now.as_ref().map(shown),
+        });
+        Ok(all.collect())
+    }
+
+    /// Makes these records what they were then, on all devices. Gives how many it changed.
+    pub fn restore(&self, point: i64, records: Vec<Record>) -> Result<u32> {
+        let keys: BTreeSet<RecordKey> = records
+            .iter()
+            .map(|r| RecordKey::new(&r.collection, &r.id))
+            .collect();
+        Ok(small(self.0.restore(point, &keys)?))
+    }
+}
+
+// Connecting --------------------------------------------------------------------------------------
+
+/// What went wrong, for the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Trouble {
+    /// Nothing that leads to a device, a service or a recovery sheet.
+    NotACode,
+    /// Too old, or the other device stopped.
+    Expired,
+    Used,
+    WrongDigits,
+    Declined,
+    /// Digits need a relay to be looked up.
+    NoRelay,
+    OtherApp,
+    OldSheet,
+    /// The service or the relay cannot be reached.
+    Offline,
+    NotAdmin,
+    NoVault,
+    TwoVaults,
+    SameVault,
+    SetupRefused,
+    TooMany,
+    Failed,
+}
+
+impl From<client::Trouble> for Trouble {
+    fn from(trouble: client::Trouble) -> Trouble {
+        use client::Reason;
+        match trouble {
+            client::Trouble::Because(reason) => match reason {
+                Reason::NotACode => Trouble::NotACode,
+                Reason::Expired => Trouble::Expired,
+                Reason::Used => Trouble::Used,
+                Reason::WrongDigits => Trouble::WrongDigits,
+                Reason::Declined => Trouble::Declined,
+                Reason::NoRelay => Trouble::NoRelay,
+                Reason::OtherApp => Trouble::OtherApp,
+                Reason::OldSheet => Trouble::OldSheet,
+            },
+            client::Trouble::Offline => Trouble::Offline,
+            client::Trouble::NotAdmin => Trouble::NotAdmin,
+            client::Trouble::NoVault => Trouble::NoVault,
+            client::Trouble::TwoVaults => Trouble::TwoVaults,
+            client::Trouble::SameVault => Trouble::SameVault,
+            client::Trouble::SetupRefused => Trouble::SetupRefused,
+            client::Trouble::TooMany => Trouble::TooMany,
+            client::Trouble::Failed => Trouble::Failed,
+        }
+    }
+}
+
+/// A code for another device to read.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Code {
+    /// The content of the QR code.
+    pub link: String,
+    /// To be typed on a device that uses the same relay.
+    pub digits: Option<String>,
+    /// There is another one after this time.
+    pub remaining_ms: u64,
+    /// Modules of the QR code in a row, margin included.
+    pub width: u32,
+    /// One byte for each module, row by row. 1 where it is dark.
+    pub modules: Vec<u8>,
+}
+
+impl From<&client::Shown> for Code {
+    fn from(code: &client::Shown) -> Code {
+        let remaining = code.until.saturating_duration_since(Instant::now());
+        Code {
+            link: code.link.clone(),
+            digits: code.digits.clone(),
+            remaining_ms: u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX),
+            width: small(code.matrix.width),
+            modules: code
+                .matrix
+                .modules
+                .iter()
+                .map(|dark| u8::from(*dark))
+                .collect(),
+        }
+    }
+}
+
+/// Where connecting is. `Step` in `kybisis_client` explains each.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum Step {
+    Opening,
+    /// Show the code, and take one from another device.
+    ShowCode {
+        /// Absent without a relay. Then the user can only enter something.
+        code: Option<Code>,
+        trouble: Option<Trouble>,
+        is_renewed: bool,
+        is_created: bool,
+    },
+    Checking,
+    /// Both users have to see the same `value`, and say so.
+    Confirm {
+        value: String,
+        /// What the other device calls itself.
+        other: String,
+        /// This device lets the other one in. Otherwise it is let in.
+        gives: bool,
+        makes: bool,
+        as_admin: bool,
+        /// Records on this device.
+        count: u32,
+    },
+    Waiting {
+        value: String,
+        other: String,
+    },
+    Copying,
+    Done {
+        count: u32,
+        state: State,
+    },
+    /// The sheet leads to a service that was restored from a backup. Is its copy the right one?
+    Restored,
+    Failed {
+        trouble: Trouble,
+        error: Option<String>,
+    },
+}
+
+impl From<client::Step> for Step {
+    fn from(step: client::Step) -> Step {
+        match step {
+            client::Step::Opening => Step::Opening,
+            client::Step::Code {
+                code,
+                trouble,
+                is_renewed,
+                is_created,
+            } => Step::ShowCode {
+                code: code.map(|c| c.as_ref().into()),
+                trouble: trouble.map(Trouble::from),
+                is_renewed,
+                is_created,
+            },
+            client::Step::Checking => Step::Checking,
+            client::Step::Confirm {
+                value,
+                other,
+                gives,
+                makes,
+                as_admin,
+                count,
+            } => Step::Confirm {
+                value,
+                other,
+                gives,
+                makes,
+                as_admin,
+                count: small(count),
+            },
+            client::Step::Waiting { value, other } => Step::Waiting { value, other },
+            client::Step::Copying => Step::Copying,
+            client::Step::Done { count, state } => Step::Done {
+                count: small(count),
+                state: state.into(),
+            },
+            client::Step::Restored => Step::Restored,
+            client::Step::Failed { trouble, error } => Step::Failed {
+                trouble: trouble.into(),
+                error: error.map(|e| e.to_string()),
+            },
+        }
+    }
+}
+
+/// Connects a device with others. No call waits for the network. The listener hears about the next
+/// step.
+#[derive(Debug, uniffi::Object)]
+pub struct Connecting(client::Connecting);
+
+#[uniffi::export]
+impl Connecting {
+    pub fn step(&self) -> Step {
+        self.0.step().into()
+    }
+
+    /// Shows a code. `as_admin`: a device that uses it will manage devices too.
+    pub fn start(&self, as_admin: bool) {
+        self.0.start(as_admin);
+    }
+
+    /// Something the user typed, pasted or scanned.
+    pub fn enter(&self, text: &str) {
+        self.0.enter(text);
+    }
+
+    /// The user has compared the values. If this device is let in, `merge` tells whether its records
+    /// are added to the vault. Otherwise the vault's replace them.
+    pub fn confirm(&self, merge: bool) {
+        self.0.confirm(merge);
+    }
+
+    /// The user does not want this, or the values are different.
+    pub fn decline(&self) {
+        self.0.decline();
+    }
+
+    pub fn accept_restored(&self) {
+        self.0.accept_restored();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Nothing;
+    impl Listener for Nothing {
+        fn changed(&self) {}
+    }
+    impl Network for Nothing {
+        fn send(&self, _: HttpRequest) -> Result<HttpAnswer, NoAnswer> {
+            Err(NoAnswer::Because {
+                reason: "no network".to_owned(),
+            })
+        }
+    }
+
+    fn open(dir: &tempfile::TempDir) -> Result<Arc<Kybisis>> {
+        let options = Options {
+            path: dir.path().join("a.db").to_string_lossy().into_owned(),
+            app: "org.example.test".to_owned(),
+            device_name: "Phone".to_owned(),
+            relay: None,
+            is_shared: false,
+        };
+        Kybisis::open(options, Arc::new(Nothing), Arc::new(Nothing))
+    }
+
+    #[test]
+    fn values_survive_and_edits_are_all_or_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = open(&dir).unwrap();
+        let nested = Value::Map {
+            values: HashMap::from([(
+                "list".to_owned(),
+                Value::Array {
+                    values: vec![
+                        Value::Null,
+                        Value::Bool { value: true },
+                        Value::Float { value: 1.5 },
+                    ],
+                },
+            )]),
+        };
+        let fields = Fields::from([
+            ("nested".to_owned(), nested),
+            (
+                "bytes".to_owned(),
+                Value::Bytes {
+                    value: vec![0, 255],
+                },
+            ),
+            (
+                "title".to_owned(),
+                Value::Text {
+                    value: "é😀".to_owned(),
+                },
+            ),
+            ("number".to_owned(), Value::Int { value: -7 }),
+        ]);
+        let put = |id: &str, fields: &Fields| Edit::Put {
+            collection: "films".to_owned(),
+            id: id.to_owned(),
+            fields: fields.clone(),
+        };
+        app.edit(vec![put("a", &fields)]).unwrap();
+        // The second edit is not possible, so the first must not happen.
+        let patch = Edit::Patch {
+            collection: "films".to_owned(),
+            id: "nobody".to_owned(),
+            fields: fields.clone(),
+        };
+        let refused = app.edit(vec![put("b", &fields), patch]);
+        assert!(matches!(refused, Err(KybisisError::Edit { .. })));
+        // Two of them would be two writers with one identity.
+        assert!(matches!(open(&dir), Err(KybisisError::Local { .. })));
+        app.shut_down();
+        drop(app);
+        let app = open(&dir).unwrap();
+        assert_eq!(
+            app.list("films"),
+            [Item {
+                id: "a".to_owned(),
+                fields
+            }]
+        );
+        assert_eq!(app.status().state, State::Local);
+    }
+}

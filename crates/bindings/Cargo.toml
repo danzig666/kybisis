@@ -1,0 +1,34 @@
+[package]
+name = "kybisis-bindings"
+description = "The interface of Kybisis for apps in Kotlin, and later in Swift."
+version.workspace = true
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# The program that writes the Kotlin code. Apps do not need it.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+# Without a network stack: the platform's own knows its certificates and proxies.
+kybisis-client = { path = "../client", default-features = false }
+kybisis-core = { path = "../core" }
+http = "1"
+uniffi = "0.33"
+
+[dev-dependencies]
+tempfile = "3"
+
+# The code that UniFFI generates is made of it.
+[lints.rust]
+unsafe_code = "allow"
