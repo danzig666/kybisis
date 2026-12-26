@@ -11,7 +11,14 @@ use kybisis_core::hlc::Stamp;
 use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
 use kybisis_core::keys::AdminSecret;
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
+use kybisis_core::quota::MIB;
 use kybisis_core::record::{DeletionVector, FieldOp, FieldWrite, RecordState};
+use kybisis_core::sign::{Params, Role, Target, content_digest, sign_request};
+use kybisis_core::sync::Cursor;
+use kybisis_core::wire::{
+    Append, Code, Commit, Create, Failure, Info, Manifest, Page, SealedEntry, Snapshot, Upload,
+    Usage, to_text,
+};
 use kybisis_sim::rng::Rng;
 use serde_json::{Value as Json, json};
 
@@ -384,6 +391,227 @@ fn crypto_fixtures() -> Json {
     })
 }
 
+/// Signed requests and one example of every message.
+fn http_fixtures() -> Json {
+    let admin = AdminSecret::new(std::array::from_fn(|i| i as u8));
+    let vault = VaultId::new(5, [0xab; 12]).expect("a valid cell");
+    let base = format!("https://sync.example.org/v1/vaults/{}", to_text(&vault.0));
+    let cursor = |seq: u64| {
+        let mut bytes = [0xc0; 16];
+        bytes[..8].copy_from_slice(&seq.to_be_bytes());
+        Cursor(bytes)
+    };
+    let requests: Vec<Json> = [
+        (
+            "GET",
+            format!("{base}?after={}&wait=25", to_text(&cursor(9).0)),
+            None,
+            Role::Member,
+        ),
+        (
+            "POST",
+            format!("{base}/log"),
+            Some(&b"any bytes"[..]),
+            Role::Member,
+        ),
+        (
+            "POST",
+            format!("{base}/confirm"),
+            Some(&b""[..]),
+            Role::Admin,
+        ),
+        (
+            "PUT",
+            format!("{base}/uploads/{}/pages/data/0", to_text(&[0x5a; 16])),
+            Some(&[0xff; 300][..]),
+            Role::Member,
+        ),
+        (
+            "DELETE",
+            format!("{base}/uploads/{}", to_text(&[0x5a; 16])),
+            None,
+            Role::Member,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(n, (method, uri, body, role))| {
+        let digest = body.map(content_digest);
+        let params = Params {
+            created: 1_800_000_000 + n as u64,
+            expires: 1_800_000_060,
+            nonce: [0xf0 + n as u8; 16],
+            role,
+        };
+        let key = match role {
+            Role::Member => admin.member_secret().signing_key(),
+            Role::Admin => admin.signing_key(),
+        };
+        let target = Target {
+            method,
+            uri: &uri,
+            digest: digest.as_deref(),
+        };
+        let (input, signature) = sign_request(&key, &target, &params);
+        json!({
+            "method": method,
+            "uri": uri,
+            "body": body.map(hex),
+            "created": params.created,
+            "expires": params.expires,
+            "nonce": hex(params.nonce),
+            "role": role.name(),
+            "content-digest": digest,
+            "signature-input": input,
+            "signature": signature,
+        })
+    })
+    .collect();
+
+    let snapshot = SnapshotId([0x5a; 16]);
+    let root = pages_root(&[page_digest(b"page")], &[]);
+    let policy_revision = "3:1".to_owned();
+    let messages: Vec<Json> = [
+        (
+            "manifest payload",
+            Manifest {
+                app: "org.example.notes".to_owned(),
+                through: cursor(9),
+                data_pages: 1,
+                index_pages: 0,
+                pages_root: root,
+            }
+            .encode(),
+        ),
+        (
+            "create",
+            Create {
+                admin_pub: [1; 32],
+                member_pub: [2; 32],
+                cursor: cursor(0),
+                snapshot,
+                manifest: vec![3; 40],
+                authorization: Some([4; 16]),
+            }
+            .encode(),
+        ),
+        (
+            "append",
+            Append {
+                after: cursor(9),
+                op_id: OpId([0x0f; 16]),
+                batch: vec![5; 40],
+            }
+            .encode(),
+        ),
+        (
+            "log page",
+            Page {
+                entries: vec![SealedEntry {
+                    cursor: cursor(10),
+                    op_id: OpId([0x0f; 16]),
+                    batch: vec![5; 40],
+                }],
+                through: cursor(10),
+                head: cursor(10),
+                snapshot,
+                read_only: false,
+                receipt: Some(OpId([0x0f; 16])),
+                tail_count: 10,
+                tail_bytes: 400,
+                snapshot_bytes: MIB,
+            }
+            .encode(),
+        ),
+        (
+            "snapshot",
+            Snapshot {
+                through: cursor(9),
+                data_pages: 1,
+                index_pages: 0,
+                bytes: MIB,
+                manifest: vec![3; 40],
+                pinned_until: Some(1_800_000_000_000),
+            }
+            .encode(),
+        ),
+        (
+            "upload",
+            Upload {
+                snapshot,
+                previous: SnapshotId([0x5b; 16]),
+                through: cursor(9),
+                bytes: MIB,
+            }
+            .encode(),
+        ),
+        (
+            "commit",
+            Commit {
+                data_pages: 1,
+                index_pages: 0,
+                pages_root: root,
+                manifest: vec![3; 40],
+            }
+            .encode(),
+        ),
+        (
+            "usage",
+            Usage {
+                limit_bytes: 4 * MIB,
+                used_bytes: MIB,
+                remaining_bytes: 3 * MIB,
+                over_quota: false,
+                inherited: false,
+                policy_revision,
+            }
+            .encode(),
+        ),
+        (
+            "info",
+            Info {
+                versions: vec![1],
+                service: [6; 16],
+                cell: 5,
+                create: "key".to_owned(),
+                default_vault_bytes: MIB,
+                max_batch_bytes: 262_144,
+                max_page_bytes: 262_144,
+                max_wait_s: 25,
+            }
+            .encode(),
+        ),
+        (
+            "failure: full_required",
+            Ok(Failure {
+                snapshot: Some(snapshot),
+                ..Code::FullRequired.into()
+            }
+            .encode()),
+        ),
+        (
+            "failure: vault_quota",
+            Ok(Failure {
+                space: Some((MIB + 1, MIB)),
+                ..Code::VaultQuota.into()
+            }
+            .encode()),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, bytes): (_, Result<Vec<u8>, cbor::Error>)| {
+        let bytes = bytes.expect("encodable");
+        let value = cbor::decode(&bytes).expect("own encoding");
+        json!({ "name": name, "value": typed(&value), "hex": hex(bytes) })
+    })
+    .collect();
+    let errors: Vec<Json> = Code::ALL
+        .iter()
+        .map(|c| json!([c.name(), c.status()]))
+        .collect();
+    json!({ "requests": requests, "messages": messages, "errors": errors })
+}
+
 fn main() -> ExitCode {
     let check = std::env::args().any(|a| a == "--check");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/fixtures");
@@ -392,6 +620,7 @@ fn main() -> ExitCode {
         ("cbor.json", cbor_fixtures()),
         ("merge.json", merge_fixtures()),
         ("crypto.json", crypto_fixtures()),
+        ("http.json", http_fixtures()),
     ] {
         let path = dir.join(name);
         let text = serde_json::to_string_pretty(&content).expect("valid JSON") + "\n";

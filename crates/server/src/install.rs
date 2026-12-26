@@ -31,6 +31,12 @@ pub struct Options {
     pub dry_run: bool,
 }
 
+/// Port 443 on every address. `[::]` includes IPv4, but does not exist where IPv6 is turned off.
+fn any_address() -> String {
+    let all = TcpListener::bind("[::]:0").map_or("0.0.0.0", |_| "[::]");
+    format!("{all}:443")
+}
+
 /// The configuration a new installation starts with.
 pub fn config_text(options: &Options) -> Result<String, String> {
     let quote = |text: &str| toml::Value::from(text).to_string();
@@ -44,7 +50,7 @@ pub fn config_text(options: &Options) -> Result<String, String> {
         quote(&format!("https://{}", options.domain)),
         options
             .behind_proxy
-            .map_or("[::]:443".to_owned(), |a| a.to_string()),
+            .map_or(any_address(), |a| a.to_string()),
     );
     if options.behind_proxy.is_some() {
         text += "mode = \"off\"\nbehind_proxy = true\n";

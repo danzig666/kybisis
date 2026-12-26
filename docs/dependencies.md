@@ -18,7 +18,21 @@ CBOR is written here because the protocol compares encoded bytes, and so has to 
 but one. General libraries accept more. Both codecs are small and checked against the same fixtures.
 
 The core needs no random generator, clock, network or async runtime. A build without the `content`
-feature has no decryption code at all, which is what the server will use.
+feature has no content encryption at all. The server uses that build, and CI checks its dependencies.
+
+### Server and native client
+
+| Purpose | Choice | Why |
+|---|---|---|
+| Database | `rusqlite` 0.44 with bundled SQLite 3.55 | One known version everywhere, new enough to have the fix for the WAL reset bug |
+| HTTP | `hyper` 1, `hyper-util` | HTTP/1.1 and HTTP/2 without a framework. There are only a dozen routes. |
+| TLS | `rustls` with `aws-lc-rs` | Has post-quantum key exchange. The `ring` variant is deprecated upstream. |
+| Certificates | `instant-acme`, `rcgen`, and about 200 lines here | TLS-ALPN-01 needs only port 443 |
+| Client HTTP | `ureq` 3 with `rustls-platform-verifier` | Blocking and small. Trusts what the operating system trusts. |
+| Command line, configuration | `clap`, `toml`, `serde` | |
+
+`aws-lc-rs` compiles C. Windows builds use its prebuilt assembly, so they need no assembler. The Linux
+programs are static and built with `cargo-zigbuild`.
 
 ## Open
 
@@ -38,10 +52,6 @@ A JavaScript implementation that can talk to either has not been selected. The o
 
 RFC 9180 has vectors for the suite the plan needs. No library has been evaluated yet.
 
-### Raw DEFLATE (0.2)
+### Raw DEFLATE
 
 Codec 1 is reserved and not implemented. The decoder has to enforce the size limit while decoding.
-
-### Server (0.2)
-
-SQLite binding, HTTP server, TLS and ACME are not chosen.

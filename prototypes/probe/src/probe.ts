@@ -6,6 +6,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 
 import cbor from "../../../spec/fixtures/cbor.json" with { type: "json" };
 import crypto_ from "../../../spec/fixtures/crypto.json" with { type: "json" };
+import http from "../../../spec/fixtures/http.json" with { type: "json" };
 import merge from "../../../spec/fixtures/merge.json" with { type: "json" };
 import { runFixtures } from "../../../js/src/fixtures.ts";
 import { indexedDbStore, userscriptStore, type Store } from "./store.ts";
@@ -42,7 +43,7 @@ function engine(): Row[] {
 }
 
 function cryptography(): Row[] {
-  const { passed, failed } = runFixtures({ cbor, merge, crypto: crypto_ });
+  const { passed, failed } = runFixtures({ cbor, merge, crypto: crypto_, http });
   const rows: Row[] = [["fixtures", `${passed} passed, ${failed.length} failed`, failed.length === 0]];
   for (const line of failed.slice(0, 5)) rows.push(["", line, false]);
 

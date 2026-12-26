@@ -24,7 +24,7 @@ significant byte first.
 9. [Restoring the service](#9-restoring-the-service)
 10. [Storage allowance](#10-storage-allowance)
 11. [Errors](#11-errors)
-12. [Requests, connecting and recovery](#12-requests-connecting-and-recovery)
+12. [Requests](#12-requests)
 13. [Compatibility](#13-compatibility)
 
 ## 1. Vocabulary
@@ -201,7 +201,8 @@ pages_root  = SHA-256(for each data page from 0, then each index page from 0:
 ## 7. Ordinary sync
 
 *Modelled in [`sim/src/server.rs`](../sim/src/server.rs), with the client side in
-[`crates/core/src/sync.rs`](../crates/core/src/sync.rs).*
+[`crates/core/src/sync.rs`](../crates/core/src/sync.rs). The server in
+[`crates/server`](../crates/server) is compared with that model. Messages are in section 12.*
 
 A device keeps three things apart: what the service has confirmed through the cursor, held writes,
 and its outbox. The app sees the confirmed state with the outbox merged on top.
@@ -219,7 +220,12 @@ and its outbox. The app sees the confirmed state with the outbox merged on top.
    nothing.
 
 A cursor holds a sequence number and a random tag for the entry it names. The service must check
-both, so a position in a lost history is not mistaken for one in the current history.
+both, so a position in a lost history is not mistaken for one in the current history. On the wire a
+cursor is `sequence_u64be || tag_8`. Only the service uses that, apart from the first cursor of a new
+vault: its creator makes it with sequence 0 and a random tag.
+
+A repeated batch must be the same to the byte, and sealing it again would change the bytes. So the
+sealed batch is saved before it is sent for the first time.
 
 **Full copy.** The device pins the snapshot, stores its pages apart from the live state, then reads
 the log up to the head seen when that reading began. Only then does it switch over. Confirmed values
@@ -272,8 +278,8 @@ A member must never create an unknown vault. Edits that no surviving device has 
 
 ## 10. Storage allowance
 
-*The rules are tested in [`crates/core/src/quota.rs`](../crates/core/src/quota.rs). The simulator does not
-use them yet, and there is no wire format.*
+*The rules are tested in [`crates/core/src/quota.rs`](../crates/core/src/quota.rs) and against the server.
+The simulator does not use them.*
 
 - An allowance is a positive number of MiB (1,048,576 bytes). There is no value for "unlimited".
 - A vault uses the server's default unless it has a setting of its own. A changed default applies at
@@ -286,36 +292,139 @@ use them yet, and there is no wire format.*
 
 ## 11. Errors
 
-Names are stable once the protocol freezes. Clients act on the name, not on the text.
+*Tested.*
+
+An error is a status and a CBOR map with `error`, one of the names below. Clients act on the name,
+not on the status or any text. `full_required` adds `snapshot`, the active snapshot. `vault_quota`
+adds `needed_bytes` and `limit_bytes`.
 
 | Status | Name | Client behaviour |
 |---|---|---|
+| 400 | `bad_request` | A client error. Never retry. |
 | 401 | `clock_skew` | Correct the offset from this response and retry once |
 | 401 | `bad_signature` | Stop and report |
+| 401 | `replayed` | The nonce was used. Sign again with a new one. |
 | 403 | `not_allowed` | Stop this action and read the membership again |
+| 404 | `not_found` | A client error. Never retry. |
 | 404 | `unknown_vault` | Keep the local copy. Only an administrator may repair it. |
 | 404 | `snapshot_gone` | Discard the partial copy and start again |
 | 409 | `full_required` | Make a full copy, then send what is missing |
 | 409 | `conflict` | Read again and prepare again |
 | 409 | `compaction_required` | Compact before appending |
 | 409 | `operation_reused` | A client error. Never retry. |
-| 410 | `closed` | Verify the note, then follow it or stop |
+| 410 | `closed` | *Open.* Verify the note, then follow it or stop |
 | 413 | `too_large` | Split the request. A single record that is too large is reported to the app. |
 | 423 | `read_only` | Keep edits and retry later |
-| 429, 503 | `busy` | Wait as told, then back off with jitter, at most five minutes |
-| 507 | `vault_quota` | Keep edits. Offer to compact, or ask the operator for space. |
+| 500 | `internal` | Like `busy` |
+| 503 | `busy` | Back off with jitter, at most five minutes |
+| 507 | `vault_quota` | Keep edits. Compact, or ask the operator for space. |
 | 507 | `staging_capacity`, `host_disk_full` | Keep edits and retry later |
+
+An answer that is not such a map did not come from the service. A proxy or a login page of a network
+may have written it. The client treats it as "offline".
 
 The plan calls the full-copy case `cursor_compacted` on append and `full_required` on read. This
 draft uses one name, because the client does the same thing.
 
-## 12. Requests, connecting and recovery
+## 12. Requests
+
+*Tested. The fixtures are in [`http.json`](fixtures/http.json).*
+
+Messages are HTTP/1.1 or HTTP/2 over TLS. Plain HTTP is allowed only to a loopback address. Bodies are
+CBOR (section 3) unless a row below says otherwise. Identifiers and cursors in addresses and headers
+are base64url without padding. A page number is decimal without leading zeros.
+
+A service must refuse a message with an unknown or missing field. A client must ignore unknown fields
+in an answer.
+
+### Headers of every answer
+
+| Header | Content |
+|---|---|
+| `Kybisis-Time` | The service's clock in milliseconds since 1970 |
+| `Kybisis-Restore-Id` | Base64url of 8 bytes, see section 9 |
+| `Kybisis-Policy` | The vault's `policy_revision`, on answers to signed requests about a vault. When it changes, a client that was refused for lack of space tries again. |
+
+### Signature
+
+Every request about a vault is signed with the member or administrator key (section 5). The form is
+RFC 9421 with the digest of RFC 9530, without any choice:
+
+```text
+Content-Digest: sha-256=:<base64 of SHA-256(body)>:
+Signature-Input: ky=("@method" "@target-uri" "content-digest");created=<s>;expires=<s>;nonce="<base64url of 16 bytes>";keyid="member";alg="ed25519";tag="ky1"
+Signature: ky=:<base64 of the Ed25519 signature>:
+```
+
+- `content-digest` is sent and covered exactly for POST and PUT, also when the body is empty.
+- `@target-uri` is the public origin of the service, then path and query exactly as sent. A proxy may
+  not change them. The service uses the origin it is configured with, not the `Host` header.
+- `keyid` is `member` or `admin`, without a value that identifies the device.
+- `created` and `expires` are in the service's time, at most 300 seconds apart. The clock may be off
+  by 60 seconds. A service that has just started also refuses what was created before that, because it
+  no longer knows which nonces were used.
+- Each nonce is used once. A retry is a new signature over the same body.
+
+The service checks the signature first, then the time, the nonce and at last the body.
+
+### Calls
+
+All below `/v1/vaults/{vault}` and signed by a member unless the row says something else.
+
+| Call | Body | Answer |
+|---|---|---|
+| `GET /v1/info`, not signed | | *info* |
+| `POST` (administrator) | *create* | Empty |
+| `GET ?after={cursor}&wait={s}` | | *log page* |
+| `POST /log` | *append* | *log page* with `receipt` |
+| `GET /snapshots/{id}` | | *snapshot* |
+| `POST /snapshots/{id}/pin` | | *snapshot* with `pinned_until` |
+| `GET /snapshots/{id}/pages/{data or index}/{n}` | | The page's envelope |
+| `POST /uploads` | *upload* | Empty |
+| `PUT /uploads/{id}/pages/{data or index}/{n}` | The page's envelope | Empty |
+| `POST /uploads/{id}/commit` | *commit* | Empty |
+| `DELETE /uploads/{id}` | | Empty |
+| `GET /usage` | | *usage* |
+| `POST /confirm` (administrator) | | Empty. The restored vault takes writes again. |
+
+- Reading without `after` gets `full_required` and so the ID of the active snapshot.
+- With `wait` the answer comes when there is something after the cursor, when the vault's allowance
+  changes, or after that many seconds, at most `max_wait_s`. It always has the same form.
+- Creating, pinning, uploading a page, committing and confirming can be repeated with the same content.
+- A pin lasts ten minutes. Pinning again extends it.
+- `authorization` in *create* is the one-time value from the operator's link,
+  `{origin}/c#setup={base64url of 16 bytes}`. The part after `#` never reaches the server by itself.
+
+### Messages
+
+`?` marks a field that can be missing. Byte counts are decimal strings.
+
+| Message | Fields |
+|---|---|
+| *info* | `versions` (integers), `service` (16 bytes), `cell`, `create` (`key` or `closed`), `default_vault_bytes`, `max_batch_bytes`, `max_page_bytes` (both integers, for the envelope), `max_wait_s` |
+| *create* | `admin_pub`, `member_pub` (32 bytes), `cursor`, `snapshot`, `manifest` (envelope), `authorization`? |
+| *append* | `after`, `op_id`, `batch` (envelope) |
+| *log page* | `entries`: arrays of cursor, operation ID and envelope; `through`, `head`, `snapshot` (the active one), `read_only`, `receipt`?, `tail_count` (integer), `tail_bytes`, `snapshot_bytes` |
+| *snapshot* | `through`, `data_pages`, `index_pages` (integers), `bytes`, `manifest`, `pinned_until`? (ms) |
+| *upload* | `snapshot`, `previous`, `through`, `bytes` (all envelopes with the manifest) |
+| *commit* | `data_pages`, `index_pages`, `pages_root` (section 6), `manifest` |
+| *usage* | `limit_bytes`, `used_bytes`, `remaining_bytes`, `over_quota`, `inherited`, `policy_revision` |
+
+### Encrypted content
+
+- A **batch** is an array of changes (section 4).
+- A **data page** is an array of changes: every record of the snapshot once, then held writes.
+- A **manifest** is the array `[1, app, through, data_pages, index_pages, pages_root]`. A client must
+  compare it with what the service says about the snapshot, and must check `pages_root` before it
+  uses the copy.
+- Index pages are reserved. A client that finds any must not use the snapshot.
+
+### Connecting and recovery
 
 *Open. There is no code for any of this, and nobody should write any from this section.*
 
 | Part | Direction in the plan | Missing |
 |---|---|---|
-| Signed requests | RFC 9421 with RFC 9530 digests | Exact profile, replay window, fixtures |
 | QR connection | Ephemeral key fingerprint in the URL fragment | The complete channel, reviewed |
 | Digit connection | SPAKE2 from RFC 9382, five secret digits | Test vectors and a library, see the [plan review](../docs/plan-review.md) |
 | Approval | Matching value on both screens, confirmed on both | Derivation of the value, transcript |

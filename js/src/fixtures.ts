@@ -7,12 +7,14 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { fromHex, toHex, type Bytes } from "./bytes.ts";
 import { decode, encode, type Value } from "./cbor.ts";
 import * as env from "./envelope.ts";
+import { signRequest } from "./http.ts";
 import { fromValue, merge, toValue, type RecordState } from "./record.ts";
 
 export interface Fixtures {
   cbor: any;
   merge: any;
   crypto: any;
+  http: any;
 }
 
 type Typed = [string, any?];
@@ -131,5 +133,25 @@ export function runFixtures(fixtures: Fixtures): { passed: number; failed: strin
   equal("signature", ed25519.verify(signature, message, member.memberPub), true);
   message[0] = 8;
   equal("altered signature", ed25519.verify(signature, message, member.memberPub), false);
+
+  for (const r of fixtures.http.requests) {
+    attempt(`${r.method} ${r.uri}`, () => {
+      const headers = signRequest(r.role === "admin" ? admin.adminSeed : member.memberSeed, {
+        method: r.method,
+        uri: r.uri,
+        ...(r.body === null ? {} : { body: fromHex(r.body) }),
+        created: r.created,
+        expires: r.expires,
+        nonce: fromHex(r.nonce),
+        role: r.role,
+      });
+      equal(`${r.method} digest`, headers["content-digest"] ?? null, r["content-digest"]);
+      equal(`${r.method} input`, headers["signature-input"], r["signature-input"]);
+      equal(`${r.method} signature`, headers["signature"], r["signature"]);
+    });
+  }
+  for (const { name, value, hex } of fixtures.http.messages) {
+    attempt(name, () => equal(name, toHex(encode(untyped(value))), hex));
+  }
   return { passed, failed };
 }

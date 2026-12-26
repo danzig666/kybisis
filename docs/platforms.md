@@ -13,7 +13,7 @@ There are two implementations of the client. Everything else is a thin layer ove
 | Android | Rust through UniFFI (Kotlin) | App files, Keystore | Scheduled work | Planned, 0.7 |
 | iOS and iPadOS | Rust through UniFFI (Swift) | App files, Keychain | When the system allows it | Not in the plan yet |
 | Windows, macOS, Linux | Rust | App files, credential store | Yes | Core done |
-| Command line | Rust | App files | On request | Planned, 0.2 |
+| Command line | Rust | App files | On request | [Done](../crates/client), connecting with a file until 0.3 |
 | TV app, web based | TypeScript | IndexedDB | No, only while open | Formats done |
 | TV app, native | Rust through a C interface | App files | Yes, if the app may | Core done, probe run on a TV |
 

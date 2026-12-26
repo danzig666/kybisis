@@ -8,14 +8,16 @@ Kybisis is meant for any app that has a list to share: browser pages and extensi
 Android and iOS apps, desktop programs, command line tools and TV apps. See
 [platforms](docs/platforms.md).
 
-> **Experimental. Do not use it for real data.** There is no server, no pairing and no SDK yet. The
-> protocol is a draft that will change without notice, and nobody independent has reviewed it.
+> **Experimental. Do not use it for real data.** The server works, but there is no pairing and no SDK
+> yet. The protocol is a draft that will change without notice, and nobody independent has reviewed it.
 
 ## What exists
 
 | Part | What it is |
 |---|---|
 | [`crates/core`](crates/core) | State transitions in Rust, without I/O: encoding, clocks, merge, sync, quotas, encryption |
+| [`crates/server`](crates/server) | The server: one program with SQLite, HTTPS, allowances and backups. [How to run it](docs/server.md) |
+| [`crates/client`](crates/client) | A device for Windows, macOS and Linux, as a library and a command line |
 | [`sim`](sim) | Deterministic simulator that runs the core through faults and shrinks what fails |
 | [`js`](js) | Independent TypeScript implementation of the formats, in plain JavaScript without WebAssembly |
 | [`spec`](spec) | [Draft protocol](spec/PROTOCOL.md) and the fixtures both implementations must match |
@@ -25,7 +27,7 @@ Android and iOS apps, desktop programs, command line tools and TV apps. See
 
 ## Build and test
 
-Needs Rust 1.88 or newer, and Node 22.18 or newer for the JavaScript parts. CI checks both limits.
+Needs Rust 1.88 or newer (1.89 and a C compiler for the server and the client), and Node 22.18 or newer for the JavaScript parts. CI checks both limits.
 
 ```sh
 cargo test --workspace
@@ -33,6 +35,18 @@ cargo run -p kybisis-fixtures -- --check     # fixtures match the Rust code
 npm ci
 npm run check -w js && npm test -w js        # and the TypeScript code
 npm test -w prototypes/probe
+```
+
+To try the server and two devices on one machine:
+
+```sh
+cargo run -p kybisis-server                                 # prints a link
+cargo run -p kybisis-client -- create "<link>" --app notes
+cargo run -p kybisis-client -- put list 1 title=Hello
+cargo run -p kybisis-client -- sync
+cargo run -p kybisis-client -- grant second-device
+cargo run -p kybisis-client -- --data other.db join second-device
+cargo run -p kybisis-client -- --data other.db list list
 ```
 
 The simulator:
@@ -53,8 +67,8 @@ as a text file that `replay` runs again.
 
 | Part | Licence |
 |---|---|
-| Everything in this repository today: core, simulator, TypeScript client, tools, prototypes, specification and documents | [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`) |
-| The server, when it exists, in `crates/server` | [GNU Affero General Public License 3.0](LICENSE-AGPL) (`AGPL-3.0-only`) |
+| Everything except the server: core, clients, simulator, tools, prototypes, specification and documents | [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`) |
+| The server, in `crates/server` | [GNU Affero General Public License 3.0](LICENSE-AGPL) (`AGPL-3.0-only`) |
 
 In short, and without replacing the licence texts: you may use all of it for free, also commercially.
 An app of any kind, open or closed, may include the MPL parts. If you distribute changed versions of
