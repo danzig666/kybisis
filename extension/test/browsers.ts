@@ -136,7 +136,8 @@ class Firefox implements Browser {
   }
 
   private static async ask<T>(method: string, url: string, body?: object): Promise<T> {
-    const response = await fetch(url, { method, ...(body && { body: JSON.stringify(body) }) });
+    const headers = { "content-type": "application/json" };
+    const response = await fetch(url, { method, headers, ...(body && { body: JSON.stringify(body) }) });
     const { value } = (await response.json()) as { value: T & { error?: string; message?: string } };
     if (!response.ok) throw new Error(`${value.error}: ${value.message}`);
     return value;
@@ -168,7 +169,13 @@ class Firefox implements Browser {
 
   private async install() {
     this.id = await this.ask("POST", "/moz/addon/install", { path: packageOf("firefox"), temporary: true });
-    this.host = await this.inside("return WebExtensionPolicy.getByID(args[0]).mozExtensionHostname");
+    // Users can refuse what is in the manifest, so Firefox may leave it to them. This is their yes.
+    this.host = await this.inside(`
+      const policy = WebExtensionPolicy.getByID(args[0]);
+      const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
+      await ExtensionPermissions.add(args[0], { origins: ["http://127.0.0.1/*"], permissions: [] }, policy.extension);
+      return policy.mozExtensionHostname;
+    `);
   }
 
   open(path: string): Promise<Tab> {
