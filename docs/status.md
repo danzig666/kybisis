@@ -96,9 +96,10 @@ answers, also for the notes and repairs.
 |---|---|
 | Rust and TypeScript agree on fixtures | Done for every format there is |
 | Rust and TypeScript agree on randomized state | Done for a device's copy of a vault: edits, clocks, held writes, sending, reading and repair. CI compares 1,000 new histories of 200 steps on every run, after every step. The same for the decisions in the exchange with the service, with 400 random exchanges on every run. |
-| TypeScript SDK | Started: [`replica.ts`](../js/src/replica.ts), [`sync.ts`](../js/src/sync.ts), and the [`session`](../js/src/session.ts) that uses them. [Tests](../js/service) with the real server cover sharing a vault with the Rust client, editing before connecting, lost requests and answers, several users of one store, a full vault, removing devices, recovery sheets and restored services. **Open:** storage in browsers and userscripts; connecting with a code; and what an app calls. |
-| Web UI | **Open** |
-| A private relay works without a shared service | Done in the service: each one has its own relay. **Open** for the web client. |
+| TypeScript SDK | Done: [what an app calls](apps.md), storage in IndexedDB and in userscript managers, connecting by QR code, link, digits or recovery sheet, undo, export and import. [Tests](../js/service) with the real server cover sharing a vault with the Rust client, editing before connecting, lost requests and answers, several tabs, a full vault, removing devices and restored services. They run on both kinds of storage. |
+| Web UI | Done: a [panel](../js/src/panel.ts) in English and Hungarian for pointers, keyboards, screen readers and remote controls. [Tests](../js/browser) use it in Chrome, under a strict content security policy, with the library functions that Chromium 68 lacks removed, with a simulated camera, and as a userscript with a stand-in for its manager. **Open:** people who try it. |
+| A private relay works without a shared service | Done: the web client uses the relay of the server it is told, and connects by link without any. |
+| Two devices without a vault make one while connecting | **Open.** One of them first needs a setup link from the server. |
 
 ## Measurements
 
@@ -118,5 +119,7 @@ flash.
 Browser probe (`prototypes/probe`): all fixtures pass in a current Chromium and, under Node, with
 the library functions that Chromium 68 lacks removed.
 
-**Not tested:** a real Chromium 68 or 94 engine, any browser other than Chromium, a userscript
+The library for browsers has 220 KB, or 80 KB compressed, and 360 KB as one file for userscripts.
+
+**Not tested:** a real Chromium 68 or 94 engine, any browser other than Chromium, a real userscript
 manager, Android, iOS, TLS and root certificates on a TV, and storage that survives a power cut.

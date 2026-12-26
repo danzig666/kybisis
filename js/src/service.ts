@@ -50,13 +50,29 @@ export type Problem =
   /** The local copy cannot be read or written. */
   | "storage";
 
+/** Why devices could not be connected, as far as there is something to tell the user. */
+export type Reason =
+  /** Nothing that leads to a device, a service or a recovery sheet. */
+  | "not a code"
+  | "expired"
+  | "used"
+  | "wrong digits"
+  | "declined"
+  /** Digits need to be looked up somewhere, and this app has no relay. */
+  | "no relay"
+  /** The code or sheet is for another app. */
+  | "other app"
+  | "old sheet";
+
 export class SyncError extends Error {
   readonly problem: Problem;
   readonly failure: Failure | undefined;
-  constructor(problem: Problem, message: string, failure?: Failure) {
+  readonly reason: Reason | undefined;
+  constructor(problem: Problem, message: string, failure?: Failure, reason?: Reason) {
     super(message);
     this.problem = problem;
     this.failure = failure;
+    this.reason = reason;
   }
 
   /** The service's reason, such as `vault_quota`. */
@@ -74,8 +90,15 @@ export const refusal = (code: string): SyncError =>
     note: undefined,
   });
 
-export const invalid = (message: string) => new SyncError("invalid", message);
+export const invalid = (message: string, reason?: Reason) => new SyncError("invalid", message, undefined, reason);
 export const damaged = (what: string) => new SyncError("damaged", `${what} cannot be trusted`);
+
+/** Someone ended it on purpose. */
+export class Cancelled extends Error {
+  constructor() {
+    super("cancelled");
+  }
+}
 
 /** Whether the service refused with one of these codes. */
 export const isRefusal = (error: unknown, ...codes: string[]): error is SyncError =>
@@ -176,11 +199,11 @@ export class Service {
   }
 
   /** Sends a request without a signature. */
-  async plain(method: string, path: string, body?: Bytes, token?: Bytes): Promise<Bytes> {
+  async plain(method: string, path: string, body?: Bytes, token?: Bytes, signal?: AbortSignal): Promise<Bytes> {
     const headers: Record<string, string> = {};
     if (body) headers["content-type"] = "application/cbor";
     if (token) headers["kybisis-token"] = toText(token);
-    return (await this.send(method, path, headers, body)).content;
+    return (await this.send(method, path, headers, body, signal)).content;
   }
 
   private async send(

@@ -17,7 +17,7 @@ test("the content agrees with the Rust implementation", () => {
   assert.equal(toHex(header.vault), expected.header.vault);
   assert.equal(header.generation, expected.header.generation);
   assert.equal(header.createdMs, expected.header.created_ms);
-  const live = (id: string) => records.get(toHex(encode(["notes", id])))?.fields;
+  const live = (id: string) => records.get(toHex(encode(["notes", id])))?.state.fields;
   assert.deepEqual(live("kept")?.get("text")?.op, { set: "hello" });
   assert.equal(live("kept")?.get("done")?.op, "clear");
   assert.equal(records.size, 2);

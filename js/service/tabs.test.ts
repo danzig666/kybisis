@@ -7,15 +7,17 @@ import { toHex } from "../src/bytes.ts";
 import { Device } from "../src/device.ts";
 import { sameClient } from "../src/fixtures.ts";
 import { Session } from "../src/session.ts";
-import { MemoryStore } from "../src/store.ts";
-import { Flaky, Server, insist, notes, put, text } from "./server.ts";
+import type { Store } from "../src/store.ts";
+import { Flaky, Server, inUserscript, insist, notes, put, storage, text } from "./server.ts";
 
 let server: Server;
 before(async () => void (server = await Server.start()));
 after(() => server.stop());
 
-async function consistent(tabs: Session[], store: MemoryStore) {
-  const { entries } = await store.load();
+async function consistent(tabs: Session[], open: () => Store) {
+  // Every tab has its own copy there, and the test after this compares what they show.
+  if (inUserscript) return;
+  const { entries } = await open().load();
   const stored = Device.load(entries)!;
   for (const tab of tabs) {
     await tab.keeper.refresh();
@@ -24,12 +26,18 @@ async function consistent(tabs: Session[], store: MemoryStore) {
   assert.equal(stored.takeChanges().size, 0);
 }
 
+/** Until every tab has seen what the others did. */
+const settle = async (...tabs: Session[]) => {
+  if (inUserscript) await new Promise((r) => setTimeout(r, 250));
+  for (const tab of tabs) await tab.keeper.refresh();
+};
+
 test("tabs that edit and synchronize at the same time lose nothing", async () => {
-  const store = new MemoryStore();
-  const first = await server.create("tabs", store);
+  const open = storage();
+  const first = await server.create("tabs", open());
   const other = await server.add(first, "other");
   const hosts = [new Flaky(), new Flaky(), new Flaky()];
-  const tabs = await Promise.all(hosts.map((host) => Session.open(host, new MemoryStore(store), "test")));
+  const tabs = await Promise.all(hosts.map((host) => Session.open(host, open(), "test")));
   hosts.forEach((host, h) => {
     host.lose = (n) => ((n * 7 + h) % 5 === 0 ? "after" : (n * 3 + h) % 11 === 0 ? "before" : undefined);
   });
@@ -48,21 +56,22 @@ test("tabs that edit and synchronize at the same time lose nothing", async () =>
   })();
   await Promise.all([...work, others]);
   for (const tab of tabs) assert.equal(await insist(() => tab.sync()), "current");
-  await consistent([first, ...tabs], store);
+  await consistent([first, ...tabs], open);
   await other.sync();
   assert.equal(notes(other), notes(tabs[0]!));
   assert.equal(JSON.parse(notes(other)).length, 3 * 25 + 25 + 1);
   assert.equal(tabs[0]!.device.client.replica.state.outbox.length, 0);
-  assert.ok(hosts.reduce((sum, h) => sum + h.lost, 0) > 20);
+  assert.ok(hosts.every((h) => h.lost > 0));
 });
 
-test("two tabs send the same batch, and it counts once", async () => {
-  const store = new MemoryStore();
-  const first = await server.create("tabs", store);
+// In a userscript manager, tabs do not share batches.
+test("two tabs send the same batch, and it counts once", { skip: inUserscript }, async () => {
+  const open = storage();
+  const first = await server.create("tabs", open());
   await first.sync();
   const [x, y] = [new Flaky(), new Flaky()];
-  const a = await Session.open(x, new MemoryStore(store), "test");
-  const b = await Session.open(y, new MemoryStore(store), "test");
+  const a = await Session.open(x, open(), "test");
+  const b = await Session.open(y, open(), "test");
   // The answer to the first arrives after the second tab has asked the same.
   let arrived = () => {};
   const asked = new Promise<void>((resolve) => (arrived = resolve));
@@ -72,7 +81,7 @@ test("two tabs send the same batch, and it counts once", async () => {
     if (r.url.endsWith("/log")) await asked;
     return answer;
   } };
-  const c = await Session.open(late, new MemoryStore(store), "test");
+  const c = await Session.open(late, open(), "test");
   await put(a, "1", "once");
   const slowly = c.sync();
   while (!x.log.some((r) => r.path.endsWith("/log"))) await new Promise((r) => setTimeout(r, 5));
@@ -82,32 +91,32 @@ test("two tabs send the same batch, and it counts once", async () => {
   const sent = [...x.log, ...y.log].filter((r) => r.path.endsWith("/log")).map((r) => toHex(r.body!));
   assert.equal(sent.length, 2);
   assert.equal(sent[0], sent[1]);
-  await consistent([a, b, c], store);
+  await consistent([a, b, c], open);
   assert.equal(text(b, "1"), "once");
 });
 
 test("a tab follows what another one does with the connection", async () => {
-  const store = new MemoryStore();
-  const a = await Session.open(new Flaky(), new MemoryStore(store), "test");
-  const b = await Session.open(new Flaky(), new MemoryStore(store), "test");
+  const open = storage();
+  const a = await Session.open(new Flaky(), open(), "test");
+  const b = await Session.open(new Flaky(), open(), "test");
   await put(b, "1", "before");
   const link = await server.link();
   const results = await Promise.allSettled([a.create(link, "tabs"), b.create(link, "tabs")]);
   assert.ok(results.some((r) => r.status === "fulfilled"));
-  await a.keeper.refresh();
-  await b.keeper.refresh();
+  // Whoever was slower is in the same vault, or was told no.
+  await settle(a, b);
   assert.equal(await b.sync(), "current");
   assert.equal(await a.sync(), "current");
   await a.leave();
-  await b.keeper.refresh();
+  await settle(b);
   assert.equal(b.isConnected, false);
   assert.equal(text(b, "1"), "before");
 });
 
 test("an edit that cannot be stored disappears again", async () => {
-  const store = new MemoryStore();
+  const open = storage();
   let full = false;
-  const wrapped = new MemoryStore(store);
+  const wrapped = open();
   const commit = wrapped.commit.bind(wrapped);
   wrapped.commit = async (revision, changes) => {
     if (full) throw new Error("no space left");
@@ -120,6 +129,6 @@ test("an edit that cannot be stored disappears again", async () => {
   assert.equal(text(a, "2"), undefined);
   full = false;
   await put(a, "3", "kept too");
-  await consistent([a], store);
+  await consistent([a], open);
   assert.equal(text(a, "1"), "kept");
 });

@@ -35,7 +35,7 @@ export function writeArchive(header: Header, pages: Item[][]): Bytes {
   );
 }
 
-export function readArchive(content: Bytes): { header: Header; pages: Item[][]; records: Map<string, RecordState> } {
+export function readArchive(content: Bytes): { header: Header; pages: Item[][]; records: Map<string, Item> } {
   const values: Value[][] = [];
   for (let at = 0; at < content.length; ) {
     if (at + 4 > content.length) throw new Error("cut off");
@@ -61,7 +61,7 @@ export function readArchive(content: Bytes): { header: Header; pages: Item[][]; 
   ) {
     throw new Error("not an export");
   }
-  const records = new Map<string, RecordState>();
+  const records = new Map<string, Item>();
   const pages = pageValues.map((value) => {
     const [kind, items] = value;
     if (value.length !== 2 || kind !== "page" || !Array.isArray(items)) throw new Error("not a page");
@@ -72,7 +72,7 @@ export function readArchive(content: Bytes): { header: Header; pages: Item[][]; 
       const read = { collection, id, state: fromValue(state as Value) };
       const key = toHex(encode([collection, id]));
       const known = records.get(key);
-      records.set(key, known === undefined ? read.state : merge(known, read.state));
+      records.set(key, known === undefined ? read : { ...read, state: merge(known.state, read.state) });
       return read;
     });
   });

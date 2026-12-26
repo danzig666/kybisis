@@ -2,11 +2,13 @@
 // The rules are in spec/PROTOCOL.md sections 7 to 9.
 
 import { compareBytes, concat, type Bytes } from "./bytes.ts";
+import { encode } from "./cbor.ts";
 import { openGrant, openTransition, type Access, type Device as Member, type Transition } from "./control.ts";
-import type { Granted } from "./connect.ts";
+import type { Granted, Introduction } from "./connect.ts";
 import { Device } from "./device.ts";
 import { pagesRoot } from "./envelope.ts";
 import { fromText, toText } from "./http.ts";
+import { compare, remember, visible, type HistoryChange, type HistoryEntry } from "./history.ts";
 import { Keeper } from "./keeper.ts";
 import { deviceKey, firstCursor, pageDigest, Place, vaultId, type Identity, type Members } from "./place.ts";
 import type { Replica } from "./replica.ts";
@@ -97,6 +99,9 @@ export class Session {
   private chainAsked = false;
   private busy: Promise<unknown> = Promise.resolve();
   private waiting: AbortController | undefined;
+  /** How often something ended a wait, and how often it had when the present wait was asked for. */
+  private interruptions = 0;
+  private waitingSince = 0;
 
   /** The app that the content belongs to. */
   readonly app: string;
@@ -139,7 +144,7 @@ export class Session {
       this.requireFree();
       const [origin, code] = link.trim().split("/c#setup=");
       const authorization = fromText(code ?? "", 16);
-      if (!origin || !authorization) throw invalid("this is not a setup link");
+      if (!origin || !authorization) throw invalid("this is not a setup link", "not a code");
       const info = await new Service(origin, this.host).info();
       if (info.create === "closed") throw refusal("not_allowed");
       const { random } = this;
@@ -164,7 +169,12 @@ export class Session {
         // The link is no good, and there is no such vault. After any other refusal there may be
         // one: an earlier copy of the request can have arrived, for example. Then the keys must not
         // get lost.
-        if (isRefusal(error, "not_allowed")) await this.keeper.update((device) => device.disconnect());
+        if (isRefusal(error, "not_allowed")) {
+          await this.keeper.update((device) => {
+            // Another tab may have used the link, and this one may be in that vault by now.
+            if (device.isConnected && same(device.place.vault, place.vault)) device.disconnect();
+          });
+        }
         throw error;
       }
     });
@@ -190,6 +200,15 @@ export class Session {
   /** Forgets the vault and its keys, and keeps the content. The vault still lists this device. */
   leave(): Promise<void> {
     return this.exclusive(() => this.keeper.update((device) => device.disconnect()));
+  }
+
+  /** What this device tells another one that wants to connect. `asAdmin` is the role it offers. */
+  introduce(asAdmin: boolean): Introduction {
+    const { place, identity, members } = this.device;
+    const deliveryPub = deviceKey(identity);
+    const name = members.devices.find((d) => same(d.key, deliveryPub))?.name ?? "";
+    const { vault, generation, isAdmin } = place;
+    return { app: this.app, name, deliveryPub, vault: { vault, generation, gives: isAdmin ? asAdmin : null } };
   }
 
   /** Whether this device can connect: it has no vault, or was removed from the one it had. */
@@ -225,21 +244,41 @@ export class Session {
   readonly random = (length: number): Bytes => this.host.random(length);
   readonly id = (): Bytes => this.host.random(16);
 
-  async close(): Promise<void> {
+  /** Ends a wait for news early. */
+  interrupt(): void {
+    this.interruptions++;
     this.waiting?.abort();
+  }
+
+  async close(): Promise<void> {
+    this.interrupt();
     await this.busy;
     await this.keeper.close();
   }
 
   /** Makes an edit, or several that belong together. It is stored when this resolves. */
   async edit(edit: (replica: Replica, time: Time, opId: () => Bytes) => void): Promise<void> {
+    const id = this.id();
     await this.keeper.update((device) => {
       const { replica } = device.client;
+      const { outbox } = replica.state;
       edit(replica, this.time(), this.id);
+      // Edits are only added at the end.
+      const edits = replica.state.outbox.slice(outbox.length);
+      const before = visible({ ...replica.state, outbox }, edits);
+      const changes = compare(edits, before, visible(replica.state, edits), "edited");
+      this.tell(device, id, "edited", changes);
       replica.joinDrafts();
     });
     // It should not have to wait for news from others.
-    this.waiting?.abort();
+    this.interrupt();
+  }
+
+  private tell(device: Device, id: Bytes, why: HistoryEntry["why"], changes: HistoryChange[]) {
+    if (changes.length === 0) return;
+    const { history } = device;
+    const order = (history[history.length - 1]?.order ?? 0) + 1;
+    device.history = remember(history, [{ id, order, atMs: this.host.now(), why, changes }]);
   }
 
   /** Sends and reads until there is nothing left to do. */
@@ -252,7 +291,13 @@ export class Session {
    * something to send. An edit ends the wait.
    */
   wait(seconds: number): Promise<Outcome> {
-    return this.exclusive(() => this.exchange(seconds));
+    const result = this.exclusive(() => {
+      this.waitingSince = since;
+      return this.exchange(seconds);
+    });
+    // It may be a while until the request is sent. What happens before that ends the wait too.
+    const since = this.interruptions;
+    return result;
   }
 
   async usage(): Promise<Usage> {
@@ -262,7 +307,7 @@ export class Session {
 
   /** Runs something that uses the exchange with the service, after what is running already. */
   exclusive<T>(run: () => Promise<T>): Promise<T> {
-    this.waiting?.abort();
+    this.interrupt();
     const result = this.busy.then(run);
     this.busy = result.catch(() => {});
     return result;
@@ -327,6 +372,7 @@ export class Session {
     await place.admin(this.service, "POST", "", body);
     const { cursor, snapshot } = decodeCreate(body);
     await this.keeper.update((device) => {
+      if (!device.isConnected || !same(device.place.vault, place.vault)) return;
       if (!device.extras.delete("create")) return;
       device.client.adopt(place.vault, [], cursor, snapshot, this.time(), this.id);
       device.epoch++;
@@ -437,15 +483,26 @@ export class Session {
       // Somebody else went on meanwhile. This counts as an answer that got lost.
       if (device.epoch !== question.epoch) return false;
       const { client } = device;
+      const { outbox } = client.replica.state;
+      const before = visible(client.replica.state, outbox);
+      const position = client.smallState();
       const reply = heard.reply(device);
       client.handle(question.request, { restoreId, reply }, this.time(), this.id);
-      device.epoch++;
+      const changes = compare(outbox, before, visible(client.replica.state, outbox), "replaced");
+      this.tell(device, this.id(), "replaced", changes);
+      // Most waits end without news. Then there is nothing to store, and an earlier answer would do
+      // no harm.
+      const news = reply.is !== "changes" || reply.entries.length > 0 || reply.receipt !== undefined;
+      if (news || compareBytes(encode(position), encode(client.smallState())) !== 0) device.epoch++;
       if (client.sending === undefined) device.extras.delete("batch");
       const atHead = reply.is === "changes" && same(reply.through, reply.head);
       const blocked = client.isReadOnly || client.isOutOfSpace || client.compactionRequired;
       // An answer from a restored service makes the client forget its position and start again.
       const settled = client.cursor !== undefined && client.download === undefined;
-      return atHead && settled && (blocked || !client.replica.hasUnsent());
+      const caughtUp = atHead && settled && (blocked || !client.replica.hasUnsent());
+      // Only together with something else that is stored.
+      if (caughtUp && !blocked && device.epoch !== question.epoch) device.extras.set("synced", encode(this.host.now()));
+      return caughtUp;
     });
   }
 
@@ -478,6 +535,7 @@ export class Session {
   /** An edit, or something that has to use the exchange, ends the wait. Then it asks again at once. */
   private async interruptible(waitS: number, run: (signal?: AbortSignal) => Promise<Answer>): Promise<Answer> {
     if (waitS === 0) return run();
+    if (this.interruptions !== this.waitingSince) throw new Interrupted();
     const waiting = new AbortController();
     this.waiting = waiting;
     try {

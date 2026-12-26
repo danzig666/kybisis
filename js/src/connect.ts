@@ -9,6 +9,7 @@ import { compareBytes, concat, type Bytes } from "./bytes.ts";
 import { decode, encode, type Value } from "./cbor.ts";
 import type { Access } from "./control.ts";
 import { acceptPsk, publicKey, startPsk, type Export } from "./hpke.ts";
+import { invalid } from "./service.ts";
 import { exchange, scalar, type Keys } from "./spake2.ts";
 
 const ascii = (text: string) => new TextEncoder().encode(text);
@@ -163,7 +164,7 @@ function typed(role: "a" | "b", shown: string, random: Bytes) {
 function channel(keys: Keys, proof: Bytes) {
   // Every byte is looked at, so the time does not tell where a wrong one is.
   const wrong = keys.expected.reduce((sum, byte, n) => sum | (byte ^ (proof[n] ?? 256)), 0);
-  if (proof.length !== 32 || wrong !== 0) throw new Error("the digits were not the same; show new ones");
+  if (proof.length !== 32 || wrong !== 0) throw invalid("the digits were not the same; show new ones", "wrong digits");
   return lines((context, length) => hkdf(sha256, keys.key, undefined, context, length));
 }
 
@@ -352,7 +353,7 @@ export class Meeting {
       return { kind: "grant", granted };
     }
     if (rest.length !== 0) throw unexpected();
-    if (name === "no") throw new Error("the other device declined");
+    if (name === "no") throw invalid("the other device declined", "declined");
     if (name === "yes") {
       this.otherConfirmed = true;
       return { kind: "yes" };

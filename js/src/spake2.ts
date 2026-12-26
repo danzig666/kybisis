@@ -15,6 +15,9 @@ const M = Point.fromHex("02886e2f97ace46e55ba9dd7242579f2993b64e16ef3dcab95afd49
 const N = Point.fromHex("03d8bbd6c639c62937b04d997f38c3770719c629d7014d49a24b4f98baa1292b49");
 const ORDER = Point.Fn.ORDER;
 
+/** The length of a message. */
+export const POINT = 65;
+
 export interface Keys {
   key: Bytes;
   proof: Bytes;
@@ -41,7 +44,7 @@ export function exchange(role: "a" | "b", w: bigint, secret: bigint) {
     point,
     /** Throws if `theirs` is not a point of the group in its one form. */
     finish(theirs: Bytes, a: Bytes, b: Bytes): Keys {
-      if (theirs.length !== 65 || theirs[0] !== 4) throw new Error("not a point");
+      if (theirs.length !== POINT || theirs[0] !== 4) throw new Error("not a point");
       const received = Point.fromBytes(theirs);
       received.assertValidity();
       const shared = received.subtract(other.multiply(w)).multiply(secret);

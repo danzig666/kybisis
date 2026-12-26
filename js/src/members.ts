@@ -331,8 +331,13 @@ const kept = (service: Service, code: RecoveryCode) =>
 /** Reads a sheet: its link, or the code as someone typed it together with the service's address. */
 export function readSheet(text: string, origin?: string): { origin: string; code: RecoveryCode } {
   const at = text.indexOf(MARK);
-  if (at < 0 && !origin) throw invalid("the address of the service is missing; it is on the sheet too");
-  const code = checked("invalid", () => readCode((at < 0 ? text : text.slice(at + MARK.length)).trim()));
+  if (at < 0 && !origin) throw invalid("the address of the service is missing; it is on the sheet too", "no relay");
+  let code: RecoveryCode;
+  try {
+    code = readCode((at < 0 ? text : text.slice(at + MARK.length)).trim());
+  } catch (error) {
+    throw invalid((error as Error).message, "not a code");
+  }
   return { origin: at < 0 ? origin!.replace(/\/+$/, "") : text.slice(0, at).trim(), code };
 }
 
@@ -356,10 +361,10 @@ export async function recover(
       note = await kept(new Service(origin, host), code);
     } catch (error) {
       if (!isRefusal(error, "not_found")) throw error;
-      throw invalid("the service does not know this sheet; it may have been replaced by a newer one");
+      throw invalid("the service does not know this sheet; it may have been replaced by a newer one", "old sheet");
     }
     const entry = checked("damaged", () => openEntry(code, note));
-    if (entry.app !== app) throw invalid(`the sheet belongs to ${entry.app}`);
+    if (entry.app !== app) throw invalid(`the sheet belongs to ${entry.app}`, "other app");
     // Until the device is on the list, its access lives in memory only. Whoever stops here starts
     // over.
     const delivery = host.random(32);

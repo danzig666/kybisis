@@ -1,4 +1,5 @@
 /target/
 node_modules/
 prototypes/**/dist/
+/js/dist/
 /sim/failures/

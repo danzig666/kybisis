@@ -8,8 +8,8 @@ Kybisis is meant for any app that has a list to share: browser pages and extensi
 Android and iOS apps, desktop programs, command line tools and TV apps. See
 [platforms](docs/platforms.md).
 
-> **Experimental. Do not use it for real data.** The server works, but there is no pairing and no SDK
-> yet. The protocol is a draft that will change without notice, and nobody independent has reviewed it.
+> **Experimental. Do not use it for real data.** The server, the command line client and the
+> library for web apps work. The protocol is a draft that will change without notice, and nobody independent has reviewed it.
 
 ## What exists
 
@@ -19,11 +19,11 @@ Android and iOS apps, desktop programs, command line tools and TV apps. See
 | [`crates/server`](crates/server) | The server: one program with SQLite, HTTPS, allowances and backups. [How to run it](docs/server.md) |
 | [`crates/client`](crates/client) | A device for Windows, macOS and Linux, as a library and a command line |
 | [`sim`](sim) | Deterministic simulator that runs the core through faults and shrinks what fails |
-| [`js`](js) | Independent TypeScript implementation of the formats, in plain JavaScript without WebAssembly |
+| [`js`](js) | Independent TypeScript implementation for web pages, userscripts and TV apps, with an interface. [How to use it](docs/apps.md) |
 | [`spec`](spec) | [Draft protocol](spec/PROTOCOL.md) and the fixtures both implementations must match |
 | [`prototypes/connect`](prototypes/connect) | Clickable mock-up of connecting two devices |
 | [`prototypes/probe`](prototypes/probe), [`tools/probe`](tools/probe) | Checks whether an engine or device can run a client |
-| [`docs`](docs) | [Plan](docs/implementation-plan.md), [review of the plan](docs/plan-review.md), [status](docs/status.md), [dependencies](docs/dependencies.md), [platforms](docs/platforms.md) |
+| [`docs`](docs) | [Using it in an app](docs/apps.md), [plan](docs/implementation-plan.md), [review of the plan](docs/plan-review.md), [status](docs/status.md), [dependencies](docs/dependencies.md), [platforms](docs/platforms.md) |
 
 ## Build and test
 
@@ -35,6 +35,9 @@ cargo run -p kybisis-fixtures -- --check     # fixtures match the Rust code
 npm ci
 npm run check -w js && npm test -w js        # and the TypeScript code
 npm test -w prototypes/probe
+cargo build -p kybisis-server -p kybisis-client
+npm run test:service -w js                   # with the real server
+npm run test:browser -w js                   # and in the Chrome that is installed
 ```
 
 To try the server and two devices on one machine:

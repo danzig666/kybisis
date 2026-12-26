@@ -63,6 +63,23 @@ export function signRequest(seed: Bytes, request: Unsigned): Record<string, stri
   return headers;
 }
 
+/** Reads what `base64` wrote. */
+export function fromBase64(text: string): Bytes {
+  const length = (text.length / 4) * 3 - (text.slice(-2) === "==" ? 2 : text.slice(-1) === "=" ? 1 : 0);
+  const out = new Uint8Array(length);
+  for (let i = 0, at = 0; i < text.length; i += 4) {
+    const n =
+      (ALPHABET.indexOf(text[i]!) << 18) |
+      (ALPHABET.indexOf(text[i + 1]!) << 12) |
+      (Math.max(ALPHABET.indexOf(text[i + 2]!), 0) << 6) |
+      Math.max(ALPHABET.indexOf(text[i + 3]!), 0);
+    out[at++] = n >> 16;
+    out[at++] = n >> 8;
+    out[at++] = n;
+  }
+  return out;
+}
+
 /** Undefined unless `text` is base64url of exactly `length` bytes, in its only valid spelling. */
 export function fromText(text: string, length: number): Bytes | undefined {
   const out = new Uint8Array(length);

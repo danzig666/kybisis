@@ -12,5 +12,5 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["src", "test", "service"]
+  "include": ["src", "test", "service", "browser"]
 }

@@ -11,10 +11,14 @@
 //   pages_root   what the copy's manifest promises about its pages
 //   create       a request to create the vault, until it is known to have arrived
 //   decision     what this administrator decided about the present vault
+//   synced       when this device last had everything
+//   usage        what the service said last about the vault's size, and when
+//   h...         an entry of the local history
 
 import { compareBytes, toHex, type Bytes } from "./bytes.ts";
 import { decode, encode, type Value } from "./cbor.ts";
 import { decodeIdentity, encodeIdentity, NOBODY, type Identity, type Members, type Place } from "./place.ts";
+import { decodeEntry, encodeEntry, remember, type HistoryEntry } from "./history.ts";
 import { fromValue, Replica, toValue, View, type Change, type Pending, type Phase } from "./replica.ts";
 import { SyncError } from "./service.ts";
 import type { Changes } from "./store.ts";
@@ -22,7 +26,7 @@ import { Client, type StoredDownload } from "./sync.ts";
 import { decodeRoster } from "./wire.ts";
 
 const PHASES: readonly Phase[] = ["draft", "sent", "accepted"];
-const EXTRAS = ["roster", "batch", "pages_root", "create", "decision"] as const;
+const EXTRAS = ["roster", "batch", "pages_root", "create", "decision", "synced", "usage"] as const;
 export type Extra = (typeof EXTRAS)[number];
 
 /** Stands for the vault while there is none. */
@@ -42,8 +46,11 @@ export class Device {
   readonly extras = new Map<Extra, Bytes>();
   /** Of the pages of the copy in progress, by number. */
   readonly digests = new Map<number, Bytes>();
+  /** Oldest first. */
+  history: readonly HistoryEntry[] = [];
 
   // What the store has.
+  private told = new Set<string>();
   private readonly small = new Map<string, Bytes>();
   private confirmed: View | undefined;
   private keys = new Set<string>();
@@ -101,18 +108,9 @@ export class Device {
       return decode(content);
     };
     const view = new View();
-    const outbox: { at: number; pending: Pending }[] = [];
-    for (const [name, content] of entries) {
-      if (name[0] === "r" && name !== "roster") {
-        view.records.set(name.slice(1), fromValue(decode(content)));
-      } else if (name[0] === "o") {
-        const [opId, phase, change] = parts(decode(content), 3);
-        const pending = { opId: opId as Bytes, phase: PHASES[phase as number]!, change: fromValue(change!) };
-        outbox.push({ at: Number(name.slice(1)), pending });
-      }
-    }
+    const outbox = Device.editsIn(entries);
+    for (const [key, record] of Device.recordsIn(entries)) view.records.set(key, record);
     if (entries.has("held")) view.held = (need("held") as Value[]).map(fromValue);
-    outbox.sort((a, b) => a.at - b.at);
 
     const digests = new Map<number, Bytes>();
     let download: StoredDownload | undefined;
@@ -147,6 +145,8 @@ export class Device {
       const content = entries.get(name);
       if (content) device.small.set(name, content);
     }
+    device.history = Device.historyIn(entries);
+    device.told = new Set(device.history.map((e) => toHex(e.id)));
     device.confirmed = view;
     device.keys = new Set(view.records.keys());
     device.outbox = new Map(outbox.map((o) => [toHex(o.pending.opId), o]));
@@ -161,10 +161,52 @@ export class Device {
     this.extras.clear();
   }
 
+  /** What `identity` in a store says. */
+  static linkOf(content: Bytes): { identity: Identity; place: Place } {
+    return decodeIdentity(content);
+  }
+
+  /** The edits in a store that are not confirmed yet, in order, with their numbers. */
+  static editsIn(entries: ReadonlyMap<string, Bytes>): { at: number; pending: Pending }[] {
+    const edits: { at: number; pending: Pending }[] = [];
+    for (const [name, content] of entries) {
+      if (name[0] !== "o") continue;
+      const [opId, phase, change] = parts(decode(content), 3);
+      const pending = { opId: opId as Bytes, phase: PHASES[phase as number]!, change: fromValue(change!) };
+      edits.push({ at: Number(name.slice(1)), pending });
+    }
+    return edits.sort((a, b) => a.at - b.at);
+  }
+
+  static historyIn(entries: ReadonlyMap<string, Bytes>): readonly HistoryEntry[] {
+    const history = [...entries].filter(([name]) => name[0] === "h" && name !== "held");
+    return remember([], history.map(([, content]) => decodeEntry(content)));
+  }
+
+  /** Who writes the edits in a store. */
+  static authorIn(entries: ReadonlyMap<string, Bytes>): Bytes {
+    const state = entries.get("state");
+    const small = state && parts(decode(state), 2)[1];
+    return Array.isArray(small) && small[1] instanceof Uint8Array ? small[1] : NOWHERE;
+  }
+
+  /** The confirmed records in a store. */
+  static recordsIn(entries: ReadonlyMap<string, Bytes>): Map<string, Change> {
+    const records = new Map<string, Change>();
+    for (const [name, content] of entries) {
+      if (name[0] === "r" && name !== "roster") records.set(name.slice(1), fromValue(decode(content)));
+    }
+    return records;
+  }
+
   /** Connects to a vault. What is here becomes part of it, unless `fresh` starts a new local copy. */
   connect(identity: Identity, place: Place, fresh?: Bytes): void {
-    if (fresh) this.client = new Client(new Replica(fresh), place.vault);
-    else this.client.follow(place.vault);
+    if (fresh) {
+      this.client = new Client(new Replica(fresh), place.vault);
+      this.history = [];
+    } else {
+      this.client.follow(place.vault);
+    }
     this.enter(identity, place);
     this.epoch++;
   }
@@ -186,6 +228,10 @@ export class Device {
     const changes = new Map<string, Bytes | undefined>();
     this.records(changes);
     this.edits(changes);
+    const history = new Map(this.history.map((e) => [toHex(e.id), e]));
+    for (const id of this.told) if (!history.has(id)) changes.set(`h${id}`, undefined);
+    for (const [id, entry] of history) if (!this.told.has(id)) changes.set(`h${id}`, encodeEntry(entry));
+    this.told = new Set(history.keys());
     const held = this.client.replica.state.confirmed.held;
     const copy = this.copy(changes);
     const small: [string, Bytes | undefined][] = [

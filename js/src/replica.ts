@@ -280,6 +280,20 @@ export class Replica {
     this.push({ opId, change: { collection, id, state: { vector, fields: undefined } }, phase: "draft" });
   }
 
+  /**
+   * Takes over edits that somebody else with this vault's keys has not brought to the service, or may
+   * not have. Taking the same ones again changes nothing.
+   */
+  absorb(pending: readonly Pending[], freshOpId: () => Bytes): void {
+    for (const { change, phase } of pending) {
+      const state = this.get(change.collection, change.id);
+      if (this.confirmed.contains(change) || (state && subsumes(state, change.state))) continue;
+      // Another one's receipt says nothing about what has been read here.
+      this.push({ opId: freshOpId(), change, phase: phase === "accepted" ? "sent" : phase });
+      this.clock = latest(this.clock, newest(change.state));
+    }
+  }
+
   /** Takes back an edit that could not be saved. */
   withdraw(opId: Bytes): void {
     const id = toHex(opId);
