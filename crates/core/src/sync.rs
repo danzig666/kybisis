@@ -590,6 +590,12 @@ impl Client {
         })
     }
 
+    /// The copy in progress without its content: snapshot, position and number of pages.
+    pub fn download_head(&self) -> Option<(SnapshotId, Option<Cursor>, usize)> {
+        let d = self.download.as_ref()?;
+        Some((d.snapshot, d.through, d.pages.as_ref().map_or(0, Vec::len)))
+    }
+
     /// Continues from what was stored.
     pub fn from_stored(
         small: &Value,

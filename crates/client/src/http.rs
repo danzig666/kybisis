@@ -1,0 +1,300 @@
+//! Signed requests, `spec/PROTOCOL.md` section 12.
+
+use std::fmt;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use kybisis_core::cbor;
+use kybisis_core::envelope::EnvelopeError;
+use kybisis_core::hlc::TimeSource;
+use kybisis_core::ids::VaultId;
+use kybisis_core::keys::AdminSecret;
+use kybisis_core::keys::MemberSecret;
+use kybisis_core::replica::EditError;
+use kybisis_core::sign::{Params, Role, Target, content_digest, sign_request};
+use kybisis_core::wire::{Code, Failure, Info, from_text, header, to_text};
+use ureq::http::{Method, Request, Response};
+
+const LIFETIME_S: u64 = 60;
+/// The longest wait the service offers, and time for the transfer.
+const TIMEOUT: Duration = Duration::from_secs(90);
+/// More than any limit a service can configure.
+const MAX_ANSWER: u64 = 32 << 20;
+
+#[derive(Debug)]
+pub enum Error {
+    /// The service cannot be reached. Nothing is lost; try again later.
+    Offline(String),
+    /// The service refused in a way that synchronization does not resolve by itself.
+    Refused(Failure),
+    /// An answer or a stored value breaks the protocol.
+    Invalid(String),
+    /// Content that does not decrypt, or a snapshot that does not match its manifest.
+    Damaged(&'static str),
+    Local(String),
+    Edit(EditError),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Offline(why) => write!(f, "the service cannot be reached: {why}"),
+            Error::Refused(failure) => match failure.space {
+                Some((needed, limit)) => write!(
+                    f,
+                    "the vault is full: {needed} bytes needed, {limit} allowed"
+                ),
+                None => write!(f, "the service refused: {}", failure.code.name()),
+            },
+            Error::Invalid(why) => write!(f, "invalid data: {why}"),
+            Error::Damaged(what) => write!(f, "{what} cannot be trusted"),
+            Error::Local(why) => write!(f, "local copy: {why}"),
+            Error::Edit(EditError::NotLive) => f.write_str("there is no such record"),
+            Error::Edit(EditError::NotDeleted) => f.write_str("the record is not deleted"),
+            Error::Edit(EditError::TooLarge { bytes }) => {
+                write!(f, "a change of {bytes} bytes is too large")
+            }
+            Error::Edit(EditError::Unencodable(why)) => write!(f, "{why:?}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<cbor::Error> for Error {
+    fn from(error: cbor::Error) -> Error {
+        Error::Invalid(format!("{error:?}"))
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Error {
+        Error::Local(error.to_string())
+    }
+}
+
+impl From<EnvelopeError> for Error {
+    fn from(_: EnvelopeError) -> Error {
+        Error::Damaged("encrypted content")
+    }
+}
+
+impl From<EditError> for Error {
+    fn from(error: EditError) -> Error {
+        Error::Edit(error)
+    }
+}
+
+pub fn random<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("the operating system provides randomness");
+    bytes
+}
+
+fn wall_ms() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The keys this device signs with.
+pub struct Keys {
+    pub member: MemberSecret,
+    pub admin: Option<AdminSecret>,
+}
+
+impl fmt::Debug for Keys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Keys(..)")
+    }
+}
+
+/// A connection to one service.
+#[derive(Debug)]
+pub struct Http {
+    agent: ureq::Agent,
+    origin: String,
+    /// The service's clock minus this device's, once a response has told.
+    offset_ms: Option<i64>,
+    pub restore_id: Option<u64>,
+    /// Allowance revision named by the last answer about the vault.
+    pub policy: Option<String>,
+}
+
+impl Http {
+    pub fn new(origin: &str) -> Result<Http, Error> {
+        let (scheme, rest) = origin
+            .split_once("://")
+            .ok_or_else(|| Error::Invalid(format!("{origin} is not an address")))?;
+        let host = rest
+            .rsplit_once(':')
+            .map_or(rest, |(h, p)| if p.ends_with(']') { rest } else { h });
+        let local = matches!(host, "127.0.0.1" | "[::1]" | "localhost");
+        if rest.is_empty() || rest.contains(['/', '?', '#', '@']) {
+            return Err(Error::Invalid(format!("{origin} is not an address")));
+        }
+        // The service's time is only believed over a verified connection.
+        if scheme != "https" && !(scheme == "http" && local) {
+            return Err(Error::Invalid(format!("{origin} does not use https")));
+        }
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build();
+        let agent = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_global(Some(TIMEOUT))
+            .build()
+            .new_agent();
+        Ok(Http {
+            agent,
+            origin: origin.to_owned(),
+            offset_ms: None,
+            restore_id: None,
+            policy: None,
+        })
+    }
+
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    pub fn time(&self) -> TimeSource {
+        TimeSource {
+            wall_ms: wall_ms(),
+            offset_ms: self.offset_ms,
+        }
+    }
+
+    pub fn info(&mut self) -> Result<Info, Error> {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(format!("{}/v1/info", self.origin));
+        let info = Info::decode(&self.send(request, None)?)?;
+        if !info.versions.contains(&kybisis_core::wire::VERSION) {
+            return Err(Error::Invalid(
+                "the service speaks another version of the protocol".to_owned(),
+            ));
+        }
+        Ok(info)
+    }
+
+    /// Sends one signed request below `/v1/vaults/{vault}`.
+    pub fn call(
+        &mut self,
+        keys: &Keys,
+        role: Role,
+        method: &Method,
+        vault: VaultId,
+        rest: &str,
+        body: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        match self.signed(keys, role, method, vault, rest, body) {
+            // That answer carried the right time. One more try with it.
+            Err(Error::Refused(failure)) if failure.code == Code::ClockSkew => {
+                self.signed(keys, role, method, vault, rest, body)
+            }
+            other => other,
+        }
+    }
+
+    fn signed(
+        &mut self,
+        keys: &Keys,
+        role: Role,
+        method: &Method,
+        vault: VaultId,
+        rest: &str,
+        body: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let key = match (role, &keys.admin) {
+            (Role::Member, _) => keys.member.signing_key(),
+            (Role::Admin, Some(admin)) => admin.signing_key(),
+            (Role::Admin, None) => return Err(Error::Refused(Code::NotAllowed.into())),
+        };
+        let uri = format!("{}/v1/vaults/{}{rest}", self.origin, to_text(&vault.0));
+        let has_body = matches!(*method, Method::POST | Method::PUT);
+        let digest = has_body.then(|| content_digest(body));
+        let time = self.time();
+        let created = time.adjusted().unwrap_or(time.wall_ms) / 1000;
+        let params = Params {
+            created,
+            expires: created + LIFETIME_S,
+            nonce: random(),
+            role,
+        };
+        let target = Target {
+            method: method.as_str(),
+            uri: &uri,
+            digest: digest.as_deref(),
+        };
+        let (input, signature) = sign_request(&key, &target, &params);
+        let mut request = Request::builder()
+            .method(method.clone())
+            .uri(&uri)
+            .header("signature-input", input)
+            .header("signature", signature);
+        if let Some(digest) = digest {
+            request = request
+                .header("content-digest", digest)
+                .header("content-type", "application/cbor");
+        }
+        self.send(request, has_body.then_some(body))
+    }
+
+    fn send(
+        &mut self,
+        request: ureq::http::request::Builder,
+        body: Option<&[u8]>,
+    ) -> Result<Vec<u8>, Error> {
+        let offline = |e: ureq::Error| Error::Offline(e.to_string());
+        let invalid = |e: ureq::http::Error| Error::Invalid(e.to_string());
+        let sent = wall_ms();
+        let result = match body {
+            Some(body) => self.agent.run(request.body(body).map_err(invalid)?),
+            None => self.agent.run(request.body(()).map_err(invalid)?),
+        };
+        let mut response = result.map_err(offline)?;
+        self.note(&response, sent);
+        let status = response.status();
+        let content = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_ANSWER)
+            .read_to_vec()
+            .map_err(offline)?;
+        if status.is_success() {
+            return Ok(content);
+        }
+        match Failure::decode(&content) {
+            // Being busy is no different from being away.
+            Ok(failure) if matches!(failure.code, Code::Busy | Code::Internal) => {
+                Err(Error::Offline(failure.code.name().to_owned()))
+            }
+            Ok(failure) => Err(Error::Refused(failure)),
+            // A proxy, a captive portal or something else that is not the service.
+            Err(_) => Err(Error::Offline(format!("unexpected answer {status}"))),
+        }
+    }
+
+    fn note<B>(&mut self, response: &Response<B>, sent: u64) {
+        let text = |name| response.headers().get(name)?.to_str().ok();
+        if let Some(ms) = text(header::TIME).and_then(|t| t.parse::<i64>().ok()) {
+            // The answer was written somewhere between sending and now. Long waits end at once
+            // when it is written, so the present moment is the better guess for them.
+            let now = wall_ms();
+            let guess = if now.saturating_sub(sent) > 2000 {
+                now
+            } else {
+                sent.midpoint(now)
+            };
+            self.offset_ms = Some(ms - guess as i64);
+        }
+        if let Some(id) = text(header::RESTORE_ID).and_then(from_text::<8>) {
+            self.restore_id = Some(u64::from_be_bytes(id));
+        }
+        if let Some(policy) = text(header::POLICY) {
+            self.policy = Some(policy.to_owned());
+        }
+    }
+}

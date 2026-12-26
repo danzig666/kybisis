@@ -1,0 +1,26 @@
+[package]
+name = "kybisis-client"
+description = "A Kybisis device: local SQLite copy, encryption, transport and a command line."
+version.workspace = true
+edition.workspace = true
+# The SQLite binding needs it.
+rust-version = "1.89"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kybisis-core = { path = "../core" }
+rusqlite = { version = "0.44", features = ["bundled"] }
+ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls"] }
+getrandom = "0.4"
+clap = { version = "4", features = ["derive"] }
+
+# Only for its feature: without it, building on Windows needs an assembler.
+[target.'cfg(windows)'.dependencies]
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

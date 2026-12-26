@@ -31,7 +31,11 @@ pub fn to_text(bytes: &[u8]) -> String {
 }
 
 pub fn from_text<const N: usize>(text: &str) -> Option<[u8; N]> {
-    URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok()
+    bytes_from_text(text)?.try_into().ok()
+}
+
+pub fn bytes_from_text(text: &str) -> Option<Vec<u8>> {
+    URL_SAFE_NO_PAD.decode(text).ok()
 }
 
 /// Reads a map field by field.

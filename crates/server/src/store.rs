@@ -125,11 +125,6 @@ fn parts(cursor: Cursor) -> (u64, [u8; 8]) {
     )
 }
 
-/// The cell a vault belongs to is part of its identifier.
-pub fn cell_of(vault: VaultId) -> u32 {
-    u32::from_be_bytes(vault.0[..4].try_into().expect("four bytes"))
-}
-
 // Opening ------------------------------------------------------------------------------------
 
 /// What a new database starts with.
@@ -372,7 +367,7 @@ pub fn create(
     }
     check_size(&request.manifest, limits.fragment)?;
     let (seq, tag) = parts(request.cursor);
-    if seq != 0 || cell_of(id) != meta::<u32>(db, "cell")? {
+    if seq != 0 || id.cell() != meta::<u32>(db, "cell")? {
         return Err(Code::BadRequest.into());
     }
     let token = request.authorization.ok_or(Code::NotAllowed)?;
