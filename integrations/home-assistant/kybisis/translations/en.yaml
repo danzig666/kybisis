@@ -1,0 +1,30 @@
+configuration:
+  origin:
+    name: Address
+    description: >-
+      What apps connect to, such as https://sync.example.org. Your proxy or tunnel has to lead it here. Do not
+      change it later, because devices store it.
+  create:
+    name: New vaults
+    description: >-
+      key: each needs a link from this app's page. open: anyone who reaches the address can make one.
+      closed: no new ones.
+  relay:
+    name: Let devices meet here
+    description: Needed to connect devices by digits.
+  default_vault_mib:
+    name: Allowance of a vault in MiB
+    description: Single vaults can have another one, see this app's page.
+  staging_pool_mib:
+    name: Space for unfinished uploads in MiB
+  disk_reserve_mib:
+    name: Free space to keep in MiB
+    description: Nothing more is stored when less is free.
+  daily_backups:
+    name: Daily copies to keep
+    description: They are part of Home Assistant's backups too. 0 turns them off.
+  log_requests:
+    name: Log requests
+    description: Kind, status and duration. Never which vault.
+network:
+  8787/tcp: Direct access without encryption. Only for a proxy on another machine.
