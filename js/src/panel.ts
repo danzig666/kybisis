@@ -283,13 +283,20 @@ class Drawn {
     if (back && this.view !== "home") {
       event.preventDefault();
       event.stopPropagation();
-      return this.view === "sure" ? this.go(this.question!.back) : this.go(this.view === "scan" ? "connect" : "home");
+      if (this.view === "sure") return this.go(this.question!.back);
+      return this.go(this.view === "scan" ? "connect" : this.view === "point" ? "points" : "home");
     }
     if (!this.remote) return;
     const digit = /^[0-9]$/.exec(event.key)?.[0] ?? digitOf(event.keyCode);
     if (digit !== undefined && this.view === "connect" && this.step.is === "code") {
       event.preventDefault();
       return this.type(digit);
+    }
+    const on = this.focused();
+    if (event.key === "Enter" && on instanceof HTMLInputElement && on.type === "checkbox") {
+      // Browsers only do this for the space bar, which a remote control does not have.
+      event.preventDefault();
+      return on.click();
     }
     const direction = { 37: [-1, 0], 38: [0, -1], 39: [1, 0], 40: [0, 1] }[event.keyCode];
     if (!direction) return;
@@ -425,7 +432,7 @@ class Drawn {
       this.el("div", {},
         !isOut && status.isAdmin && this.button("recovery", t.recovery, () => this.go("recovery")),
         this.button("recent", t.recent, () => this.go("recent")),
-        sync.points().length > 0 && this.button("points", t.earlier, () => this.go("points")),
+        this.button("points", t.earlier, () => this.go("points")),
         !this.remote && this.button("file", t.file, () => this.go("file")),
         isConnected && this.button("disconnect", t.disconnect, () =>
           this.sure({ text: t.disconnectSure, yes: t.disconnect, run: () => sync.disconnect() })),
@@ -492,7 +499,7 @@ class Drawn {
             this.button("no", t.no, () => flow.decline()),
           ),
           takes && this.button("replace", t.replace, () =>
-            this.sure({ text: t.replaceSure(step.count), yes: t.replaceYes, run: async () => void flow.confirm(false) })),
+            this.sure({ text: t.replaceSure(step.count, this.sync.isRestorable), yes: t.replaceYes, run: async () => void flow.confirm(false) })),
         ];
       }
       case "waiting":

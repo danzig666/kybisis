@@ -8,7 +8,7 @@ import type { Value } from "../src/cbor.ts";
 import type { Time } from "../src/clock.ts";
 import { Device } from "../src/device.ts";
 import { Place } from "../src/place.ts";
-import { becomeLike, differences, MAX_POINTS } from "../src/points.ts";
+import { becomeLike, differences, hasRoom, MAX_POINTS, POINT_BYTES } from "../src/points.ts";
 import { valuesOf } from "../src/record.ts";
 import { EditError, keyOf, Replica } from "../src/replica.ts";
 
@@ -102,7 +102,7 @@ test("whatever happens in between, a point gives what was there", () => {
     const jump = random(64);
     kept.nowMs += jump === 0 ? -5 * HOUR : jump === 1 ? 9 * DAY : (jump * HOUR) / 16;
     const before = kept.content();
-    const what = random(16);
+    const what = random(18);
     if (what < 8) change(kept.replica, random);
     else if (what < 13) {
       change(others, random);
@@ -122,6 +122,16 @@ test("whatever happens in between, a point gives what was there", () => {
       kept.device.connect(identity, place, random(2) ? id() : undefined);
       kept.save();
       kept.device.disconnect();
+    }
+    else if (what === 15) {
+      const batch = kept.replica.takeBatch(1 + random(4), 1e6);
+      kept.save();
+      for (const { opId } of batch) if (random(3) > 0) kept.replica.accepted(opId);
+      kept.save();
+      kept.replica.receive(batch.filter(() => random(2) === 0).map((p) => p.change), Infinity);
+    } else if (what === 16) {
+      kept.replica.absorb(others.state.outbox, id);
+      kept.replica.joinDrafts();
     }
     kept.save();
     if (random(4) === 0) kept.reload();
@@ -191,6 +201,15 @@ test("old points make room, and leave nothing behind", () => {
   const names = [...kept.entries.keys()].filter((name) => name[0] === "q" || name[0] === "t");
   const expected = points.flatMap((p) => [`t${p.id}`, ...[...p.past.keys()].map((key) => `q${p.id}.${key}`)]);
   assert.deepEqual(names.sort(), expected.sort());
+  // More than fits is kept until the next point. Whoever replaces that much has to know.
+  assert.ok(hasRoom(kept.replica, kept.room) && !hasRoom(kept.replica, 50_000));
+  assert.ok(hasRoom(kept.replica, POINT_BYTES));
+  // Not ours, and maybe from a later version.
+  kept.entries.set("tab", new Uint8Array([0xff]));
+  kept.entries.set("quota", new Uint8Array([0xff]));
+  kept.reload();
+  assert.equal(kept.device.points.length, points.length);
+  assert.ok(kept.entries.delete("tab") && kept.entries.delete("quota"));
   kept.device.points = [];
   kept.save();
   assert.ok([...kept.entries.keys()].every((name) => name[0] !== "q" && name[0] !== "t"));

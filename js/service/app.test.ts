@@ -66,9 +66,9 @@ async function pair(first: Partial<Options> = {}, second: Partial<Options> = {})
   return [a, b];
 }
 
-async function join(a: Kybisis, b: Kybisis, name: string) {
+async function join(a: Kybisis, b: Kybisis, name: string, merge = true) {
   const delivery = webHost.random(32);
-  await b.session.join(delivery, await admit(a.session, name, publicKey(delivery), false), true);
+  await b.session.join(delivery, await admit(a.session, name, publicKey(delivery), false), merge);
   await b.connected();
 }
 
@@ -230,6 +230,34 @@ test("an earlier time can be restored, all of it or in part, on every device", a
   await until("what was there", () => titles(b).join() === "bad,bad,better");
   await later.forgetPoints();
   assert.deepEqual(later.points(), []);
+});
+
+test("what connecting replaced can be restored everywhere", async () => {
+  const again = storage();
+  const [a, b] = [await open(), await open({ store: again() })];
+  await films(a).put("a", { title: "from a" });
+  await a.session.create(await server.link(), "a");
+  await a.connected();
+  await films(b).put("b1", { title: "from b" });
+  await films(b).put("b2", { title: "from b, too" });
+  assert.ok(b.isRestorable);
+  await join(a, b, "b", false);
+  await until("the vault's films", () => titles(b).join() === "from a");
+  await b.close();
+  const later = await open({ store: again() });
+  assert.deepEqual(titles(later), ["from a"]);
+  const point = later.points().find((p) => p.why === "connect")!;
+  const mine = later.differences(point.id).filter((d) => d.then);
+  assert.deepEqual(mine.map((d) => d.id), ["b1", "b2"]);
+  await later.restore(point.id, mine);
+  for (const sync of [a, later]) {
+    await until("all films", () => titles(sync).join() === "from a,from b,from b, too");
+  }
+  // Nothing to import is nothing to restore either.
+  const { file, passphrase } = await later.export();
+  const points = later.points();
+  await (await later.previewImport(file, passphrase)).apply(true);
+  assert.deepEqual(later.points(), points);
 });
 
 test("the history has a limit and survives a restart", async () => {

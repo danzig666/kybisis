@@ -139,9 +139,9 @@ export function previewImport(replica: Replica, app: string, archive: Archive): 
 export async function importContent(session: Session, archive: Archive, overwrite: boolean): Promise<Import> {
   let result: Import | undefined;
   await session.edit((replica, time, opId, device) => {
-    device.marked = "import";
     result = previewImport(replica, session.app, archive);
     const changes = overwrite ? [...result.added, ...result.different, ...result.deletedHere] : result.added;
+    if (changes.length > 0) device.marked = "import";
     for (const change of changes) becomeLike(replica, change, valuesOf(change.state), time, opId);
   });
   return result!;

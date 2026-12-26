@@ -2,6 +2,7 @@
 
 import type { Bytes } from "./bytes.ts";
 import { Device } from "./device.ts";
+import { POINT_BYTES } from "./points.ts";
 import { EditError } from "./replica.ts";
 import { SyncError } from "./service.ts";
 import type { Store } from "./store.ts";
@@ -41,6 +42,11 @@ export class Keeper {
   /** As of the last step. */
   get device(): Device | undefined {
     return this.current;
+  }
+
+  /** About how many bytes restore points may take. */
+  get pointBytes(): number {
+    return this.store.pointBytes ?? POINT_BYTES;
   }
 
   /** Reads what others wrote. Undefined if the store has no device. */
@@ -109,7 +115,7 @@ export class Keeper {
   }
 
   private async save(device: Device): Promise<boolean> {
-    const changes = device.takeChanges(this.now(), this.store.pointBytes);
+    const changes = device.takeChanges(this.now(), this.pointBytes);
     if (changes.size === 0) return true;
     // Shown at once. If it cannot be stored, it disappears again.
     this.current = device;

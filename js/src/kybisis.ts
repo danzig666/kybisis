@@ -10,7 +10,7 @@ import type { HistoryEntry, Values } from "./history.ts";
 import { IndexedDbStore } from "./indexeddb.ts";
 import { confirm, newRecovery, remove, removeRecovery, type NewSheet } from "./members.ts";
 import { deviceKey } from "./place.ts";
-import { becomeLike, differences } from "./points.ts";
+import { becomeLike, differences, hasRoom } from "./points.ts";
 import { valuesOf } from "./record.ts";
 import { EditError, keyOf, type Change, type Replica } from "./replica.ts";
 import { invalid, SyncError, type Host } from "./service.ts";
@@ -549,6 +549,12 @@ export class Kybisis {
     });
     this.background.nudge();
     return count;
+  }
+
+  /** Whether what is here could be restored for a while if it was replaced now. It may be too much. */
+  get isRestorable(): boolean {
+    const { device, keeper } = this.session;
+    return hasRoom(device.client.replica, keeper.pointBytes);
   }
 
   /** Forgets all restore points of this device, and with them what was deleted. */

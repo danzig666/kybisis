@@ -44,6 +44,20 @@ export interface Difference {
 export const samePast = (a: Values | undefined, b: Values | undefined) =>
   a === b || (a !== undefined && b !== undefined && compareBytes(encode(new Map(a)), encode(new Map(b))) === 0);
 
+const kept = ({ collection, id, values }: { collection: string; id: string; values: Values | undefined }) =>
+  encode([collection, id, values ? new Map(values) : null]);
+
+/** Whether a point could hold everything there is, and stay for more than the next few changes. */
+export function hasRoom(replica: Replica, room: number): boolean {
+  let bytes = 0;
+  for (const { collection, id, state } of replica.view()) {
+    const values = valuesOf(state);
+    if (values) bytes += kept({ collection, id, values }).length;
+    if (bytes > room / 2) return false;
+  }
+  return true;
+}
+
 /**
  * The points after a step. `before` has the records that it changes, as they were. `nowMs` is
  * undefined if no new point can begin.
@@ -67,7 +81,7 @@ export function keep(
   const fresh = before.filter((r) => !newest!.past.has(keyOf(r)));
   if (fresh.length === 0) return points;
   const past = new Map(newest.past);
-  for (const r of fresh) past.set(keyOf(r), encode([r.collection, r.id, r.values ? new Map(r.values) : null]));
+  for (const r of fresh) past.set(keyOf(r), kept(r));
   return [...points.slice(0, -1), { ...newest, past }];
 }
 
@@ -77,24 +91,24 @@ export function keep(
  */
 function thin(points: readonly Point[], nowMs: number, room: number): readonly Point[] {
   const days = new Set<number>();
-  const kept: Point[] = [];
+  const all: Point[] = [];
   points.forEach((point, n) => {
     const day = Math.floor(point.atMs / DAY_MS);
     const isFirst = !days.has(day);
     days.add(day);
     if (isFirst || point.atMs + DAY_MS > nowMs || point.why !== "change" || n === points.length - 1) {
-      kept.push(point);
+      all.push(point);
       return;
     }
     // What the one before does not have has not changed between the two.
-    const last = kept[kept.length - 1]!;
-    kept[kept.length - 1] = { ...last, past: new Map([...point.past, ...last.past]) };
+    const last = all[all.length - 1]!;
+    all[all.length - 1] = { ...last, past: new Map([...point.past, ...last.past]) };
   });
-  const sizes = kept.map(({ past }) => [...past.values()].reduce((sum, b) => sum + b.length, 0));
+  const sizes = all.map(({ past }) => [...past.values()].reduce((sum, b) => sum + b.length, 0));
   let bytes = sizes.reduce((a, b) => a + b, 0);
   let from = 0;
-  while (kept.length - from > 1 && (kept.length - from > MAX_POINTS || bytes > room)) bytes -= sizes[from++]!;
-  return kept.slice(from);
+  while (all.length - from > 1 && (all.length - from > MAX_POINTS || bytes > room)) bytes -= sizes[from++]!;
+  return all.slice(from);
 }
 
 /** The records that were different at a point, in no particular order. Undefined: no such point. */
@@ -176,13 +190,13 @@ export function pointChanges(
 export function pointsIn(entries: ReadonlyMap<string, Bytes>): readonly Point[] {
   const points = new Map<number, Point & { past: Map<string, Bytes> }>();
   for (const [name, content] of entries) {
-    if (name[0] !== "t") continue;
+    if (!/^t\d+$/.test(name)) continue;
     const id = Number(name.slice(1));
     const [atMs, why] = decode(content) as [number, number];
     points.set(id, { id, atMs, why: REASONS[why] ?? "change", past: new Map() });
   }
   for (const [name, content] of entries) {
-    if (name[0] !== "q") continue;
+    if (!/^q\d+\./.test(name)) continue;
     const dot = name.indexOf(".");
     points.get(Number(name.slice(1, dot)))?.past.set(name.slice(dot + 1), content);
   }
