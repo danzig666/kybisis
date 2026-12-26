@@ -54,9 +54,12 @@ update-ca-certificates > /dev/null
 
 step "Install"
 # Some of GitHub's machines have a program of their own on port 443 of one local address. Then nobody
-# else can have the port on every address.
+# else can have the port on every address. ONE_ADDRESS=true tests that way everywhere.
 where=()
-if ss -Hltn 'sport = :443' | grep . ; then where=(--listen 127.0.0.1:443); fi
+if [ "${ONE_ADDRESS:-}" = true ] || ss -Hltn 'sport = :443' | grep . ; then
+  where=(--listen 127.0.0.1:443)
+fi
+echo "Listening on: ${where[1]:-every address}"
 begun=$SECONDS
 "$bin/kybisis" install --domain "$name" --agree-tos "${where[@]}" \
   --acme-directory https://localhost:14000/dir --acme-ca /etc/pebble-ca.pem | tee "$work/install.txt" || fail "install"
