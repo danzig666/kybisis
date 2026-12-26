@@ -209,6 +209,7 @@ impl Service {
                 .await;
             self.app.replays.sweep(now_ms());
             self.app.relay.sweep(std::time::Instant::now());
+            self.app.limiter.sweep(std::time::Instant::now());
             let pause = match more {
                 Ok(true) => Duration::from_millis(20),
                 _ => Duration::from_secs(10),

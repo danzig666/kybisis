@@ -16,6 +16,7 @@ use kybisis_core::keys::AdminSecret;
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
 use kybisis_core::quota::MIB;
 use kybisis_core::record::{DeletionVector, FieldOp, FieldWrite, RecordState};
+use kybisis_core::recovery::{Entry, RecoveryCode};
 use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::{Params, Role, Target, content_digest, sign_request};
 use kybisis_core::sync::Cursor;
@@ -629,9 +630,22 @@ fn control_fixtures() -> Json {
     let devices = [("Laptop", [0x31; 32], true), ("Tévé 📺", [0x32; 32], false)];
     let mut grants = BTreeMap::new();
     let mut described = Vec::new();
+    let code = RecoveryCode::new([0x21; 16], 5).expect("a valid cell");
+    let recovery_random = [0x22; 32];
+    let entry = Entry {
+        app: "org.example.notes".to_owned(),
+        vault: successor,
+        generation,
+        secret: *new.expose(),
+    };
+    let escrow = code
+        .sheet()
+        .seal(&entry, recovery_random)
+        .expect("a usable key");
     let mut roster = Roster {
         revision: 8,
         devices: Vec::new(),
+        sheet: Some(code.sheet()),
     };
     for (n, (name, secret, is_admin)) in devices.into_iter().enumerate() {
         let key = DeliveryKey::new(secret);
@@ -695,6 +709,7 @@ fn control_fixtures() -> Json {
         roster: sealed_roster.clone(),
         snapshot: SnapshotId([0x5a; 16]),
         note: note.clone(),
+        recovery: Some(escrow.clone()),
     };
     json!({
         "source": hex(source.0),
@@ -711,10 +726,13 @@ fn control_fixtures() -> Json {
         "roster": {
             "revision": roster.revision,
             "nonce": hex(nonce),
+            "recovery_code": *code.expose(),
+            "recovery_random": hex(recovery_random),
             "sealed": hex(&sealed_roster),
             "stored": hex(StoredRoster {
                 revision: roster.revision,
                 roster: sealed_roster,
+                recovery: Some(escrow),
             }.encode().expect("encodable")),
         },
         "replace_request": hex(replace.encode().expect("encodable")),
@@ -722,6 +740,52 @@ fn control_fixtures() -> Json {
             note: Some(Box::new((note.body, note.signature))),
             ..Code::Closed.into()
         }.encode()),
+    })
+}
+
+/// A recovery code, how people type it, and what it opens.
+fn recovery_fixtures() -> Json {
+    let secret: [u8; 16] = std::array::from_fn(|n| n as u8 * 17);
+    let code = RecoveryCode::new(secret, 0xabcde).expect("a valid cell");
+    let text = code.expose();
+    let entry = Entry {
+        app: "org.example.notes".to_owned(),
+        vault: VaultId::new(0xabcde, [0xab; 12]).expect("a valid cell"),
+        generation: 3,
+        secret: [0x23; 32],
+    };
+    let random = [0x24; 32];
+    let sheet = code.sheet();
+    let sealed = sheet.seal(&entry, random).expect("a usable key");
+    let other = if text.ends_with('7') { "8" } else { "7" };
+    json!({
+        "secret": hex(secret),
+        "cell": code.cell(),
+        "code": *text,
+        "typed": [
+            *code.grouped(),
+            code.grouped().replace('-', " ").to_lowercase(),
+            text.replace('0', "O").replace('1', "l"),
+            text.replace('0', "o").replace('1', "I"),
+        ],
+        "mistyped": [
+            "",
+            text[1..],
+            format!("{}0", *text),
+            format!("U{}", &text[1..]),
+            format!("{}{other}", &text[..31]),
+        ],
+        "lookup": hex(sheet.lookup),
+        "recipient": hex(sheet.recipient),
+        "psk": hex(sheet.psk),
+        "entry": {
+            "app": entry.app,
+            "vault": hex(entry.vault.0),
+            "generation": entry.generation,
+            "secret": hex(entry.secret),
+        },
+        "random": hex(random),
+        "note": hex(sealed.note),
     })
 }
 
@@ -809,6 +873,7 @@ fn main() -> ExitCode {
         ("http.json", http_fixtures()),
         ("control.json", control_fixtures()),
         ("connect.json", connect_fixtures()),
+        ("recovery.json", recovery_fixtures()),
     ] {
         let path = dir.join(name);
         let text = serde_json::to_string_pretty(&content).expect("valid JSON") + "\n";

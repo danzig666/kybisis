@@ -6,7 +6,9 @@
 use std::fmt;
 use std::path::Path;
 
-use kybisis_core::control::{MAX_ROSTER, Note, Replace, StoredRoster, Successor, Transition};
+use kybisis_core::control::{
+    Escrow, MAX_ESCROW, MAX_ROSTER, Note, Replace, StoredRoster, Successor, Transition,
+};
 use kybisis_core::ids::{OpId, SnapshotId, VaultId};
 use kybisis_core::pages::{PageKind, page_digest};
 use kybisis_core::quota::{
@@ -678,7 +680,7 @@ pub fn replace(db: &Connection, source: VaultId, request: &Replace) -> Result<()
          WHERE vid = ?",
         params![request.roster_rev + 1, request.roster, next.vid],
     )?;
-    Ok(())
+    set_recovery(db, next.vid, request.recovery.as_ref())
 }
 
 /// Stores a transition and closes its source, whose content is deleted in small steps later.
@@ -732,7 +734,7 @@ fn retire(db: &Connection, vid: i64, state: &str) -> Result<()> {
         "UPDATE images SET phase = 'dropped', reserved_bytes = 0 WHERE vid = ?",
         [vid],
     )?;
-    Ok(())
+    set_recovery(db, vid, None)
 }
 
 /// Learns after a restore which vaults were replaced since the backup. Each note has to be signed
@@ -781,6 +783,7 @@ pub fn roster(db: &Connection, id: VaultId) -> Result<StoredRoster> {
             Ok(StoredRoster {
                 revision: r.get(0)?,
                 roster: r.get(1)?,
+                recovery: None,
             })
         })?)
 }
@@ -806,7 +809,32 @@ pub fn set_roster(db: &Connection, id: VaultId, request: &StoredRoster) -> Resul
         "UPDATE vaults SET roster_rev = ?, roster = ? WHERE vid = ?",
         params![request.revision, request.roster, vault.vid],
     )?;
+    set_recovery(db, vault.vid, request.recovery.as_ref())
+}
+
+/// Keeps what the vault's present recovery sheet opens, and forgets any earlier one.
+fn set_recovery(db: &Connection, vid: i64, escrow: Option<&Escrow>) -> Result<()> {
+    db.execute("DELETE FROM recovery WHERE vid = ?", [vid])?;
+    if let Some(escrow) = escrow {
+        check_size(&escrow.note, MAX_ESCROW as u64)?;
+        db.execute(
+            "INSERT INTO recovery VALUES (?, ?, ?)",
+            params![vid, escrow.lookup, escrow.note],
+        )
+        .map_err(taken_is_conflict)?;
+    }
     Ok(())
+}
+
+/// What is kept for the sheet with this ID.
+pub fn recovery(db: &Connection, cell: u32, lookup: [u8; 16]) -> Result<Vec<u8>> {
+    if cell != meta::<u32>(db, "cell")? {
+        return Err(Code::NotFound.into());
+    }
+    db.prepare_cached("SELECT note FROM recovery WHERE lookup = ?")?
+        .query_row([lookup], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| Code::NotFound.into())
 }
 
 // Ordinary sync ------------------------------------------------------------------------------

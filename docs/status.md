@@ -83,7 +83,8 @@ container image and the Home Assistant app.
 | Device panel | The list and the operations are there, as `kybisis-client devices` and `remove`. **Open:** a panel. It comes with the first app. |
 | Connecting by QR code | Done in the service and the command line, in either direction: [`connect.rs`](../crates/server/tests/connect.rs). The [exchange](../spec/PROTOCOL.md#14-connecting-devices) has fixtures, checked in Rust and TypeScript. **Open:** a review by someone else, and a camera or screen in an app. |
 | Connecting by digits | **Open.** Needs a decision about [SPAKE2](plan-review.md#1-there-are-no-official-test-vectors-for-spake2-on-edwards25519) first. |
-| Recovery sheet, portable export | **Open** |
+| Recovery sheet | Done in the service and the command line: [`recovery.rs`](../crates/server/tests/recovery.rs). The [formats](../spec/PROTOCOL.md#15-recovery-sheet) have fixtures, checked in Rust and TypeScript. **Open:** a review by someone else, and a sheet to print from an app. |
+| Portable export | **Open** |
 | Two computers and an offline third device pass the lifecycle, `create = "closed"` and restore tests | Done as far as removal goes, with separate programs' state on one computer: [`devices.rs`](../crates/server/tests/devices.rs). **Open:** on separate computers. |
 
 Random schedules with removals and restores run against the model and SQLite and must give the same

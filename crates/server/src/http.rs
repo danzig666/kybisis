@@ -14,7 +14,8 @@ use hyper::body::{Body, Bytes};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use kybisis_core::control::{
-    MAX_NOTE, MAX_ROSTER, Note, Replace, StoredRoster, Successor, decode_notes, encode_notes,
+    MAX_ESCROW, MAX_NOTE, MAX_ROSTER, Note, Replace, StoredRoster, Successor, decode_notes,
+    encode_notes,
 };
 use kybisis_core::ids::{SnapshotId, VaultId};
 use kybisis_core::pages::PageKind;
@@ -30,6 +31,7 @@ use tokio::sync::{Notify, Semaphore, watch};
 use crate::auth::{Replays, check_time};
 use crate::backup;
 use crate::config::Creation;
+use crate::limiter::Limiter;
 use crate::relay::{self, Relay, Side};
 use crate::store::{self, Identity, StoreError};
 use crate::writer::{Cell, Changed, Shared, Writer};
@@ -173,6 +175,7 @@ pub struct App {
     pub waiters: Arc<Waiters>,
     pub replays: Replays,
     pub relay: Relay,
+    pub limiter: Limiter,
     /// A proxy tells where requests come from.
     behind_proxy: bool,
     pub counters: Counters,
@@ -196,6 +199,7 @@ enum Route {
     Send([u8; 16], Side, u32),
     Receive([u8; 16], Side, u32, u64),
     End([u8; 16], Side),
+    Recovery(u32, [u8; 16]),
     Vault(VaultId, Action),
 }
 
@@ -233,6 +237,7 @@ impl Route {
             Route::Send(..) => "relay send",
             Route::Receive(..) => "relay receive",
             Route::End(..) => "relay end",
+            Route::Recovery(..) => "recovery",
             Route::Vault(_, action) => match action {
                 Action::Create => "create",
                 Action::Read { .. } => "read",
@@ -280,6 +285,10 @@ fn route(method: &Method, path: &str, query: Option<&str>) -> Result<Route, Code
         ("GET", ["c"]) => return Ok(Route::Handoff),
         ("GET", ["v1", "info"]) => return Ok(Route::Info),
         ("POST", ["v1", "transitions"]) => return Ok(Route::Transitions),
+        ("GET", ["v1", "recovery", cell, lookup]) => {
+            let lookup = from_text(lookup).ok_or(Code::NotFound)?;
+            return Ok(Route::Recovery(number(cell)?, lookup));
+        }
         ("POST", ["v1", "connect"]) => return Ok(Route::Connect),
         ("POST", ["v1", "connect", "join"]) => return Ok(Route::Join),
         (method, ["v1", "connect", session, side, rest @ ..]) => {
@@ -430,6 +439,7 @@ impl App {
             waiters,
             replays: Replays::default(),
             relay: Relay::default(),
+            limiter: Limiter::default(),
             behind_proxy,
             counters: Counters::default(),
             started_ms: now_ms(),
@@ -610,6 +620,18 @@ impl App {
             }
             Route::Info => return self.info().await,
             Route::Transitions => return self.hand_over(request).await,
+            Route::Recovery(cell, lookup) => {
+                let from = sender(request.headers(), peer, self.behind_proxy);
+                self.limiter.spend(from, Instant::now())?;
+                let note = self
+                    .read(move |db| store::recovery(db, cell, lookup))
+                    .await?;
+                return Ok(Answer {
+                    body: note,
+                    content_type: "application/octet-stream",
+                    policy: None,
+                });
+            }
             Route::Vault(id, action) => (id, action),
             _ => return self.pass_on(route, request, peer).await,
         };
@@ -620,9 +642,9 @@ impl App {
             Action::Create => MAX_CREATE,
             Action::Append | Action::Commit(_) => limits.fragment + room,
             Action::Put(..) => limits.snapshot_page,
-            Action::SetRoster => MAX_ROSTER as u64 + room,
+            Action::SetRoster => (MAX_ROSTER + MAX_ESCROW) as u64 + room,
             Action::Prepare => MAX_CREATE + room,
-            Action::Replace => (MAX_NOTE + MAX_ROSTER) as u64 + room,
+            Action::Replace => (MAX_NOTE + MAX_ROSTER + MAX_ESCROW) as u64 + room,
             _ => room,
         };
         let body = self.authenticate(id, action, request, max_body).await?;
@@ -912,10 +934,11 @@ impl App {
                 let body = self.collect(body, 256).await?;
                 let Join { join, token } = Join::decode(&body).map_err(|_| Code::BadRequest)?;
                 let now = Instant::now();
+                self.limiter.spend(from, now)?;
                 let (session, expires_s) = if route == Route::Connect {
-                    self.relay.open(join, token, random(), from, now)?
+                    self.relay.open(join, token, random(), now)?
                 } else {
-                    self.relay.join(join, token, from, now)?
+                    self.relay.join(join, token, now)?
                 };
                 Answer::cbor(Exchange { session, expires_s }.encode())
             }

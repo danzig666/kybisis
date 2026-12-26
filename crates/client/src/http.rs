@@ -11,6 +11,7 @@ use kybisis_core::hlc::TimeSource;
 use kybisis_core::ids::VaultId;
 use kybisis_core::keys::AdminSecret;
 use kybisis_core::keys::MemberSecret;
+use kybisis_core::recovery::RecoveryCode;
 use kybisis_core::replica::EditError;
 use kybisis_core::roster::RosterError;
 use kybisis_core::sign::{Params, Role, Target, content_digest, sign_request};
@@ -210,6 +211,17 @@ impl Http {
             .uri(format!("{}/v1/transitions", self.origin))
             .header("content-type", "application/cbor");
         self.send(request, Some(notes)).map(|_| ())
+    }
+
+    /// What the service keeps for a recovery sheet.
+    pub fn recovery(&mut self, code: &RecoveryCode) -> Result<Vec<u8>, Error> {
+        let lookup = to_text(&code.sheet().lookup);
+        let request = Request::builder().method(Method::GET).uri(format!(
+            "{}/v1/recovery/{}/{lookup}",
+            self.origin,
+            code.cell(),
+        ));
+        self.send(request, None)
     }
 
     /// Sends one request to the relay, for one side of an exchange or, without a token, to get there.

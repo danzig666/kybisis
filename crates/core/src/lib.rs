@@ -20,6 +20,8 @@ pub mod keys;
 pub mod pages;
 pub mod quota;
 pub mod record;
+#[cfg(feature = "content")]
+pub mod recovery;
 pub mod replica;
 #[cfg(feature = "content")]
 pub mod roster;

@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use kybisis_client::{Display, Error, NewDevice, Outcome, Session};
+use kybisis_client::{Display, Error, Lost, NewDevice, Outcome, Session};
 use kybisis_core::cbor::Value;
 use kybisis_core::connect::Plan;
 use kybisis_core::wire::to_text;
@@ -58,6 +58,26 @@ enum Command {
     /// Disconnect another device, by its name or the ID that `devices` shows
     Remove {
         device: String,
+    },
+    /// Make a recovery sheet, to get back in when every device is lost. An earlier one stops working
+    Recovery {
+        /// Only make the present sheet useless
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Connect with a recovery sheet
+    Recover {
+        /// The link from the sheet's QR code, or the code in quotes
+        sheet: String,
+        /// The service's address from the sheet. The link has it already.
+        #[arg(long)]
+        origin: Option<String>,
+        /// What to call this device
+        #[arg(long, default_value_t = default_name())]
+        name: String,
+        /// Accept what a service has that was restored from a backup
+        #[arg(long)]
+        accept_restored: bool,
     },
     /// Add or change a record: name=text, or name:=5, name:=true, name:=null
     Put {
@@ -156,6 +176,61 @@ fn run(cli: Cli) -> Result<(), Error> {
             };
             session.remove(key)?;
             println!("Removed {name:?}. It keeps what it already has, and receives nothing new.");
+            if session.has_recovery() {
+                println!(
+                    "The recovery sheet still works. If whoever has {name:?} may have seen it, \
+                     make a new one with `recovery`."
+                );
+            }
+        }
+        Command::Recovery { remove: true } => {
+            let removed = Session::open(data)?.remove_recovery()?;
+            println!(
+                "{}",
+                if removed {
+                    "The recovery sheet no longer works. You can throw it away."
+                } else {
+                    "There is no recovery sheet."
+                }
+            );
+        }
+        Command::Recovery { remove: false } => {
+            let mut session = Session::open(data)?;
+            let sheet = session.new_recovery()?;
+            println!("{}", qr(&sheet.link));
+            println!("Kybisis recovery sheet for {:?}", session.app());
+            println!("  Service  {}", session.origin());
+            println!("  Code     {}", *sheet.code.grouped());
+            println!();
+            println!("Print this or write it down. It is not shown again.");
+            println!("Whoever has it can read and manage everything in this vault.");
+            println!("It does not replace a backup of the service.");
+            if let Some(error) = sheet.earlier_lingers {
+                println!(
+                    "The earlier sheet no longer opens anything at the service, but the vault's \
+                     keys could not be changed: {error}. Run this again later."
+                );
+            }
+        }
+        Command::Recover {
+            sheet,
+            origin,
+            name,
+            accept_restored,
+        } => {
+            let (origin, code) = kybisis_client::read_sheet(&sheet, origin.as_deref())?;
+            let recovered = Session::recover(data, &origin, &code, &name, accept_restored);
+            let mut session = recovered.map_err(|lost| match lost {
+                Lost::Failed(error) => error,
+                Lost::Restored => Error::Invalid(
+                    "the service was restored from a backup, and what it has may be older than what \
+                     you lost. If another device still works, use that one to `confirm`. Otherwise \
+                     add --accept-restored"
+                        .to_owned(),
+                ),
+            })?;
+            report(session.sync()?, &session);
+            println!("The vault's devices are listed by `devices`. Remove the ones you lost.");
         }
         Command::Put {
             collection,

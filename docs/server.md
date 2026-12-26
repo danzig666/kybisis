@@ -163,3 +163,10 @@ kybisis-client --data other.db list list
 kybisis-client devices
 kybisis-client remove Laptop
 ```
+
+`kybisis-client recovery` prints a recovery sheet once. When every device is lost, `recover` connects a
+new one with it, as long as the service still has the vault. It does not replace a backup:
+
+```sh
+kybisis-client --data new.db recover "https://sync.example.org/c#recover=..."
+```
