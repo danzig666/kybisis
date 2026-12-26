@@ -218,6 +218,7 @@ impl Interrupt {
         if let Some((request, true)) = &running.request {
             let _ = request.send(None);
         }
+        self.0.1.notify_all();
     }
 
     /// Ends everything, for good.
@@ -236,6 +237,22 @@ impl Interrupt {
         let goes_on = |running: &mut Running| !running.stopped;
         let result = self.0.1.wait_timeout_while(running, time, goes_on);
         !result.expect("nobody panics holding it").0.stopped
+    }
+
+    /// Waits for an interruption after the first `since`, for `time` at most.
+    pub fn rest(&self, since: u64, time: Option<Duration>) {
+        let running = self.running();
+        let goes_on = |running: &mut Running| !running.stopped && running.count == since;
+        let ended = "nobody panics holding it";
+        match time {
+            Some(time) => drop(
+                self.0
+                    .1
+                    .wait_timeout_while(running, time, goes_on)
+                    .expect(ended),
+            ),
+            None => drop(self.0.1.wait_while(running, goes_on).expect(ended)),
+        }
     }
 
     /// Runs a request on a thread of its own, and gives up on it when it was stopped. One that waits
@@ -276,9 +293,11 @@ impl Interrupt {
 }
 
 /// The service's clock minus this device's, once an answer has told.
-type Offset = Arc<Mutex<Option<i64>>>;
+///
+/// Every connection has its own. A relay that someone's code names must not set the time of edits.
+pub type Offset = Arc<Mutex<Option<i64>>>;
 
-fn time(offset: &Offset) -> TimeSource {
+pub fn time(offset: &Offset) -> TimeSource {
     TimeSource {
         wall_ms: wall_ms(),
         offset_ms: *offset.lock().expect("nobody panics holding it"),
@@ -289,7 +308,6 @@ fn time(offset: &Offset) -> TimeSource {
 #[derive(Clone, Debug)]
 pub struct Dial {
     network: Network,
-    offset: Offset,
     interrupt: Option<Interrupt>,
 }
 
@@ -297,7 +315,6 @@ impl Dial {
     pub fn new(network: Network) -> Dial {
         Dial {
             network,
-            offset: Offset::default(),
             interrupt: None,
         }
     }
@@ -314,15 +331,9 @@ impl Dial {
         }
     }
 
-    /// The time, as the service that answered last sees it.
-    pub fn time(&self) -> TimeSource {
-        time(&self.offset)
-    }
-
     pub fn http(&self, origin: &str) -> Result<Http, Error> {
         Http::check(origin)?;
         Ok(Http {
-            offset: self.offset.clone(),
             interrupt: self.interrupt.clone(),
             ..Http::unchecked(origin, self.network.clone())
         })
@@ -334,7 +345,7 @@ impl Dial {
 pub struct Http {
     network: Network,
     origin: String,
-    offset: Offset,
+    pub(crate) offset: Offset,
     /// Without it, requests cannot be ended early.
     pub(crate) interrupt: Option<Interrupt>,
     /// Set for a request that may wait: the interruptions that were taken into account already.

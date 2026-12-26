@@ -2,16 +2,18 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use kybisis_core::connect::Granted;
 use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::recovery::RecoveryCode;
 use kybisis_core::wire::Code;
 
+use crate::data::Held;
 use crate::http::{Dial, Error, Reason, random};
 use crate::members::{ATTEMPTS, blocked, too_busy};
 use crate::place::{Identity, Place, not_admin};
-use crate::session::{Outcome, Session};
+use crate::session::{Entrance, Outcome, Session};
 
 const MARK: &str = "/c#recover=";
 
@@ -131,7 +133,7 @@ impl Session {
 
     /// Connects this device with a recovery sheet: its link, or the service's address and the code.
     /// It becomes an administrator. `accept_restored` is the user's word that a service that was
-    /// restored from a backup has the right copy.
+    /// restored from a backup has the right copy. The content comes with the next synchronization.
     pub fn recover(
         dial: &Dial,
         path: &Path,
@@ -143,19 +145,22 @@ impl Session {
         if path.exists() {
             return Err(Error::Local(format!("{} exists already", path.display())).into());
         }
-        // Until the device is on the list, it lives beside its place. Whoever stops here starts over.
-        let mut draft = path.as_os_str().to_owned();
-        draft.push(".recovering");
-        let draft = PathBuf::from(draft);
-        clear(&draft)?;
-        let result = connect(dial, &draft, origin, code, name, accept_restored);
-        if let Err(error) = result {
-            clear(&draft)?;
-            return Err(error);
-        }
-        std::fs::rename(&draft, path).map_err(|e| Error::Local(e.to_string()))?;
-        Ok(Session::open_by(dial, path)?)
+        let found = recover(dial, origin, code, name, accept_restored, None)?;
+        Ok(Session::join(
+            dial,
+            path,
+            &found.app,
+            found.delivery,
+            &found.granted,
+        )?)
     }
+}
+
+/// Access to a vault, from a recovery sheet.
+pub(crate) struct Recovered {
+    pub app: String,
+    pub delivery: DeliveryKey,
+    pub granted: Granted,
 }
 
 /// Reads a sheet: its link, or the code as someone typed it together with the service's address.
@@ -173,28 +178,15 @@ pub fn read_sheet(text: &str, origin: Option<&str>) -> Result<(String, RecoveryC
     Ok((origin.to_owned(), code))
 }
 
-fn clear(draft: &Path) -> Result<(), Error> {
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        let mut file = draft.as_os_str().to_owned();
-        file.push(suffix);
-        match std::fs::remove_file(&file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(Error::Local(e.to_string()));
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn connect(
+/// Adds a new device to the vault of a sheet, if that belongs to `app`.
+pub(crate) fn recover(
     dial: &Dial,
-    draft: &Path,
     origin: &str,
     code: &RecoveryCode,
     name: &str,
     accept_restored: bool,
-) -> Result<(), Lost> {
+    app: Option<&str>,
+) -> Result<Recovered, Lost> {
     for _ in 0..ATTEMPTS {
         let mut http = dial.http(origin)?;
         let note = match http.recovery(code) {
@@ -204,14 +196,21 @@ fn connect(
             other => other?,
         };
         let entry = code.open(&note)?;
+        if app.is_some_and(|app| app != entry.app) {
+            return Err(Error::Connecting(Reason::OtherApp).into());
+        }
+        let delivery = DeliveryKey::new(random());
         let identity = Identity {
             origin: origin.to_owned(),
             app: entry.app.clone(),
-            delivery: DeliveryKey::new(random()),
+            delivery: DeliveryKey::new(*delivery.expose()),
             chain: Vec::new(),
         };
         let place = Place::found(entry.vault, entry.generation, entry.secret);
-        let mut session = Session::start(draft, identity, place, http)?;
+        // Until the device is on the list, its access lives in memory only. Whoever stops here
+        // starts over.
+        let entrance = Entrance::by_secret(http, identity, place);
+        let mut session = Session::enter(Held::in_memory()?, entrance)?;
         match session.sync()? {
             Outcome::Current | Outcome::Full => {}
             Outcome::ReadOnly if accept_restored => {
@@ -219,16 +218,15 @@ fn connect(
             }
             Outcome::ReadOnly => return Err(Lost::Restored),
             // Replaced between the two calls. The service has another note now.
-            Outcome::Removed => {
-                drop(session);
-                clear(draft)?;
-                continue;
-            }
+            Outcome::Removed => continue,
             Outcome::Unknown => return Err(Error::Refused(Code::UnknownVault.into()).into()),
         }
         let own = session.device();
-        session.admit(name, own, true)?;
-        return Ok(());
+        return Ok(Recovered {
+            app: entry.app,
+            delivery,
+            granted: session.admit(name, own, true)?,
+        });
     }
     Err(too_busy().into())
 }

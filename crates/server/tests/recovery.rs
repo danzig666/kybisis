@@ -177,24 +177,29 @@ fn an_administrator_brings_the_sheet_back_after_a_restore() {
     a.sync().unwrap();
     assert_eq!(a.confirm().unwrap(), Outcome::Current);
     assert!(is_unknown(&server, &first));
-    let c = recover(&server, "c", &second).unwrap();
+    let mut c = recover(&server, "c", &second).unwrap();
+    c.sync().unwrap();
     assert_eq!(c.vault(), a.vault());
     assert_eq!(text(&c, "1").unwrap(), "hello");
 }
 
 #[test]
-fn an_unfinished_recovery_starts_over() {
-    let server = Server::new();
+fn recovery_leaves_other_files_alone() {
+    let mut server = Server::new();
     let mut a = server.create("a");
     write(&mut a, "1", "hello");
     let code = a.new_recovery().unwrap().code;
-    // Left by a program that was stopped.
-    std::fs::write(server.path("new.recovering"), b"half a file").unwrap();
-    std::fs::write(server.path("new.recovering-wal"), b"and more").unwrap();
-    let new = recover(&server, "new", &code).unwrap();
+    let mut new = recover(&server, "new", &code).unwrap();
+    new.sync().unwrap();
     assert_eq!(text(&new, "1").unwrap(), "hello");
     drop(new);
     // It does not touch a file that is in use.
     assert!(recover(&server, "new", &code).is_err());
     assert!(Session::open(&server.path("new")).is_ok());
+    // What fails can be tried again.
+    server.kill();
+    assert!(recover(&server, "newer", &code).is_err());
+    assert!(!server.path("newer").exists());
+    server.start();
+    assert!(recover(&server, "newer", &code).is_ok());
 }

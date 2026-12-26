@@ -433,7 +433,7 @@ impl Met {
             || {
                 let made = if path.exists() {
                     // An earlier attempt got lost, or its answer did.
-                    Session::open_by(dial, path)?.settle(path)?
+                    Session::open_by(dial, path)?.settled(path)?
                 } else {
                     let key = DeliveryKey::new(*device.delivery.expose());
                     Session::found(dial, path, &relay, &device.app, &device.name, key, None)?

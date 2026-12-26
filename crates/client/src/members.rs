@@ -23,7 +23,7 @@ use kybisis_core::wire::{Code, Create, Page, to_text};
 use crate::http::{Error, random};
 use crate::local::Touched;
 use crate::place::{Place, not_admin};
-use crate::session::{Outcome, Session};
+use crate::session::{Outcome, Session, sealed_list};
 
 /// Attempts at a change while other devices keep changing things too.
 pub(crate) const ATTEMPTS: usize = 10;
@@ -104,12 +104,8 @@ impl Session {
     }
 
     pub(crate) fn keep_roster(&mut self, roster: Roster) -> Result<(), Error> {
-        let stored = StoredRoster {
-            revision: roster.revision,
-            roster: self.place.seal_roster(&roster)?,
-            recovery: None,
-        };
-        self.data.local.set("roster", &stored.encode()?)?;
+        let stored = sealed_list(&self.place, &roster)?;
+        self.data.local.set("roster", &stored)?;
         self.roster = roster;
         Ok(())
     }
@@ -390,13 +386,13 @@ impl Session {
 
         // From here on this is the same as for every other device, except that the content is here
         // already.
-        self.enter(&transition, note)?;
+        self.follow(&transition, note)?;
         self.keep_roster(roster)?;
         let time = self.http.time();
         self.data
             .client
             .adopt(self.place.vault, view, start, snapshot, time, &mut random);
-        self.save(&Touched::All)
+        self.save(Touched::All)
     }
 
     /// Finds out from a closed vault's note where this device belongs now.
@@ -411,12 +407,12 @@ impl Session {
         if !transition.grants.contains_key(&self.device()) {
             return Ok(Closure::Revoked);
         }
-        self.enter(&transition, note)?;
+        self.follow(&transition, note)?;
         Ok(Closure::Successor(self.place.vault))
     }
 
     /// Takes the keys to the successor out of a verified transition and stores them.
-    fn enter(&mut self, transition: &Transition, note: Note) -> Result<(), Error> {
+    fn follow(&mut self, transition: &Transition, note: Note) -> Result<(), Error> {
         let damaged = || Error::Damaged("the access to the new vault");
         let sealed = transition.grants.get(&self.device()).ok_or_else(damaged)?;
         let access = Access::open(

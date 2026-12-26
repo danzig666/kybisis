@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use http::Method;
@@ -11,22 +10,20 @@ use kybisis_core::connect::Granted;
 use kybisis_core::control::StoredRoster;
 use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::envelope::Kind;
-use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
+use kybisis_core::ids::{OpId, SnapshotId, VaultId};
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
 use kybisis_core::replica::{Change, EditError, RecordKey, Replica, View};
 use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::Role;
-use kybisis_core::sync::{
-    Batch, Changes, Client, Cursor, Entry, PAGE, Reply, Request, Response, Status,
-};
+use kybisis_core::sync::{Batch, Changes, Cursor, Entry, PAGE, Reply, Request, Response, Status};
 use kybisis_core::wire::{
     Append, Code, Create, Manifest, Page, Snapshot, Usage, decode_changes, encode_changes,
     from_text, to_text,
 };
 
-use crate::data::{Data, Held, Shared};
+use crate::data::{Held, NOWHERE};
 use crate::http::{Dial, Error, Http, random};
-use crate::local::{Local, Touched};
+use crate::local::Touched;
 use crate::place::{Identity, Place};
 
 /// Pins last ten minutes.
@@ -71,6 +68,122 @@ pub struct Session {
     /// Allowance revision and snapshot when the vault was found full. A change of either is a
     /// reason to try again.
     full_under: Option<(Option<String>, Option<SnapshotId>)>,
+    /// Interruptions that the caller had taken into account when it asked this session to wait.
+    woken: Option<u64>,
+}
+
+/// What it takes to connect a device.
+pub(crate) struct Entrance {
+    http: Http,
+    pub identity: Identity,
+    place: Place,
+    roster: Option<Roster>,
+    /// The request to create the vault.
+    create: Option<Vec<u8>>,
+    /// Whether to forget what the device has.
+    pub afresh: bool,
+}
+
+impl Entrance {
+    /// To a new vault, which does not exist until [`Session::finish_creation`].
+    pub fn found(
+        dial: &Dial,
+        origin: &str,
+        app: &str,
+        name: &str,
+        delivery: DeliveryKey,
+        token: Option<[u8; 16]>,
+    ) -> Result<Entrance, Error> {
+        let mut http = dial.http(origin)?;
+        let info = http.info()?;
+        if info.create == "closed" || (token.is_none() && info.create != "open") {
+            return Err(Error::Refused(Code::NotAllowed.into()));
+        }
+        let vault = VaultId::new(info.cell, random())
+            .ok_or_else(|| Error::Invalid("the service names an impossible cell".to_owned()))?;
+        let (identity, place) = Identity::found(origin, app, delivery, vault);
+        let roster = Roster {
+            revision: 1,
+            devices: vec![Device {
+                key: identity.delivery.public(),
+                name: name.to_owned(),
+                is_admin: true,
+            }],
+            sheet: None,
+        };
+        let mut first = [0; 16];
+        first[8..].copy_from_slice(&random::<8>());
+        let create = Create {
+            roster: place.seal_roster(&roster)?,
+            authorization: token,
+            ..place.creation(&identity, Cursor(first))?
+        };
+        Ok(Entrance {
+            http,
+            identity,
+            place,
+            roster: Some(roster),
+            // Stored before it is sent, so an answer that gets lost does not lose the vault.
+            create: Some(create.encode()?),
+            afresh: false,
+        })
+    }
+
+    /// To a vault that exists.
+    pub fn join(
+        dial: &Dial,
+        app: &str,
+        delivery: DeliveryKey,
+        granted: &Granted,
+    ) -> Result<Entrance, Error> {
+        let http = dial.http(&granted.origin)?;
+        let identity = Identity {
+            origin: granted.origin.clone(),
+            app: app.to_owned(),
+            delivery,
+            chain: Vec::new(),
+        };
+        let place = Place::new(
+            granted.vault,
+            granted.generation,
+            granted.admin_pub,
+            &granted.access,
+        )?;
+        Ok(Entrance {
+            http,
+            identity,
+            place,
+            roster: None,
+            create: None,
+            afresh: false,
+        })
+    }
+
+    /// To a vault whose administrator secret is known.
+    pub fn by_secret(http: Http, identity: Identity, place: Place) -> Entrance {
+        Entrance {
+            http,
+            identity,
+            place,
+            roster: None,
+            create: None,
+            afresh: false,
+        }
+    }
+}
+
+fn not_connected() -> Error {
+    Error::Local("it is not connected to a vault".to_owned())
+}
+
+/// The device list as it is stored here.
+pub(crate) fn sealed_list(place: &Place, roster: &Roster) -> Result<Vec<u8>, Error> {
+    let stored = StoredRoster {
+        revision: roster.revision,
+        roster: place.seal_roster(roster)?,
+        recovery: None,
+    };
+    Ok(stored.encode()?)
 }
 
 impl Session {
@@ -100,52 +213,20 @@ impl Session {
         delivery: DeliveryKey,
         token: Option<[u8; 16]>,
     ) -> Result<Session, Error> {
-        let mut http = dial.http(origin)?;
-        let info = http.info()?;
-        if info.create == "closed" || (token.is_none() && info.create != "open") {
-            return Err(Error::Refused(Code::NotAllowed.into()));
-        }
-        let vault = VaultId::new(info.cell, random())
-            .ok_or_else(|| Error::Invalid("the service names an impossible cell".to_owned()))?;
-        let (identity, place) = Identity::found(origin, app, delivery, vault);
-        let roster = Roster {
-            revision: 1,
-            devices: vec![Device {
-                key: identity.delivery.public(),
-                name: name.to_owned(),
-                is_admin: true,
-            }],
-            sheet: None,
-        };
-        let mut first = [0; 16];
-        first[8..].copy_from_slice(&random::<8>());
-        let create = Create {
-            roster: place.seal_roster(&roster)?,
-            authorization: token,
-            ..place.creation(&identity, Cursor(first))?
-        };
-        let mut session = Session::start(path, identity, place, http)?;
-        session.keep_roster(roster)?;
-        let body = create.encode()?;
-        // Stored before it is sent, so an answer that gets lost does not lose the vault.
-        session.data.local.set("create", &body)?;
-        session.settle(path)
+        let entrance = Entrance::found(dial, origin, app, name, delivery, token)?;
+        Session::enter(Held::create(path)?, entrance)?.settled(path)
     }
 
-    /// Completes a creation that was begun, also by an earlier attempt.
-    pub(crate) fn settle(mut self, path: &Path) -> Result<Session, Error> {
-        if let Err(error) = self.finish_creation() {
-            let refused = [Code::NotAllowed, Code::RateLimited];
-            if matches!(&error, Error::Refused(f) if refused.contains(&f.code)) {
-                // The service does not want it, and there is no such vault: repeating a request
-                // that had arrived succeeds. After any other refusal there may be one. Then the
-                // keys must not get lost.
-                drop(self);
-                let _ = std::fs::remove_file(path);
-            }
-            return Err(error);
+    /// Completes a creation that was begun, also by an earlier attempt. If it was refused, there is
+    /// no file any more.
+    pub(crate) fn settled(mut self, path: &Path) -> Result<Session, Error> {
+        let result = self.finish_creation();
+        if self.vault() == NOWHERE {
+            drop(self);
+            let _ = std::fs::remove_file(path);
+            return Err(result.err().unwrap_or_else(not_connected));
         }
-        Ok(self)
+        result.map(|()| self)
     }
 
     /// Connects this device to an existing vault.
@@ -158,34 +239,35 @@ impl Session {
         delivery: DeliveryKey,
         granted: &Granted,
     ) -> Result<Session, Error> {
-        let http = dial.http(&granted.origin)?;
-        let identity = Identity {
-            origin: granted.origin.clone(),
-            app: app.to_owned(),
-            delivery,
-            chain: Vec::new(),
-        };
-        let place = Place::new(
-            granted.vault,
-            granted.generation,
-            granted.admin_pub,
-            &granted.access,
-        )?;
-        Session::start(path, identity, place, http)
+        let entrance = Entrance::join(dial, app, delivery, granted)?;
+        Session::enter(Held::create(path)?, entrance)
     }
 
-    pub(crate) fn start(
-        path: &Path,
-        identity: Identity,
-        place: Place,
-        http: Http,
-    ) -> Result<Session, Error> {
-        let mut local = Local::create(path)?;
-        local.set("identity", &identity.encode(&place)?)?;
-        let client = Client::new(Replica::new(ReplicaId(random())), place.vault);
-        local.save(&client, &Touched::All)?;
-        let data = Data { client, local };
-        Ok(Session::with(data, Arc::default(), http, identity, place))
+    /// Connects a device that is not connected. What it has becomes part of the vault, unless it is
+    /// to start `afresh`. If this fails, nothing has changed.
+    pub(crate) fn enter(mut data: Held, entrance: Entrance) -> Result<Session, Error> {
+        let Entrance {
+            http,
+            identity,
+            place,
+            roster,
+            create,
+            afresh,
+        } = entrance;
+        let access = identity.encode(&place)?;
+        let list = match &roster {
+            Some(roster) => Some(sealed_list(&place, roster)?),
+            None => None,
+        };
+        let meta = [
+            ("identity", Some(&access[..])),
+            ("roster", list.as_deref()),
+            ("create", create.as_deref()),
+        ];
+        data.connect(place.vault, afresh, &meta)?;
+        let mut session = Session::with(data, http, identity, place);
+        session.roster = roster.unwrap_or_default();
+        Ok(session)
     }
 
     /// With the network stack of this library.
@@ -194,25 +276,22 @@ impl Session {
     }
 
     pub fn open_by(dial: &Dial, path: &Path) -> Result<Session, Error> {
-        let mut local = Local::open(path)?;
-        let incomplete = || Error::Local("it is incomplete".to_owned());
-        let (identity, place) = Identity::decode(&local.get("identity")?.ok_or_else(incomplete)?)?;
-        let mut client = local.load()?;
-        if client.vault() != place.vault {
+        Session::resume(dial, Held::open(path)?)
+    }
+
+    /// Goes on with a device that is connected.
+    pub(crate) fn resume(dial: &Dial, mut data: Held) -> Result<Session, Error> {
+        let (identity, place) =
+            Identity::decode(&data.local.get("identity")?.ok_or_else(not_connected)?)?;
+        if data.client.vault() != place.vault {
             // It moved to a successor and was stopped before the rest was stored.
-            client.follow(place.vault);
-            local.save(&client, &Touched::Keys(BTreeSet::new()))?;
+            data.client.follow(place.vault);
+            data.save(Touched::Keys(BTreeSet::new()))?;
         }
         // The allowance may have changed since. Asking once more costs one request.
-        client.retry_space();
+        data.client.retry_space();
         let http = dial.http(&identity.origin)?;
-        let mut session = Session::with(
-            Data { client, local },
-            Arc::default(),
-            http,
-            identity,
-            place,
-        );
+        let mut session = Session::with(data, http, identity, place);
         session.pages_root = match session.data.local.get("pages_root")? {
             Some(root) => root.try_into().ok(),
             None => None,
@@ -228,15 +307,9 @@ impl Session {
         Ok(session)
     }
 
-    pub(crate) fn with(
-        data: Data,
-        shared: Arc<Shared>,
-        http: Http,
-        identity: Identity,
-        place: Place,
-    ) -> Session {
+    fn with(data: Held, http: Http, identity: Identity, place: Place) -> Session {
         Session {
-            data: Held::new(data, shared),
+            data,
             http,
             identity,
             place,
@@ -247,16 +320,27 @@ impl Session {
             pinned: None,
             tail: (0, 0, 0),
             full_under: None,
+            woken: None,
         }
     }
 
-    fn finish_creation(&mut self) -> Result<(), Error> {
+    /// Completes a creation that was begun. If the service does not want it, this device is not
+    /// connected any more.
+    pub(crate) fn finish_creation(&mut self) -> Result<(), Error> {
         let Some(body) = self.data.local.get("create")? else {
             return Ok(());
         };
         let vault = self.data.client.vault();
         debug_assert_eq!(vault, self.place.vault);
-        self.admin(&Method::POST, "", &body)?;
+        if let Err(error) = self.admin(&Method::POST, "", &body) {
+            let refused = [Code::NotAllowed, Code::RateLimited];
+            if matches!(&error, Error::Refused(f) if refused.contains(&f.code)) {
+                // There is no such vault: repeating a request that had arrived succeeds. After any
+                // other refusal there may be one. Then the keys must not get lost.
+                self.data.disconnect()?;
+            }
+            return Err(error);
+        }
         let create = Create::decode(&body)?;
         let time = self.http.time();
         self.data.client.adopt(
@@ -267,7 +351,7 @@ impl Session {
             time,
             &mut random,
         );
-        self.save(&Touched::All)?;
+        self.save(Touched::All)?;
         self.data.local.remove("create")
     }
 
@@ -342,7 +426,7 @@ impl Session {
         result
     }
 
-    pub(crate) fn save(&mut self, touched: &Touched) -> Result<(), Error> {
+    pub(crate) fn save(&mut self, touched: Touched) -> Result<(), Error> {
         self.data.save(touched)
     }
 
@@ -367,6 +451,15 @@ impl Session {
     /// there is something to send.
     pub fn wait(&mut self, seconds: u64) -> Result<Outcome, Error> {
         self.exchange(seconds)
+    }
+
+    /// Like [`Session::wait`]. Interruptions after the first `since` end the wait, and this fails
+    /// with [`Error::Interrupted`]. They end nothing else.
+    pub(crate) fn wait_until(&mut self, seconds: u64, since: u64) -> Result<Outcome, Error> {
+        self.woken = Some(since);
+        let result = self.exchange(seconds);
+        self.woken = None;
+        result
     }
 
     fn exchange(&mut self, wait_s: u64) -> Result<Outcome, Error> {
@@ -409,7 +502,7 @@ impl Session {
                 let before = std::mem::replace(&mut self.full_under, now);
                 if before.is_some() && before != self.full_under {
                     self.data.client.retry_space();
-                    self.save(&Touched::Keys(BTreeSet::new()))?;
+                    self.save(Touched::Keys(BTreeSet::new()))?;
                     continue;
                 }
             }
@@ -510,7 +603,7 @@ impl Session {
         if was_downloading && !self.data.client.is_downloading() {
             touched = Touched::All;
         }
-        self.save(&touched)?;
+        self.save(touched)?;
         let blocked = self.data.client.is_read_only()
             || self.data.client.is_out_of_space()
             || self.data.client.compaction_required();
@@ -536,8 +629,11 @@ impl Session {
                 if let Some(after) = after {
                     rest += &format!("&after={}", to_text(&after.0));
                 }
-                let answer = self.member(&Method::GET, &rest, &[])?;
-                self.changes(&answer)
+                // Only this may be cut off. Everything else has a purpose of its own.
+                self.http.since = if wait_s > 0 { self.woken } else { None };
+                let answer = self.member(&Method::GET, &rest, &[]);
+                self.http.since = None;
+                self.changes(&answer?)
             }
             Request::Append { after, batch, .. } => {
                 let append = Append {
@@ -570,7 +666,7 @@ impl Session {
             return Ok(envelope.to_vec());
         }
         // The operation ID and the stamps are final from here on, also for the next process.
-        self.save(&Touched::Keys(BTreeSet::new()))?;
+        self.save(Touched::Keys(BTreeSet::new()))?;
         let envelope = self
             .place
             .seal(Kind::Batch(batch.op_id), &encode_changes(&batch.changes)?)?;

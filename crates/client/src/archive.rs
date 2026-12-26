@@ -200,7 +200,7 @@ impl Session {
         });
         let saved = edited
             .map_err(Error::from)
-            .and_then(|()| self.save(&Touched::Keys(BTreeSet::new())));
+            .and_then(|()| self.save(Touched::Keys(BTreeSet::new())));
         if let Err(error) = saved {
             self.data.client.replica = before;
             return Err(error);
