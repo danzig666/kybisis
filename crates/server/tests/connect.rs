@@ -3,12 +3,13 @@
 mod common;
 
 use std::thread;
+use std::time::{Duration, Instant};
 
 use common::{Proxy, Server, field, free_port, text};
 use kybisis_client::{Display, Error, Met, NewDevice, Outcome, Session, read};
 use kybisis_core::cbor::Value;
 use kybisis_core::connect::{Introduction, Plan};
-use kybisis_core::wire::{Code, Failure, Join, to_text};
+use kybisis_core::wire::{Code, Exchange, Failure, Join, to_text};
 
 /// Lets the owner of `display` show a code at `relay` and the owner of `reader` read it.
 fn meet(relay: &str, display: Introduction, reader: Introduction) -> (Met, Met) {
@@ -268,4 +269,66 @@ fn links_that_are_something_else_are_refused() {
     let code = to_text(&[9; 64]);
     let insecure = format!("http://sync.example.org/c#connect={code}");
     assert!(matches!(read(&insecure, new()), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn waiting_at_the_relay_ends() {
+    let server = Server::new();
+    let connect = format!("{}/v1/connect", server.origin);
+    let token = [2; 16];
+    let body = Join {
+        join: [1; 16],
+        token,
+    };
+    let mut answer = ureq::post(&connect)
+        .send(&body.encode().unwrap()[..])
+        .unwrap();
+    let exchange = Exchange::decode(&answer.body_mut().read_to_vec().unwrap()).unwrap();
+    let side = format!("{connect}/{}/display", to_text(&exchange.session));
+    let wait = |seconds: u32| {
+        let begun = Instant::now();
+        let mut answer = ureq::get(format!("{side}/0?wait={seconds}"))
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .header("kybisis-token", to_text(&token))
+            .call()
+            .unwrap();
+        let content = answer.body_mut().read_to_vec().unwrap();
+        (answer.status().as_u16(), content, begun.elapsed())
+    };
+    // Nobody comes.
+    let (status, content, took) = wait(1);
+    assert_eq!((status, content.len()), (200, 0));
+    assert!(took >= Duration::from_millis(900) && took < Duration::from_secs(10));
+    // It is over while someone waits.
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| wait(30));
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(call("DELETE", &side, Some(&to_text(&token)), b""), None);
+        let (status, content, took) = waiting.join().unwrap();
+        assert_eq!(status, 404);
+        assert_eq!(Failure::decode(&content).unwrap().code, Code::NotFound);
+        assert!(took < Duration::from_secs(10));
+    });
+}
+
+#[test]
+fn a_device_that_got_no_answer_is_on_the_list() {
+    let server = Server::new();
+    let mut a = server.create("a");
+    a.sync().unwrap();
+    let new = NewDevice::new("test", "Phone");
+    let (giver, taker) = meet(&server.origin, a.introduce(false), new.introduce());
+    // It agrees and is never heard of again, because it cannot store the vault.
+    let nowhere = server.path("missing").join("phone");
+    let taking = thread::spawn(move || taker.take(&nowhere, new).map(|_| ()));
+    let giving = thread::spawn(move || {
+        let done = giver.give(&mut a);
+        (a, done)
+    });
+    assert!(taking.join().unwrap().is_err());
+    let (mut a, done) = giving.join().unwrap();
+    assert!(!done.unwrap());
+    assert_eq!(names(&mut a), ["a", "Phone"]);
 }

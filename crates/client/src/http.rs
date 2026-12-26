@@ -318,12 +318,7 @@ impl Http {
         }
         match Failure::decode(&content) {
             // Being busy is no different from being away.
-            Ok(failure)
-                if matches!(
-                    failure.code,
-                    Code::Busy | Code::Internal | Code::RateLimited
-                ) =>
-            {
+            Ok(failure) if matches!(failure.code, Code::Busy | Code::Internal) => {
                 Err(Error::Offline(failure.code.name().to_owned()))
             }
             Ok(failure) => Err(Error::Refused(failure)),

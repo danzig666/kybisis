@@ -16,6 +16,8 @@ use crate::session::Session;
 /// The relay answers a waiting request at the latest after this many seconds.
 const WAIT_S: u64 = 20;
 const PAUSE: Duration = Duration::from_millis(500);
+/// Longer than the relay takes to allow an address one more attempt.
+const LONG_PAUSE: Duration = Duration::from_secs(5);
 
 /// A device without a vault, and the key it will be known by.
 #[derive(Debug)]
@@ -79,6 +81,11 @@ fn persist<T>(until: Instant, mut run: impl FnMut() -> Result<T, Error>) -> Resu
     loop {
         match run() {
             Err(Error::Offline(_)) if Instant::now() + PAUSE < until => std::thread::sleep(PAUSE),
+            Err(Error::Refused(f))
+                if f.code == Code::RateLimited && Instant::now() + LONG_PAUSE < until =>
+            {
+                std::thread::sleep(LONG_PAUSE);
+            }
             result => return result,
         }
     }
@@ -133,6 +140,13 @@ impl Talk {
         self.call(&Method::POST, &rest, Some(message))?;
         self.sent += 1;
         Ok(())
+    }
+
+    /// Lets the other side know at once that nothing more will come.
+    fn end(&mut self) {
+        let path = self.path("");
+        let token = Some(&self.token);
+        let _ = self.http.relay(&Method::DELETE, &path, token, None);
     }
 
     fn receive(&mut self) -> Result<Vec<u8>, Error> {
@@ -253,13 +267,11 @@ impl Met {
         self.confirm()?;
         let other = self.other().clone();
         let granted = session.admit(&other.name, other.delivery_pub, is_admin)?;
+        // It is on the list now, whatever happens from here on.
         let grant = self.meeting.grant(&granted)?;
-        self.talk.send(&grant)?;
-        let done = matches!(self.receive(), Ok(Message::Done));
+        let done = self.talk.send(&grant).is_ok() && matches!(self.receive(), Ok(Message::Done));
         // Nobody needs the relay any longer. It would forget this by itself, only later.
-        let path = self.talk.path("");
-        let token = Some(&self.talk.token);
-        let _ = self.talk.http.relay(&Method::DELETE, &path, token, None);
+        self.talk.end();
         Ok(done)
     }
 
@@ -272,7 +284,8 @@ impl Met {
         let Message::Grant(granted) = self.receive()? else {
             return Err(kybisis_core::connect::Broken::Unexpected.into());
         };
-        let session = Session::join(path, &device.app, device.delivery, &granted)?;
+        let session = Session::join(path, &device.app, device.delivery, &granted)
+            .inspect_err(|_| self.talk.end())?;
         let done = self.meeting.done()?;
         // It is connected either way. The other side can see that in its list.
         let _ = self.talk.send(&done);
