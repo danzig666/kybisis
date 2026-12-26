@@ -5,7 +5,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use kybisis_client::{Dial, Display, Error, Lost, NewDevice, Outcome, Session};
+use kybisis_client::{
+    Dial, Difference, Display, Error, Lost, NewDevice, Outcome, RecordKey, Session, Why,
+};
 use kybisis_core::cbor::Value;
 use kybisis_core::connect::{Digits, PERSONAL, Plan};
 use kybisis_core::wire::to_text;
@@ -118,6 +120,22 @@ enum Command {
     },
     List {
         collection: String,
+    },
+    /// List earlier times whose content can be restored, or what was different at one of them
+    History {
+        /// The number of a restore point
+        point: Option<i64>,
+    },
+    /// Make records what they were at a restore point, on all devices
+    Restore {
+        /// The number that `history` shows
+        point: i64,
+        /// Only the records of this collection
+        #[arg(long)]
+        collection: Option<String>,
+        /// Only this record of the collection. Can be repeated
+        #[arg(long, requires = "collection")]
+        id: Vec<String>,
     },
     /// Send and receive once
     Sync,
@@ -299,6 +317,40 @@ fn run(cli: Cli) -> Result<(), Error> {
             for (id, fields) in Session::open(data)?.list(&collection) {
                 print_record(&id, &fields);
             }
+        }
+        Command::History { point: None } => {
+            for point in Session::open(data)?.points()? {
+                let why = match point.why {
+                    Why::Change => "",
+                    Why::Connect => ", before connecting",
+                    Why::Import => ", before an import",
+                    Why::Restore => ", before a restore",
+                };
+                println!("{}  {} UTC{why}", point.id, date(point.at_ms));
+            }
+        }
+        Command::History { point: Some(point) } => {
+            let all = Session::open(data)?.differences(point)?;
+            for Difference { key, then, now } in &all {
+                println!("{} {}", key.collection, key.id);
+                print_side("then", then.as_ref(), now.as_ref());
+                print_side("now", now.as_ref(), then.as_ref());
+            }
+            println!("{} records were different", all.len());
+        }
+        Command::Restore {
+            point,
+            collection,
+            id,
+        } => {
+            let mut session = Session::open(data)?;
+            let is_wanted = |key: &RecordKey| {
+                collection.as_ref().is_none_or(|c| *c == key.collection)
+                    && (id.is_empty() || id.contains(&key.id))
+            };
+            let all = session.differences(point)?.into_iter().map(|d| d.key);
+            let restored = session.restore(point, &all.filter(is_wanted).collect())?;
+            println!("Restored {restored} records");
         }
         Command::Sync => {
             let mut session = Session::open(data)?;
@@ -611,6 +663,40 @@ fn print_record(id: &str, fields: &BTreeMap<String, Value>) {
     }
 }
 
+/// One of two versions of a record, without what is the same in the other.
+fn print_side(
+    name: &str,
+    fields: Option<&BTreeMap<String, Value>>,
+    other: Option<&BTreeMap<String, Value>>,
+) {
+    let Some(fields) = fields else {
+        return println!("  {name}: no such record");
+    };
+    let is_new = |name: &str, value| other.and_then(|o| o.get(name)) != Some(value);
+    let fields = fields.iter().filter(|(name, value)| is_new(name, value));
+    let fields: Vec<_> = fields.map(|(n, v)| format!("{n}: {}", show(v))).collect();
+    println!("  {name}: {{{}}}", fields.join(", "));
+}
+
+/// The date and time in the calendar that everybody uses, by Howard Hinnant's `civil_from_days`.
+fn date(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    let days = minutes / (24 * 60) + 719_468;
+    let (era, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let (month, next) = if month < 10 {
+        (month + 3, 0)
+    } else {
+        (month - 9, 1)
+    };
+    let year = year + era * 400 + next;
+    let (hour, minute) = (minutes / 60 % 24, minutes % 60);
+    format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}")
+}
+
 fn show(value: &Value) -> String {
     match value {
         Value::Null => "null".to_owned(),
@@ -631,5 +717,25 @@ fn show(value: &Value) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates() {
+        let day = 24 * 60 * 60_000;
+        for (ms, text) in [
+            (0, "1970-01-01 00:00"),
+            (951_782_400_000, "2000-02-29 00:00"),
+            (951_782_400_000 + day, "2000-03-01 00:00"),
+            (1_798_761_599_999, "2026-12-31 23:59"),
+            (1_798_761_600_000, "2027-01-01 00:00"),
+            (4_107_542_400_000, "2100-03-01 00:00"),
+        ] {
+            assert_eq!(date(ms), text);
+        }
     }
 }

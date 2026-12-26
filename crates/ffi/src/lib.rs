@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use http::{Request, Response};
 use kybisis_client::{
-    App, Batch, Connecting, DeviceInfo, Error, Item, Items, Options, Reason, State, Step,
-    Transport, Trouble, Value,
+    App, Batch, Connecting, DeviceInfo, Difference, Error, Item, Items, Options, Point, Reason,
+    State, Step, Transport, Trouble, Value, Why,
 };
 use kybisis_core::cbor;
 
@@ -1410,6 +1410,173 @@ pub unsafe extern "C" fn kyb_usage(app: *const KybApp, usage: *mut KybUsage) -> 
 pub unsafe extern "C" fn kyb_disconnect(app: *const KybApp) -> i32 {
     // SAFETY: The rules of the header.
     unsafe { call(app, App::disconnect) }
+}
+
+// Earlier times --------------------------------------------------------------------------------
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct KybPoint {
+    id: i64,
+    at_ms: u64,
+    why: i32,
+}
+
+#[derive(Debug)]
+pub struct KybPoints(Vec<Point>);
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_points(app: *const KybApp, points: *mut *mut KybPoints) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let (app, place) = unsafe { (see(app)?, change(points)?) };
+        *place = give(KybPoints(app.app.points()?));
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_points_free(points: *mut KybPoints) {
+    // SAFETY: The rules of the header.
+    unsafe { free(points) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_points_count(points: *const KybPoints) -> usize {
+    // SAFETY: The rules of the header.
+    or(0, || unsafe { Some(see(points).ok()?.0.len()) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_points_get(points: *const KybPoints, index: usize) -> KybPoint {
+    let none = KybPoint {
+        id: 0,
+        at_ms: 0,
+        why: 0,
+    };
+    or(none, || {
+        // SAFETY: The rules of the header.
+        let point = unsafe { see(points) }.ok()?.0.get(index)?;
+        Some(KybPoint {
+            id: point.id,
+            at_ms: point.at_ms,
+            why: match point.why {
+                Why::Change => 0,
+                Why::Connect => 1,
+                Why::Import => 2,
+                Why::Restore => 3,
+            },
+        })
+    })
+}
+
+#[derive(Debug)]
+pub struct KybDifferences {
+    point: i64,
+    all: Vec<Difference>,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_differences(
+    app: *const KybApp,
+    point: i64,
+    differences: *mut *mut KybDifferences,
+) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let (app, place) = unsafe { (see(app)?, change(differences)?) };
+        let all = app.app.differences(point)?;
+        *place = give(KybDifferences { point, all });
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_differences_free(differences: *mut KybDifferences) {
+    // SAFETY: The rules of the header.
+    unsafe { free(differences) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_differences_count(differences: *const KybDifferences) -> usize {
+    // SAFETY: The rules of the header.
+    or(0, || unsafe { Some(see(differences).ok()?.all.len()) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_differences_collection(
+    differences: *const KybDifferences,
+    index: usize,
+) -> KybText {
+    // SAFETY: The rules of the header.
+    or(NO_TEXT, || unsafe {
+        let key = &see(differences).ok()?.all.get(index)?.key;
+        Some(key.collection.as_str().into())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_differences_id(
+    differences: *const KybDifferences,
+    index: usize,
+) -> KybText {
+    // SAFETY: The rules of the header.
+    or(NO_TEXT, || unsafe {
+        let key = &see(differences).ok()?.all.get(index)?.key;
+        Some(key.id.as_str().into())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_differences_record(
+    differences: *const KybDifferences,
+    index: usize,
+    then: bool,
+) -> *mut KybList {
+    or(std::ptr::null_mut(), || {
+        // SAFETY: The rules of the header.
+        let one = unsafe { see(differences) }.ok()?.all.get(index)?;
+        let fields = if then { &one.then } else { &one.now };
+        let id = one.key.id.clone();
+        let item = fields.clone().map(|fields| Arc::new(Item { id, fields }));
+        Some(give(KybList {
+            items: item.into_iter().collect(),
+        }))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_restore(
+    app: *const KybApp,
+    differences: *const KybDifferences,
+    chosen: *const bool,
+    count: *mut usize,
+) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let (app, KybDifferences { point, all }) = unsafe { (see(app)?, see(differences)?) };
+        let is_chosen = |index: usize| {
+            // SAFETY: The header asks for one for each difference.
+            chosen.is_null() || unsafe { *chosen.add(index) }
+        };
+        let keys = all
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| is_chosen(*index));
+        let keys = keys.map(|(_, d)| d.key.clone()).collect();
+        let restored = app.app.restore(*point, &keys)?;
+        // SAFETY: The rules of the header. It can be left out.
+        let _ = unsafe { put(count, restored) };
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_forget_points(app: *const KybApp) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        Ok(unsafe { see(app)? }.app.forget_points()?)
+    })
 }
 
 #[cfg(test)]

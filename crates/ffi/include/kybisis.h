@@ -267,6 +267,53 @@ KybCode kyb_batch_delete(KybBatch *batch, KybText collection, KybText id);
 /* Stores the edits on this device. The batch is empty afterwards, also if this fails. */
 KybCode kyb_commit(const KybApp *app, KybBatch *batch);
 
+/* Earlier times ------------------------------------------------------------------------------- */
+
+typedef enum KybWhy {
+  /* The first change in an hour, here or from another device. */
+  KYB_WHY_CHANGE = 0,
+  /* Connecting, which may have replaced everything. */
+  KYB_WHY_CONNECT = 1,
+  KYB_WHY_IMPORT = 2,
+  KYB_WHY_RESTORE = 3
+} KybWhy;
+
+/* A time whose content can be restored, just before something happened. */
+typedef struct KybPoint {
+  int64_t id;
+  /* By this device's clock, in milliseconds since 1970. */
+  uint64_t at_ms;
+  /* A `KybWhy`. */
+  int32_t why;
+} KybPoint;
+
+/* The restore points of this device, the newest first. It makes them by itself. */
+typedef struct KybPoints KybPoints;
+KybCode kyb_points(const KybApp *app, KybPoints **points);
+void kyb_points_free(KybPoints *points);
+size_t kyb_points_count(const KybPoints *points);
+KybPoint kyb_points_get(const KybPoints *points, size_t index);
+
+/* The records that were different at a restore point, in the order of collections and IDs. */
+typedef struct KybDifferences KybDifferences;
+KybCode kyb_differences(const KybApp *app, int64_t point, KybDifferences **differences);
+void kyb_differences_free(KybDifferences *differences);
+size_t kyb_differences_count(const KybDifferences *differences);
+KybText kyb_differences_collection(const KybDifferences *differences, size_t index);
+KybText kyb_differences_id(const KybDifferences *differences, size_t index);
+/* The record as it was then, or as it was when this was called. A list with one record, or without
+ * any if there was no such record. */
+KybList *kyb_differences_record(const KybDifferences *differences, size_t index, bool then);
+
+/* Makes records what they were at that restore point: changes them back, brings them back or
+ * deletes them. `chosen` says for each difference whether it is wanted. NULL: all of them. Like any
+ * edit this reaches the other devices. It makes another restore point first, to take it back.
+ * `count` gets how many records were different, and can be NULL. */
+KybCode kyb_restore(const KybApp *app, const KybDifferences *differences, const bool *chosen,
+                    size_t *count);
+/* Forgets all restore points of this device, and with them what was deleted. */
+KybCode kyb_forget_points(const KybApp *app);
+
 /* Connecting ---------------------------------------------------------------------------------- */
 
 /* The steps of connecting this device with others. No call here waits for the network. The app hears

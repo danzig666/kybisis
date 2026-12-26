@@ -135,6 +135,9 @@ beside the new one. After a restore every vault can be read but not changed, unt
 administrators confirms it: a backup can be older than what the devices have seen. The devices then
 send again what the backup lacks. `kybisis status` counts the vaults that still wait.
 
+So a backup protects against losing the server. It does not bring back what someone deleted or changed by
+mistake: that is what [restore points](native.md#earlier-times) on the devices are for.
+
 Removing a device replaces its vault. `data_dir/backups/transitions` holds a small signed file for every
 such replacement, and `restore` reads it, so a device that was removed after the backup stays out. When
 you copy backups to another machine, copy that directory as well and keep it beside them. Without it,

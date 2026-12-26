@@ -1,7 +1,7 @@
 //! What a native app uses. Everything works at once and without a network. Connecting to other
 //! devices is up to the user, and what is here already goes along.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +22,7 @@ use kybisis_core::wire::Usage;
 
 use crate::connecting::{Connecting, Flow};
 use crate::data::{Content, Data, Held, Item, Items, NOWHERE, Shared};
+use crate::history::{Difference, Point};
 use crate::http::{Dial, Error, Interrupt, Offset, random, time, wall_ms};
 use crate::recovery::NewSheet;
 use crate::session::{Entrance, Outcome, Session, not_connected};
@@ -475,6 +476,39 @@ impl App {
     /// The record must exist.
     pub fn delete(&self, collection: &str, id: &str) -> Result<(), Error> {
         self.batch(|b| b.delete(collection, id))
+    }
+
+    // Earlier times ----------------------------------------------------------------------------
+
+    /// Earlier times whose content can be restored, the newest first. This device makes them by
+    /// itself: before the first change of an hour, wherever that comes from, and before connecting
+    /// and restoring. Other devices have their own.
+    pub fn points(&self) -> Result<Vec<Point>, Error> {
+        self.inner.shared.with(|data| data.points())?
+    }
+
+    /// The records that were different at a restore point, in the order of collections and IDs.
+    pub fn differences(&self, point: i64) -> Result<Vec<Difference>, Error> {
+        self.inner.shared.with(|data| data.differences(point))?
+    }
+
+    /// Makes these records what they were at a restore point: changes them back, brings them back
+    /// or deletes them. The rest stays as it is. Like any edit it reaches the other devices, and it
+    /// can be taken back with the restore point that this makes before. Returns how many records
+    /// were different.
+    pub fn restore(&self, point: i64, keys: &BTreeSet<RecordKey>) -> Result<usize, Error> {
+        let time = self.inner.time();
+        let restored = self
+            .inner
+            .shared
+            .with(|data| data.restore(point, keys, time))??;
+        self.inner.interrupt.interrupt();
+        Ok(restored)
+    }
+
+    /// Forgets all restore points of this device, and with them what was deleted.
+    pub fn forget_points(&self) -> Result<(), Error> {
+        self.inner.shared.with(Data::forget_points)?
     }
 
     // What is going on -------------------------------------------------------------------------

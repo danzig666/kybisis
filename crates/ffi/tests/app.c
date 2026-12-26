@@ -281,6 +281,49 @@ static KybStatus status_of(KybApp *app) {
   return status;
 }
 
+/* `one` had one film before it connected, and then got `two`'s. Takes that back, and back again. */
+static void restore(KybApp *one, KybApp *two) {
+  KybPoints *points;
+  KybPoint point;
+  KybDifferences *all;
+  KybList *record;
+  KybText title;
+  bool none = false;
+  size_t n;
+  CHECK(kyb_points(one, &points) == KYB_OK && kyb_points_count(points) >= 1);
+  point = kyb_points_get(points, kyb_points_count(points) - 1);
+  CHECK(point.id > 0 && point.why == KYB_WHY_CONNECT && point.at_ms > 1600000000000);
+  CHECK(kyb_points_get(points, 99).id == 0);
+  kyb_points_free(points);
+  CHECK(kyb_differences(one, point.id + 99, &all) == KYB_INVALID);
+  CHECK(kyb_differences(one, point.id, &all) == KYB_OK && kyb_differences_count(all) == 1);
+  CHECK(is(kyb_differences_collection(all, 0), "films") && is(kyb_differences_id(all, 0), "2"));
+  record = kyb_differences_record(all, 0, true);
+  CHECK(record != NULL && kyb_list_count(record) == 0);
+  kyb_list_free(record);
+  record = kyb_differences_record(all, 0, false);
+  CHECK(kyb_list_count(record) == 1 && is(kyb_list_id(record, 0), "2"));
+  CHECK(kyb_list_text(record, 0, text("title"), &title) && is(title, "\xc3\x81lom"));
+  kyb_list_free(record);
+  CHECK(kyb_differences_record(all, 1, true) == NULL);
+  CHECK(kyb_restore(one, all, &none, &n) == KYB_OK && n == 0 && count(one) == 2);
+  CHECK(kyb_restore(one, all, NULL, &n) == KYB_OK && n == 1 && count(one) == 1);
+  kyb_differences_free(all);
+  until_count(two, 1);
+
+  CHECK(kyb_points(one, &points) == KYB_OK);
+  point = kyb_points_get(points, 0);
+  CHECK(point.why == KYB_WHY_RESTORE);
+  kyb_points_free(points);
+  CHECK(kyb_differences(one, point.id, &all) == KYB_OK);
+  CHECK(kyb_restore(one, all, NULL, NULL) == KYB_OK && count(one) == 2);
+  kyb_differences_free(all);
+  until_count(two, 2);
+  CHECK(kyb_forget_points(one) == KYB_OK && kyb_points(one, &points) == KYB_OK);
+  CHECK(kyb_points_count(points) == 0);
+  kyb_points_free(points);
+}
+
 /* None of this may do any harm. */
 static void misuse(KybApp *app, const char *folder) {
   const char *broken = "\xff\xfe";
@@ -331,12 +374,17 @@ static void misuse(KybApp *app, const char *folder) {
   CHECK(!kyb_list_find(NULL, text("x"), &index));
   CHECK(kyb_connect(NULL) == NULL);
   CHECK(kyb_sync(NULL) == KYB_INVALID);
+  CHECK(kyb_points(app, NULL) == KYB_INVALID);
+  CHECK(kyb_restore(app, NULL, NULL, NULL) == KYB_INVALID);
+  CHECK(kyb_differences_count(NULL) == 0 && kyb_points_count(NULL) == 0);
   CHECK(kyb_new_recovery_sheet(app, NULL) == KYB_INVALID);
   kyb_fields_free(fields);
   kyb_batch_free(batch);
   kyb_fields_free(NULL);
   kyb_batch_free(NULL);
   kyb_list_free(NULL);
+  kyb_points_free(NULL);
+  kyb_differences_free(NULL);
   kyb_buffer_free(NULL);
   kyb_step_free(NULL);
   kyb_devices_free(NULL);
@@ -395,6 +443,7 @@ int main(int argc, char **argv) {
   until_count(two, 2);
   check_film(one, "2", "\xc3\x81lom");
   kyb_connecting_free(shows);
+  restore(one, two);
 
   CHECK(kyb_sync(two) == KYB_OK);
   status = status_of(two);
