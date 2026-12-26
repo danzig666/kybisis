@@ -20,7 +20,7 @@ use crate::delivery::{DeliveryKey, ENC, Encapped, Public, Rejected, Supplied};
 use crate::ids::VaultId;
 
 /// Without the letters that look like digits, and without U.
-const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub(crate) const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CELL_BITS: u32 = 20;
 const CHECK_BITS: u32 = 12;
 const PSK_ID: &[u8] = b"ky1/recovery";

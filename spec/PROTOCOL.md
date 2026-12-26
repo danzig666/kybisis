@@ -331,6 +331,9 @@ revision than it has seen.
 - From then on every request for the source gets `closed` with the note. The content of the source is
   deleted, the note is kept.
 - An allowance set for the source stays with the successor.
+- Replacing the source discards the other successors that were prepared for it. An administrator who gets
+  `conflict`, `closed` or `unknown_vault` while preparing or replacing synchronizes first. That shows whether
+  another administrator was faster, or the source itself is gone. Then it decides anew.
 
 ## 9. Restoring the service
 
@@ -714,3 +717,42 @@ The code remains valid. The app should list the devices, so the user can remove 
 
 After a restore, the service has the note from the time of the backup. An administrator's device puts
 the present one back when it confirms or repairs the vault (section 9).
+
+## 16. Exported files
+
+*Tested by the implementer. The fixtures are in [`export.json`](fixtures/export.json) and
+[`export.age`](fixtures/export.age).*
+
+An export is a copy of a vault's content that does not need the service, the vault's keys or a device. It
+is a binary file in the [age format](https://age-encryption.org/v1), encrypted with a passphrase. That format
+detects changes, missing parts and a cut-off end.
+
+The writer makes the passphrase: 28 characters of the alphabet in section 15, which is 140 random bits, in
+groups of four with hyphens. The hyphens and capitals belong to it. A reader that is given 28
+characters of this alphabet, in any case and with any spaces and hyphens, and with O for 0 and I or L for 1,
+restores that form. It takes any other text as it is. Because the passphrase is random, a scrypt work factor of
+15 is enough.
+
+The encrypted content is a sequence of frames, `u32be(length) || CBOR`, each at most 1 MiB:
+
+| Frame | |
+|---|---|
+| `["kybisis-export", 1, app, vault, generation, created_ms]` | First, once. Everything but `app` is only informative. |
+| `["page", [change, ...]]` | Any number. Changes as in section 4. |
+| `["end", number of pages]` | Last, once. A file without it is refused as a whole. |
+
+The writer includes edits it has not sent yet and leaves out writes that are held back because their stamp
+is in the future. It writes to a temporary file, reads that back and only then gives it its name. The file has
+no keys, no device list and no recovery sheet.
+
+An import reads the whole file before it changes anything. The values become new edits of the importing device,
+with new stamps. The file's stamps and deletions belong to another history and are never merged:
+
+| In the file | Here | Import |
+|---|---|---|
+| Live | Never seen | Added |
+| Live | Live with the same values | Nothing |
+| Live | Live with other values, or deleted | Nothing, unless the user asks for the file's version |
+| Deleted | Anything | Nothing |
+
+An app shows these numbers first. A file from another `app` is refused.

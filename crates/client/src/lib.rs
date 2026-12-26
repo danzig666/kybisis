@@ -2,6 +2,8 @@
 //!
 //! The rules are in `kybisis_core::sync`. This crate adds storage, encryption and HTTP.
 
+#[cfg(feature = "archive")]
+mod archive;
 mod connect;
 mod http;
 mod local;
@@ -10,6 +12,8 @@ mod place;
 mod recovery;
 mod session;
 
+#[cfg(feature = "archive")]
+pub use archive::{Import, read_archive};
 pub use connect::{Display, Met, NewDevice, read};
 pub use http::{Error, Http};
 pub use recovery::{Lost, NewSheet, read_sheet};

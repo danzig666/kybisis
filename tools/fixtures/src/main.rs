@@ -5,18 +5,20 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
+use kybisis_core::archive::{self, Header};
 use kybisis_core::cbor::{self, Value};
 use kybisis_core::connect::{Granted, Held, Introduction, Invitation, Reader};
 use kybisis_core::control::{Note, Replace, StoredRoster, Successor, Transition, encode_notes};
 use kybisis_core::delivery::{Access, DeliveryKey};
 use kybisis_core::envelope::{Context, Kind, OVERHEAD, padded_len, seal};
-use kybisis_core::hlc::Stamp;
+use kybisis_core::hlc::{Stamp, TimeSource};
 use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
 use kybisis_core::keys::AdminSecret;
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
 use kybisis_core::quota::MIB;
 use kybisis_core::record::{DeletionVector, FieldOp, FieldWrite, RecordState};
 use kybisis_core::recovery::{Entry, RecoveryCode};
+use kybisis_core::replica::{RecordKey, Replica, View};
 use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::{Params, Role, Target, content_digest, sign_request};
 use kybisis_core::sync::Cursor;
@@ -862,6 +864,56 @@ fn connect_fixtures() -> Json {
     })
 }
 
+/// The content of an exported file. `export.age` has the same, encrypted with the passphrase. It is
+/// not written here, because it is different each time.
+fn export_fixtures() -> Json {
+    let header = Header {
+        app: "org.example.notes".to_owned(),
+        vault: VaultId::new(5, [0xab; 12]).expect("a valid cell"),
+        generation: 2,
+        created_ms: 1_800_000_000_000,
+    };
+    let time = TimeSource {
+        wall_ms: 1_790_000_000_000,
+        offset_ms: Some(0),
+    };
+    let mut replica = Replica::new(ReplicaId([0x31; 16]));
+    for (id, text) in [("kept", "hello"), ("deleted", "bye")] {
+        let fields = BTreeMap::from([
+            ("text".to_owned(), Value::text(text)),
+            ("done".to_owned(), Value::Bool(true)),
+        ]);
+        replica
+            .put(RecordKey::new("notes", id), fields, OpId([1; 16]), time)
+            .expect("a small record");
+    }
+    replica
+        .clear_field(RecordKey::new("notes", "kept"), "done", OpId([2; 16]), time)
+        .expect("a live record");
+    replica
+        .delete(RecordKey::new("notes", "deleted"), OpId([3; 16]))
+        .expect("a live record");
+    let view = View {
+        records: replica.view(),
+        held: Vec::new(),
+    };
+    let mut content = Vec::new();
+    for frame in archive::frames(&header, &view).expect("encodable") {
+        content.extend((frame.len() as u32).to_be_bytes());
+        content.extend(frame);
+    }
+    json!({
+        "header": {
+            "app": header.app,
+            "vault": hex(header.vault.0),
+            "generation": header.generation,
+            "created_ms": header.created_ms,
+        },
+        "content": hex(content),
+        "passphrase": archive::passphrase(std::array::from_fn(|n| n as u8 * 9)),
+    })
+}
+
 fn main() -> ExitCode {
     let check = std::env::args().any(|a| a == "--check");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/fixtures");
@@ -874,6 +926,7 @@ fn main() -> ExitCode {
         ("control.json", control_fixtures()),
         ("connect.json", connect_fixtures()),
         ("recovery.json", recovery_fixtures()),
+        ("export.json", export_fixtures()),
     ] {
         let path = dir.join(name);
         let text = serde_json::to_string_pretty(&content).expect("valid JSON") + "\n";

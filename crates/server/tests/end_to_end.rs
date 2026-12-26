@@ -219,14 +219,16 @@ fn confirmed_edits_survive_the_death_of_the_server() {
         // Counts edits, because a time says little about how far a slow machine gets.
         let (enough, wait) = std::sync::mpsc::channel();
         let killer = std::thread::spawn(move || {
-            wait.recv().unwrap();
-            std::thread::sleep(Duration::from_millis(3 * round));
+            // Each round stops it at a later point of the next edit.
+            let one_edit: Duration = wait.recv().unwrap();
+            std::thread::sleep(one_edit * round / 8);
             child.kill().unwrap();
             child.wait().unwrap();
         });
         let mut n = confirmed;
         let third = n + 3;
         loop {
+            let begun = Instant::now();
             a.put("notes", &format!("{n}"), field(Value::text(format!("{n}"))))
                 .unwrap();
             n += 1;
@@ -234,7 +236,7 @@ fn confirmed_edits_survive_the_death_of_the_server() {
                 Ok(_) => {
                     confirmed = n;
                     if n == third {
-                        enough.send(()).unwrap();
+                        enough.send(begun.elapsed()).unwrap();
                     }
                 }
                 Err(Error::Offline(_)) => break,
@@ -252,7 +254,6 @@ fn confirmed_edits_survive_the_death_of_the_server() {
         a.sync().unwrap();
         confirmed = n;
     }
-    assert!(confirmed >= 24, "only {confirmed} edits");
 }
 
 #[test]

@@ -170,3 +170,16 @@ new one with it, as long as the service still has the vault. It does not replace
 ```sh
 kybisis-client --data new.db recover "https://sync.example.org/c#recover=..."
 ```
+
+`export` writes an encrypted copy that needs neither the service nor a device, and prints its passphrase
+once. `import` adds what is missing, on any service. It changes and deletes nothing that is there, unless
+`--overwrite` is given:
+
+```sh
+kybisis-client export notes.age
+kybisis-client --data new.db import notes.age --preview
+```
+
+The file is in the [age](https://age-encryption.org) format, so other programs for that format open it
+too. They need the passphrase exactly as it was printed, with capitals and hyphens. Tried with the format's
+JavaScript library, not with the `age` program.

@@ -13,7 +13,7 @@ independent review yet.
 | Ed25519 | `ed25519-dalek` 3 | `@noble/curves` 2.5 |
 | HPKE | `hpke` 0.15 | Own code from the parts above |
 | Clearing secrets from memory | `zeroize` 1 | Not possible in JavaScript |
-| Tests and tools only | `serde_json`, `getrandom` | `typescript`, `esbuild` |
+| Tests and tools only | `serde_json`, `getrandom` | `typescript`, `esbuild`, `age-encryption` 0.3 |
 
 CBOR is written here because the protocol compares encoded bytes, and so has to reject every form
 but one. General libraries accept more. Both codecs are small and checked against the same fixtures.
@@ -38,9 +38,15 @@ without HTTPS and in old engines. The two modes that are needed are about 80 lin
 | Client HTTP | `ureq` 3 with `rustls-platform-verifier` | Blocking and small. Trusts what the operating system trusts. |
 | Command line, configuration | `clap`, `toml`, `serde` | |
 | QR code in the terminal | `qrcodegen` 1.8 | Small, without dependencies |
+| Exported files | `age` 0.13 | An established format with several implementations, so a file can be opened without Kybisis |
 
 `aws-lc-rs` compiles C. Windows builds use its prebuilt assembly, so they need no assembler. The Linux
 programs are static and built with `cargo-zigbuild`.
+
+`age` calls its versions before 1.0 beta releases, for testing only. Its format is stable, and the author of the
+format maintains implementations in Go and JavaScript. The crate brings about 70 others, among them
+elliptic curves and translations that an export does not use. It is therefore behind the client's feature
+`archive`, and the core and the server do not have it.
 
 ## Open
 

@@ -150,6 +150,18 @@ impl RecordState {
         matches!(self.body, Body::Live(_))
     }
 
+    /// The values of a record that is not deleted, as an application sees them.
+    pub fn values(&self) -> Option<BTreeMap<String, Value>> {
+        let set = self
+            .fields()?
+            .iter()
+            .filter_map(|(name, write)| match &write.op {
+                FieldOp::Set(value) => Some((name.clone(), value.clone())),
+                FieldOp::Clear => None,
+            });
+        Some(set.collect())
+    }
+
     pub fn fields(&self) -> Option<&Fields> {
         match &self.body {
             Body::Live(fields) => Some(fields),
