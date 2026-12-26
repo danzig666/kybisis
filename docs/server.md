@@ -131,6 +131,12 @@ beside the new one. After a restore every vault can be read but not changed, unt
 administrators confirms it: a backup can be older than what the devices have seen. The devices then
 send again what the backup lacks. `kybisis status` counts the vaults that still wait.
 
+Removing a device replaces its vault. `data_dir/backups/transitions` holds a small signed file for every
+such replacement, and `restore` reads it, so a device that was removed after the backup stays out. When
+you copy backups to another machine, copy that directory as well and keep it beside them. Without it,
+the restored service accepts no writes from the removed device, but lets it read what the backup
+contains until an administrator confirms.
+
 A disk image or snapshot of a machine that was put back is also a restore, but the service cannot know
 that. Run `kybisis restore` with a backup from it instead of just starting it.
 
@@ -143,7 +149,9 @@ devices by QR code or digits. Until then `kybisis-client` moves access between d
 kybisis-client create "https://sync.example.org/c#setup=..." --app notes
 kybisis-client put list 1 title="Hello" done:=false
 kybisis-client sync
-kybisis-client grant second-device       # move this file over a channel you trust, then delete it
+kybisis-client grant second-device --name Laptop   # move this file over a channel you trust, then delete it
 kybisis-client --data other.db join second-device
 kybisis-client --data other.db list list
+kybisis-client devices
+kybisis-client remove Laptop
 ```

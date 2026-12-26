@@ -13,7 +13,7 @@ chmod 755 "$work"
 [ "${CI:-}" = true ] || { echo "Set CI=true to say that this machine can be thrown away." >&2; exit 1; }
 
 step() { printf '\n== %s\n' "$*"; }
-fail() { echo "FAILED: $*" >&2; journalctl -u kybisis --no-pager -n 40 >&2; tail -n 20 "$work/pebble.log" >&2; exit 1; }
+fail() { echo "FAILED: $*" >&2; journalctl -u kybisis --no-pager -n 40 >&2; tail -n 20 "$work/pebble.log" >&2; ss -ltnp >&2; exit 1; }
 client() { "$bin/kybisis-client" --data "$work/$1.db" "${@:2}"; }
 
 step "DNS and a certificate authority, which a real installation has already"
@@ -36,7 +36,7 @@ begun=$SECONDS
 "$bin/kybisis" install --domain "$name" --agree-tos \
   --acme-directory https://localhost:14000/dir --acme-ca /etc/pebble-ca.pem | tee "$work/install.txt" || fail "install"
 link=$(grep -o "https://$name/c#setup=.*" "$work/install.txt") || fail "no link"
-client a create "$link" --app test
+client a create "$link" --app test --name first
 client a put notes 1 text=hello
 client a sync
 took=$((SECONDS - begun))
@@ -48,7 +48,7 @@ step "HTTPS"
 [ "$(curl -sS --http1.1 -o /dev/null -w '%{http_code}' "https://$name/healthz")" = 200 ] || fail "HTTP/1.1"
 
 step "Another device"
-client a grant "$work/grant"
+client a grant "$work/grant" --name second
 client b join "$work/grant"
 client b get notes 1 | grep hello > /dev/null || fail "the second device lacks the edit"
 
@@ -115,5 +115,16 @@ client a put notes 3 text=proxied
 client a sync
 client b sync
 client b get notes 3 | grep proxied > /dev/null || fail "it does not work behind a proxy"
+
+step "A removed device"
+client a grant "$work/third" --name third
+client c join "$work/third"
+client a remove third
+client c sync | grep -i removed > /dev/null || fail "the removed device does not know"
+client b sync
+client a put notes 4 text=secret
+client a sync
+client b sync
+client b get notes 4 | grep secret > /dev/null || fail "the remaining device did not follow"
 
 step "Everything works"

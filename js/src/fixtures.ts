@@ -6,7 +6,9 @@ import { sha256 } from "@noble/hashes/sha2.js";
 
 import { fromHex, toHex, type Bytes } from "./bytes.ts";
 import { decode, encode, type Value } from "./cbor.ts";
+import * as control from "./control.ts";
 import * as env from "./envelope.ts";
+import { openFrom, publicKey, sealTo } from "./hpke.ts";
 import { signRequest } from "./http.ts";
 import { fromValue, merge, toValue, type RecordState } from "./record.ts";
 
@@ -15,6 +17,7 @@ export interface Fixtures {
   merge: any;
   crypto: any;
   http: any;
+  control: any;
 }
 
 type Typed = [string, any?];
@@ -153,5 +156,130 @@ export function runFixtures(fixtures: Fixtures): { passed: number; failed: strin
   for (const { name, value, hex } of fixtures.http.messages) {
     attempt(name, () => equal(name, toHex(encode(untyped(value))), hex));
   }
+  attempt("HPKE", () => hpkeExample(equal));
+  attempt("replacement", () => replacement(fixtures.control, equal));
   return { passed, failed };
+}
+
+type Equal = (name: string, got: unknown, want: unknown) => void;
+
+const throws = (run: () => unknown) => {
+  try {
+    run();
+    return false;
+  } catch {
+    return true;
+  }
+};
+
+/** RFC 9180, appendix A.2.1, sequence number 0. */
+function hpkeExample(equal: Equal) {
+  const secret = fromHex("8057991eef8f1f1af18f4a9491d16a1ce333f695d4db8e38da75975c4478e0fb");
+  const recipient = "4310ee97d88cc1f088a5576c77ab0cf5c3ac797f3d95139c6c84b5429c59662a";
+  const info = fromHex("4f6465206f6e2061204772656369616e2055726e");
+  const plaintext = fromHex("4265617574792069732074727574682c20747275746820626561757479");
+  const random = fromHex("909a9b35d3dc4713a5e72a4da274b55d3d3821a37e5d099e74a647db583a904b");
+  const aad = fromHex("436f756e742d30");
+  const expected =
+    "1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a" +
+    "1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db21993c62ce81883d2dd1b51a28";
+  equal("HPKE recipient", toHex(publicKey(secret)), recipient);
+  const sealed = sealTo(fromHex(recipient), info, plaintext, random, aad);
+  equal("HPKE sealed", toHex(sealed), expected);
+  equal("HPKE opened", toHex(openFrom(secret, info, sealed, aad)), toHex(plaintext));
+  equal("HPKE other context", throws(() => openFrom(secret, aad, sealed, aad)), true);
+  sealed[40]! ^= 1;
+  equal("HPKE altered", throws(() => openFrom(secret, info, sealed, aad)), true);
+  for (const weak of [0, 1]) {
+    const key = new Uint8Array(32);
+    key[0] = weak;
+    equal(`HPKE key ${weak}`, throws(() => sealTo(key, info, plaintext, random)), true);
+  }
+}
+
+/** One replacement of a vault: the administrator's side is repeated, the device's side is read. */
+function replacement(f: any, equal: Equal) {
+  const [source, successor] = [fromHex(f.source), fromHex(f.successor)];
+  const old = env.deriveAdmin(fromHex(f.source_admin_secret));
+  const nextSecret = fromHex(f.successor_admin_secret);
+  const next = env.deriveAdmin(nextSecret);
+  const member = env.deriveKeys(env.deriveMember(nextSecret));
+  const move = { source, successor, generation: f.generation };
+
+  const grants = f.devices.map((d: any): [Bytes, Bytes] => {
+    const key = publicKey(fromHex(d.delivery_secret));
+    equal(`${d.name} key`, toHex(key), d.delivery_pub);
+    const access = { secret: fromHex(d.secret), isAdmin: d.is_admin };
+    const sealed = control.sealGrant(access, move, key, fromHex(d.random));
+    equal(`${d.name} grant`, toHex(sealed), d.grant);
+    return [key, sealed];
+  });
+  const body = control.encodeTransition({
+    ...move,
+    opId: fromHex(f.op_id),
+    adminPub: next.adminPub,
+    memberPub: member.memberPub,
+    grants,
+  });
+  equal("transition", toHex(body), f.transition);
+  const signature = control.sign(old.adminSeed, "transition", body);
+  equal("transition signature", toHex(signature), f.transition_signature);
+
+  const read = control.openTransition(old.adminPub, body, signature);
+  for (const d of f.devices) {
+    const access = control.openGrant(fromHex(d.delivery_secret), read);
+    equal(`${d.name} secret`, access && toHex(access.secret), d.secret);
+    equal(`${d.name} role`, access?.isAdmin, d.is_admin);
+  }
+  equal("removed device", control.openGrant(new Uint8Array(32).fill(9), read), undefined);
+  equal("other signer", throws(() => control.openTransition(next.adminPub, body, signature)), true);
+  equal("other purpose", control.verify(old.adminPub, "roster", body, signature), false);
+
+  const place = { vault: successor, generation: f.generation, revision: f.roster.revision };
+  const devices = f.devices.map((d: any) => ({
+    key: fromHex(d.delivery_pub),
+    name: d.name,
+    isAdmin: d.is_admin,
+  }));
+  const nonce = fromHex(f.roster.nonce);
+  const roster = control.sealRoster(devices, place, member.dataKey, next.adminSeed, nonce);
+  equal("roster", toHex(roster), f.roster.sealed);
+  const opened = control.openRoster(roster, place, member.dataKey, next.adminPub);
+  equal("roster names", opened.map((d) => d.name).join(), devices.map((d: any) => d.name).join());
+  const later = { ...place, revision: place.revision + 1 };
+  const openLater = () => control.openRoster(roster, later, member.dataKey, next.adminPub);
+  equal("roster of another revision", throws(openLater), true);
+  const forged = control.sealRoster(devices, place, member.dataKey, member.memberSeed, nonce);
+  const openForged = () => control.openRoster(forged, place, member.dataKey, next.adminPub);
+  equal("roster by a member", throws(openForged), true);
+
+  const map = (entries: Record<string, Value>) => toHex(encode(new Map(Object.entries(entries))));
+  equal("notes", toHex(encode([[body, signature]])), f.notes);
+  equal("stored roster", map({ revision: place.revision, roster }), f.roster.stored);
+  const create = fromHex(
+    map({
+      admin_pub: next.adminPub,
+      member_pub: member.memberPub,
+      cursor: new Uint8Array(16).fill(0xc0),
+      snapshot: new Uint8Array(16).fill(0x5a),
+      manifest: new Uint8Array(40).fill(3),
+      roster: new Uint8Array(0),
+    }),
+  );
+  const proof = control.successorProof(next.adminSeed, source, successor, create);
+  equal("successor", map({ vault: successor, create, proof }), f.successor_request);
+  equal(
+    "replace",
+    map({
+      head: new Uint8Array(16).fill(0xc1),
+      roster_rev: place.revision - 1,
+      roster,
+      snapshot: new Uint8Array(16).fill(0x5a),
+      note: [body, signature],
+    }),
+    f.replace_request,
+  );
+  const failure = decode(fromHex(f.closed_failure));
+  const note = failure instanceof Map ? failure.get("note") : undefined;
+  equal("closed", toHex(encode(note ?? null)), toHex(encode([body, signature])));
 }

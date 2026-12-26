@@ -239,9 +239,10 @@ ones included, and nothing after it.
 
 ## 8. Generation changes
 
-*Modelled. Signatures, sealed grants and the wire format are open.*
+*Modelled and tested. The fixtures are in [`control.json`](fixtures/control.json).*
 
-Removing a device creates a successor vault with new secrets.
+Removing a device creates a successor vault with new secrets. The first vault is generation 0, and
+each successor has the generation of its source plus one.
 
 1. The administrator saves the decision: the source, the devices to remove, the successor's ID and
    its secrets. These stay the same until the outcome is known. Another removal has to wait.
@@ -259,6 +260,75 @@ then the interface must call it pending.
 
 An unknown source is never replaced, except by the repair in the next section.
 
+### Administrator signatures
+
+Members share the data key, so encryption does not show who decided something. What changes the
+membership is signed with the administrator's Ed25519 key over a label, a zero byte and the body. The
+labels are `ky1/transition`, `ky1/successor` and `ky1/roster`. Verification must be strict: it refuses
+encodings that are not canonical, and keys and points of small order.
+
+Every device keeps the administrator's public key from the moment it joins, and checks against that
+key alone. A key that arrives together with a statement proves nothing.
+
+### Transition and note
+
+A **transition** is an array of nine parts:
+
+`[1, "replace", source, successor, generation, op_id, admin_pub, member_pub, grants]`
+
+`generation` and both keys are the successor's. `grants` is an array of `[delivery_pub, grant]`, sorted
+by the first part, with no key twice. A **note** is `[transition as bytes, signature]`, signed by the
+administrator of the source. It is at most 128 KiB.
+
+A device that receives a note must check all of this before it changes anything:
+
+1. The signature belongs to the administrator key it keeps.
+2. `source` is its present vault, and `generation` is one more than its own.
+3. If there is no grant for its own key, it was removed. It stops, and keeps its local copy.
+4. Its grant opens, and the keys derived from the secret inside are `member_pub` and, for an
+   administrator, `admin_pub`.
+
+It stores the new vault, secret and administrator key in one step. After several replacements it
+follows one note after the other.
+
+### Grants
+
+Every device has an X25519 key pair of its own, the **delivery key**. The public key also names the
+device. A grant is `enc || ciphertext` by HPKE (RFC 9180), base mode, with DHKEM(X25519, HKDF-SHA256)
+(0x0020), HKDF-SHA256 (0x0001) and ChaCha20-Poly1305 (0x0003), one message for each key, and an empty
+`aad`. `info` is the encoded array
+
+`["ky1", "grant", source, successor, generation, delivery_pub]`
+
+The plaintext is one byte, 1 for an administrator and 0 for a member, and the 32 bytes of the
+administrator secret or member secret. Base mode does not authenticate the sender. The signature
+over the transition does.
+
+### Device list
+
+`signature || envelope`. The envelope is of the kind `roster` (section 5), and its payload is
+`[1, [[delivery_pub, name, is_administrator], ...]]`. The signature covers the envelope's associated data,
+then the envelope. The whole is at most 64 KiB. The service sees its revision and its size, and nothing
+else.
+
+The first revision is 1. Every change adds one, also a replacement. A device never goes back to a lower
+revision than it has seen.
+
+### Service
+
+- *successor* prepares the vault that may take the place of another. The administrator of the source
+  signs the request. `proof` is a signature with the successor's administrator key over
+  `source || successor || SHA-256(create)`, so nobody can claim someone else's key. `create` has no
+  `authorization` and an empty `roster`. This works where creating vaults is closed.
+- A prepared vault can only be filled with snapshots. It disappears after 24 hours, and a source has at
+  most four of them.
+- *replace* closes the source and opens the successor in one transaction, if the source's head and
+  roster revision are what the request says. The new list has the next revision. The same request again
+  gets the same answer.
+- From then on every request for the source gets `closed` with the note. The content of the source is
+  deleted, the note is kept.
+- An allowance set for the source stays with the successor.
+
 ## 9. Restoring the service
 
 *Modelled.*
@@ -271,8 +341,15 @@ missing is sent again.
 An administrator then does one of these:
 
 - confirms that the restored vault is the latest generation; or
-- if the service has never heard of the latest generation, creates a successor from the
-  administrator's own copy and hands over the notes that led there.
+- if the service has never heard of the latest generation, hands over the notes that led there and
+  creates a successor from the administrator's own copy. *replace* then has no `head`.
+
+`POST /v1/transitions` takes an array of notes and needs no signature of its own. The service accepts a
+note if it knows the source's administrator key, from the vault or from an earlier note, and refuses
+to close a vault that takes writes. An administrator therefore keeps every note since the first vault.
+
+The service keeps a copy of all notes outside its database, and applies them during a restore. Without
+that, a restore would let a removed device in again until an administrator comes along.
 
 A member must never create an unknown vault. Edits that no surviving device has are lost.
 
@@ -296,7 +373,7 @@ The simulator does not use them.*
 
 An error is a status and a CBOR map with `error`, one of the names below. Clients act on the name,
 not on the status or any text. `full_required` adds `snapshot`, the active snapshot. `vault_quota`
-adds `needed_bytes` and `limit_bytes`.
+adds `needed_bytes` and `limit_bytes`. `closed` adds `note` (section 8).
 
 | Status | Name | Client behaviour |
 |---|---|---|
@@ -312,7 +389,7 @@ adds `needed_bytes` and `limit_bytes`.
 | 409 | `conflict` | Read again and prepare again |
 | 409 | `compaction_required` | Compact before appending |
 | 409 | `operation_reused` | A client error. Never retry. |
-| 410 | `closed` | *Open.* Verify the note, then follow it or stop |
+| 410 | `closed` | Verify the note, then follow it or stop |
 | 413 | `too_large` | Split the request. A single record that is too large is reported to the app. |
 | 423 | `read_only` | Keep edits and retry later |
 | 500 | `internal` | Like `busy` |
@@ -386,6 +463,11 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 | `DELETE /uploads/{id}` | | Empty |
 | `GET /usage` | | *usage* |
 | `POST /confirm` (administrator) | | Empty. The restored vault takes writes again. |
+| `GET /roster` | | *roster* |
+| `PUT /roster` (administrator) | *roster* | Empty. `conflict` unless the revision is the next one. |
+| `POST /successors` (administrator) | *successor* | Empty |
+| `POST /replace` (administrator) | *replace* | Empty |
+| `POST /v1/transitions`, not signed | An array of notes | Empty |
 
 - Reading without `after` gets `full_required` and so the ID of the active snapshot.
 - With `wait` the answer comes when there is something after the cursor, when the vault's allowance
@@ -402,12 +484,15 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 | Message | Fields |
 |---|---|
 | *info* | `versions` (integers), `service` (16 bytes), `cell`, `create` (`key` or `closed`), `default_vault_bytes`, `max_batch_bytes`, `max_page_bytes` (both integers, for the envelope), `max_wait_s` |
-| *create* | `admin_pub`, `member_pub` (32 bytes), `cursor`, `snapshot`, `manifest` (envelope), `authorization`? |
+| *create* | `admin_pub`, `member_pub` (32 bytes), `cursor`, `snapshot`, `manifest` (envelope), `roster` (section 8, revision 1), `authorization`? |
 | *append* | `after`, `op_id`, `batch` (envelope) |
-| *log page* | `entries`: arrays of cursor, operation ID and envelope; `through`, `head`, `snapshot` (the active one), `read_only`, `receipt`?, `tail_count` (integer), `tail_bytes`, `snapshot_bytes` |
+| *log page* | `entries`: arrays of cursor, operation ID and envelope; `through`, `head`, `snapshot` (the active one), `read_only`, `receipt`?, `tail_count` (integer), `tail_bytes`, `snapshot_bytes`, `roster_rev` (integer) |
 | *snapshot* | `through`, `data_pages`, `index_pages` (integers), `bytes`, `manifest`, `pinned_until`? (ms) |
 | *upload* | `snapshot`, `previous`, `through`, `bytes` (all envelopes with the manifest) |
 | *commit* | `data_pages`, `index_pages`, `pages_root` (section 6), `manifest` |
+| *roster* | `revision` (integer), `roster` (section 8) |
+| *successor* | `vault`, `create` (*create* as bytes), `proof` |
+| *replace* | `head`?, `roster_rev` (integer, the source's), `roster`, `snapshot` (the successor's), `note` |
 | *usage* | `limit_bytes`, `used_bytes`, `remaining_bytes`, `over_quota`, `inherited`, `policy_revision` |
 
 ### Encrypted content
@@ -428,7 +513,6 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 | QR connection | Ephemeral key fingerprint in the URL fragment | The complete channel, reviewed |
 | Digit connection | SPAKE2 from RFC 9382, five secret digits | Test vectors and a library, see the [plan review](../docs/plan-review.md) |
 | Approval | Matching value on both screens, confirmed on both | Derivation of the value, transcript |
-| Sealed grants and notes | HPKE from RFC 9180 | Message formats, sender authentication |
 | Recovery sheet | 160 bits in 32 characters | Alphabet, checksum, bit order |
 
 ## 13. Compatibility

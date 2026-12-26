@@ -101,6 +101,7 @@ pub enum Event {
         now: u64,
     },
     Handled {
+        device: usize,
         now: u64,
         tag: [u8; 8],
         message: Message,
@@ -613,6 +614,7 @@ impl World {
         let response = self.server.handle(i, message, self.now, tag)?;
         let now = self.now;
         self.record(|| Event::Handled {
+            device: i,
             now,
             tag,
             message: message.clone(),

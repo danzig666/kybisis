@@ -4,12 +4,14 @@ use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kybisis_core::cbor;
+use kybisis_core::delivery::Rejected;
 use kybisis_core::envelope::EnvelopeError;
 use kybisis_core::hlc::TimeSource;
 use kybisis_core::ids::VaultId;
 use kybisis_core::keys::AdminSecret;
 use kybisis_core::keys::MemberSecret;
 use kybisis_core::replica::EditError;
+use kybisis_core::roster::RosterError;
 use kybisis_core::sign::{Params, Role, Target, content_digest, sign_request};
 use kybisis_core::wire::{Code, Failure, Info, from_text, header, to_text};
 use ureq::http::{Method, Request, Response};
@@ -75,6 +77,21 @@ impl From<rusqlite::Error> for Error {
 impl From<EnvelopeError> for Error {
     fn from(_: EnvelopeError) -> Error {
         Error::Damaged("encrypted content")
+    }
+}
+
+impl From<Rejected> for Error {
+    fn from(_: Rejected) -> Error {
+        Error::Damaged("sealed access")
+    }
+}
+
+impl From<RosterError> for Error {
+    fn from(error: RosterError) -> Error {
+        match error {
+            RosterError::Rejected => Error::Damaged("the device list"),
+            other => Error::Invalid(other.to_string()),
+        }
     }
 }
 
@@ -177,6 +194,15 @@ impl Http {
             ));
         }
         Ok(info)
+    }
+
+    /// Hands over transitions, whose signatures speak for themselves.
+    pub fn hand_over(&mut self, notes: &[u8]) -> Result<(), Error> {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("{}/v1/transitions", self.origin))
+            .header("content-type", "application/cbor");
+        self.send(request, Some(notes)).map(|_| ())
     }
 
     /// Sends one signed request below `/v1/vaults/{vault}`.

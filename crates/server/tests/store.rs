@@ -53,6 +53,7 @@ fn creation(n: u8) -> (VaultId, Create) {
         cursor: store::cursor(0, [n; 8]),
         snapshot: SnapshotId([n; 16]),
         manifest: vec![1; MANIFEST],
+        roster: vec![1; 10],
         authorization: Some([n; 16]),
     };
     (VaultId(id), create)
@@ -632,4 +633,297 @@ async fn settings_change_together_with_the_policy() {
             .default_bytes(),
         3 * MIB
     );
+}
+
+// Replacing a vault (plan, section 9: R01 and R02) -----------------------------------------------
+
+mod replacing {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use kybisis_core::control::{Note, Replace, StoredRoster, Successor, Transition};
+    use kybisis_core::sign::SigningKey;
+
+    fn key(n: u8) -> SigningKey {
+        SigningKey::from_bytes(&[n; 32])
+    }
+
+    fn vault_id(n: u8) -> VaultId {
+        creation(n).0
+    }
+
+    /// Vault 1 belongs to key 1, and so on.
+    fn start() -> (Bench, VaultId) {
+        let bench = Bench::new();
+        let (id, create) = creation(1);
+        let create = Create {
+            admin_pub: key(1).verifying_key().to_bytes(),
+            ..create
+        };
+        store::authorize(&bench.db, [1; 16], 10).unwrap();
+        store::create(&bench.db, &LIMITS, id, &create, 0).unwrap();
+        (bench, id)
+    }
+
+    fn successor(source: u8, n: u8) -> Successor {
+        let (vault, create) = creation(n);
+        let create = Create {
+            admin_pub: key(n).verifying_key().to_bytes(),
+            roster: Vec::new(),
+            authorization: None,
+            ..create
+        };
+        Successor::new(vault_id(source), vault, create, &key(n)).unwrap()
+    }
+
+    fn prepare(bench: &Bench, source: u8, n: u8, now: u64) -> Result<(), StoreError> {
+        let request = successor(source, n);
+        store::prepare_successor(&bench.db, &LIMITS, vault_id(source), &request, now)
+    }
+
+    fn note(source: u8, n: u8, generation: u64) -> Note {
+        let transition = Transition {
+            source: vault_id(source),
+            successor: vault_id(n),
+            generation,
+            op_id: OpId([n; 16]),
+            admin_pub: key(n).verifying_key().to_bytes(),
+            member_pub: [n + 100; 32],
+            grants: BTreeMap::new(),
+        };
+        Note::new(&key(source), &transition).unwrap()
+    }
+
+    fn request(bench: &Bench, source: u8, n: u8, generation: u64) -> Replace {
+        let read = |id| bench.page(vault_id(id));
+        Replace {
+            head: Some(read(source).head),
+            roster_rev: read(source).roster_rev,
+            roster: vec![n; 9],
+            snapshot: read(n).snapshot,
+            note: note(source, n, generation),
+        }
+    }
+
+    fn replace(bench: &Bench, source: u8, request: &Replace) -> Result<(), StoreError> {
+        store::replace(&bench.db, vault_id(source), request)
+    }
+
+    #[test]
+    fn a_replacement_closes_one_vault_and_opens_the_other() {
+        let (mut bench, one) = start();
+        let two = vault_id(2);
+        prepare(&bench, 1, 2, 0).unwrap();
+        prepare(&bench, 1, 2, 5).unwrap();
+        prepare(&bench, 1, 3, 0).unwrap();
+        assert_eq!(
+            store::vaults(&bench.db).unwrap(),
+            [one],
+            "two is not open yet"
+        );
+        assert_eq!(code(bench.append(two, 10)), Code::Conflict);
+        let first = request(&bench, 1, 2, 1);
+        replace(&bench, 1, &first).unwrap();
+        // The answer was lost.
+        replace(&bench, 1, &first).unwrap();
+        let Err(StoreError::Refused(failure)) = store::read(&bench.db, &LIMITS, one, None) else {
+            panic!("closed");
+        };
+        assert_eq!(failure.code, Code::Closed);
+        assert_eq!(failure.note.unwrap().0, first.note.body);
+        for refused in [
+            code(bench.send(one, first.head.unwrap(), [9; 16], &[1; 10])),
+            code(store::usage(&bench.db, one)),
+            code(store::confirm(&bench.db, one)),
+            code(prepare(&bench, 1, 4, 0)),
+        ] {
+            assert_eq!(refused, Code::Closed);
+        }
+        // Somebody else had prepared another one. That is over.
+        let second = Replace {
+            note: note(1, 3, 1),
+            ..first
+        };
+        assert_eq!(code(replace(&bench, 1, &second)), Code::Closed);
+        bench.append(two, 10).unwrap();
+        assert_eq!(store::roster(&bench.db, two).unwrap().revision, 2);
+        while store::sweep(&bench.db, 1).unwrap() {}
+        let left = |sql: &str| bench.db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(left("SELECT count(*) FROM images"), 1, "only the open one");
+        assert_eq!(left("SELECT count(*) FROM vaults"), 2);
+        assert_eq!(store::vaults(&bench.db).unwrap(), [two]);
+        bench.clean();
+    }
+
+    #[test]
+    fn a_replacement_needs_the_state_it_was_made_from() {
+        let (mut bench, one) = start();
+        prepare(&bench, 1, 2, 0).unwrap();
+        let old = request(&bench, 1, 2, 1);
+        bench.append(one, 10).unwrap();
+        assert_eq!(code(replace(&bench, 1, &old)), Code::Conflict, "an edit");
+        let old = request(&bench, 1, 2, 1);
+        let list = |revision| StoredRoster {
+            revision,
+            roster: vec![7],
+        };
+        store::set_roster(&bench.db, one, &list(2)).unwrap();
+        assert_eq!(code(replace(&bench, 1, &old)), Code::Conflict, "a device");
+        assert_eq!(
+            code(store::set_roster(&bench.db, one, &list(2))),
+            Code::Conflict
+        );
+        assert_eq!(
+            code(store::set_roster(&bench.db, one, &list(4))),
+            Code::Conflict
+        );
+        let lost = Replace {
+            head: None,
+            ..request(&bench, 1, 2, 1)
+        };
+        assert_eq!(
+            code(replace(&bench, 1, &lost)),
+            Code::Conflict,
+            "it is here"
+        );
+        let other = Replace {
+            snapshot: SnapshotId([77; 16]),
+            ..request(&bench, 1, 2, 1)
+        };
+        assert_eq!(code(replace(&bench, 1, &other)), Code::Conflict);
+        assert_eq!(
+            code(replace(&bench, 1, &request(&bench, 1, 2, 2))),
+            Code::BadRequest
+        );
+        replace(&bench, 1, &request(&bench, 1, 2, 1)).unwrap();
+        bench.clean();
+    }
+
+    #[test]
+    fn r02_only_the_administrator_replaces() {
+        let (bench, _) = start();
+        prepare(&bench, 1, 2, 0).unwrap();
+        let good = request(&bench, 1, 2, 1);
+        let content = good
+            .note
+            .verified(&key(1).verifying_key().to_bytes())
+            .unwrap();
+        // By a member, by the successor's administrator, and for a vault nobody knows.
+        for signer in [101, 2] {
+            let forged = Replace {
+                note: Note::new(&key(signer), &content).unwrap(),
+                ..good.clone()
+            };
+            assert_eq!(code(replace(&bench, 1, &forged)), Code::BadRequest);
+        }
+        assert_eq!(code(replace(&bench, 9, &good)), Code::UnknownVault);
+        assert_eq!(code(prepare(&bench, 9, 3, 0)), Code::UnknownVault);
+        // A key its sender does not have.
+        let mut stolen = successor(1, 3);
+        stolen.create.admin_pub = key(4).verifying_key().to_bytes();
+        let result = store::prepare_successor(&bench.db, &LIMITS, vault_id(1), &stolen, 0);
+        assert_eq!(code(result), Code::BadRequest);
+        // And a successor somebody prepared for another vault.
+        assert_eq!(
+            code(store::hand_over(&bench.db, &[good.note])),
+            Code::Conflict
+        );
+        bench.clean();
+    }
+
+    #[test]
+    fn q08_the_successor_keeps_the_allowance_and_what_was_over_it() {
+        let (mut bench, one) = start();
+        store::set_quota(&bench.db, one, Some(3)).unwrap();
+        for _ in 0..10 {
+            bench.append(one, 200 * KIB).unwrap();
+        }
+        store::set_quota(&bench.db, one, Some(1)).unwrap();
+        prepare(&bench, 1, 2, 0).unwrap();
+        let two = vault_id(2);
+        let body = vec![3; 200 * KIB];
+        let bodies = vec![&body[..]; 9];
+        let snapshot = SnapshotId([50; 16]);
+        let page = bench.page(two);
+        let upload = |bytes: usize| Upload {
+            snapshot,
+            previous: page.snapshot,
+            through: page.head,
+            bytes: bytes as u64,
+        };
+        let begin = |bytes| store::begin_upload(&bench.db, &LIMITS, two, &upload(bytes), 0);
+        assert_eq!(
+            code(begin(2100 * KIB)),
+            Code::VaultQuota,
+            "more than before"
+        );
+        begin(9 * 200 * KIB + MANIFEST).unwrap();
+        for (n, body) in bodies.iter().enumerate() {
+            bench.put(two, snapshot, n as u32, body).unwrap();
+        }
+        bench.commit(two, snapshot, &bodies).unwrap();
+        replace(&bench, 1, &request(&bench, 1, 2, 1)).unwrap();
+        let usage = store::usage(&bench.db, two).unwrap();
+        assert_eq!(usage.limit_bytes, MIB);
+        assert!(usage.over_quota && !usage.inherited);
+        assert_eq!(code(bench.append(two, 10)), Code::VaultQuota);
+        bench.clean();
+    }
+
+    #[test]
+    fn a_forgotten_successor_goes_away() {
+        let (bench, one) = start();
+        for n in 2..=5 {
+            prepare(&bench, 1, n, 0).unwrap();
+        }
+        assert_eq!(code(prepare(&bench, 1, 6, 0)), Code::StagingCapacity);
+        let day = 24 * 60 * 60 * 1000;
+        while store::sweep(&bench.db, day).unwrap() {}
+        assert_eq!(
+            code(store::usage(&bench.db, vault_id(2))),
+            Code::UnknownVault
+        );
+        prepare(&bench, 1, 2, day).unwrap();
+        assert_eq!(store::vaults(&bench.db).unwrap(), [one]);
+        bench.clean();
+    }
+
+    #[test]
+    fn notes_that_arrive_after_a_restore() {
+        let (bench, one) = start();
+        let notes = [note(1, 2, 1), note(2, 3, 2)];
+        let give = |notes: &[Note]| store::hand_over(&bench.db, notes);
+        assert_eq!(code(give(&notes)), Code::Conflict, "it takes writes");
+        store::mark_restored(&bench.db, 8).unwrap();
+        assert_eq!(code(give(&notes[1..])), Code::UnknownVault, "from nowhere");
+        assert_eq!(
+            code(give(&[note(1, 2, 2)])),
+            Code::BadRequest,
+            "one is missing"
+        );
+        let forged = Note {
+            signature: note(1, 3, 1).signature,
+            ..notes[0].clone()
+        };
+        assert_eq!(code(give(&[forged])), Code::BadRequest);
+        assert_eq!(give(&notes).unwrap(), 2);
+        assert_eq!(give(&notes).unwrap(), 0);
+        assert_eq!(code(give(&[note(1, 4, 1)])), Code::Conflict, "two answers");
+        assert_eq!(code(store::confirm(&bench.db, one)), Code::Closed);
+        // The third is known by name only. Its administrator can put another in its place.
+        let three = vault_id(3);
+        assert_eq!(code(store::usage(&bench.db, three)), Code::UnknownVault);
+        prepare(&bench, 3, 4, 0).unwrap();
+        let repair = Replace {
+            head: None,
+            roster_rev: 7,
+            roster: vec![1],
+            snapshot: bench.page(vault_id(4)).snapshot,
+            note: note(3, 4, 3),
+        };
+        replace(&bench, 3, &repair).unwrap();
+        assert_eq!(store::vaults(&bench.db).unwrap(), [vault_id(4)]);
+        assert_eq!(store::roster(&bench.db, vault_id(4)).unwrap().revision, 8);
+        bench.clean();
+    }
 }

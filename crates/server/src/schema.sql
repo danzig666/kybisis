@@ -6,7 +6,9 @@ CREATE TABLE meta (
 CREATE TABLE vaults (
     vid INTEGER PRIMARY KEY,
     id BLOB NOT NULL UNIQUE CHECK(length(id) = 16),
-    state TEXT NOT NULL CHECK(state IN ('pending','active','frozen','closed')),
+    -- 'pending' is a successor whose content is being prepared, until `expires_at`. 'closed' has a
+    -- transition, and its content is being deleted. 'dropped' was never used and goes away.
+    state TEXT NOT NULL CHECK(state IN ('pending','active','closed','dropped')),
     -- Closed to writes until an administrator confirms the restored generation.
     held INTEGER NOT NULL DEFAULT 0 CHECK(held IN (0,1)),
     member_pub BLOB NOT NULL CHECK(length(member_pub) = 32),
@@ -15,6 +17,13 @@ CREATE TABLE vaults (
     create_digest BLOB NOT NULL CHECK(length(create_digest) = 32),
     seq INTEGER NOT NULL CHECK(seq >= 0),
     tag BLOB NOT NULL CHECK(length(tag) = 8),
+    -- The vault this one replaces or replaced, and how many replacements led here.
+    source_id BLOB CHECK(source_id IS NULL OR length(source_id) = 16),
+    generation INTEGER NOT NULL CHECK(generation >= 0),
+    expires_at INTEGER CHECK((expires_at IS NULL) = (state <> 'pending')),
+    -- The device list, signed and encrypted.
+    roster_rev INTEGER NOT NULL CHECK(roster_rev >= 0),
+    roster BLOB NOT NULL,
     -- NULL inherits the server default.
     quota_bytes INTEGER CHECK(quota_bytes IS NULL OR quota_bytes > 0),
     policy_rev INTEGER NOT NULL DEFAULT 0 CHECK(policy_rev >= 0),
@@ -22,6 +31,23 @@ CREATE TABLE vaults (
     snapshot_bytes INTEGER NOT NULL CHECK(snapshot_bytes >= 0),
     tail_bytes INTEGER NOT NULL DEFAULT 0 CHECK(tail_bytes >= 0),
     tail_count INTEGER NOT NULL DEFAULT 0 CHECK(tail_count >= 0)
+) STRICT;
+
+CREATE INDEX vaults_in_transit ON vaults(state) WHERE state <> 'active';
+
+-- Which vault took the place of which, with the administrator's signature. Kept for good: a device
+-- that was away for years still has to find its way. It does not depend on the vaults being here,
+-- because after a restore they may not be.
+CREATE TABLE transitions (
+    source_id BLOB PRIMARY KEY CHECK(length(source_id) = 16),
+    successor_id BLOB NOT NULL UNIQUE CHECK(length(successor_id) = 16),
+    op_id BLOB NOT NULL CHECK(length(op_id) = 16),
+    generation INTEGER NOT NULL CHECK(generation > 0),
+    -- The successor's keys.
+    admin_pub BLOB NOT NULL CHECK(length(admin_pub) = 32),
+    member_pub BLOB NOT NULL CHECK(length(member_pub) = 32),
+    note BLOB NOT NULL,
+    signature BLOB NOT NULL CHECK(length(signature) = 64)
 ) STRICT;
 
 CREATE TABLE images (

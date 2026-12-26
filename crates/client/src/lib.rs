@@ -4,10 +4,13 @@
 
 mod http;
 mod local;
+mod members;
+mod place;
 mod session;
 
 pub use http::{Error, Http};
-pub use session::{Grant, Outcome, Session};
+pub use place::Grant;
+pub use session::{Outcome, Session};
 
 #[cfg(windows)]
 use aws_lc_rs as _;

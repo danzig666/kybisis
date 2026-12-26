@@ -28,10 +28,16 @@ enum Command {
         /// Name of the application the data belongs to
         #[arg(long)]
         app: String,
+        /// What the other devices call this one
+        #[arg(long, default_value_t = default_name())]
+        name: String,
     },
     /// Write a file that connects another device. Whoever reads it can read the vault.
     Grant {
         file: PathBuf,
+        /// What to call the other device
+        #[arg(long, default_value = "Device")]
+        name: String,
         /// Let the other device manage the vault as well
         #[arg(long)]
         admin: bool,
@@ -39,6 +45,12 @@ enum Command {
     /// Connect to a vault with a file from `grant`
     Join {
         file: PathBuf,
+    },
+    /// List the vault's devices
+    Devices,
+    /// Disconnect another device, by its name or the ID that `devices` shows
+    Remove {
+        device: String,
     },
     /// Add or change a record: name=text, or name:=5, name:=true, name:=null
     Put {
@@ -89,12 +101,12 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<(), Error> {
     let data = &cli.data;
     match cli.command {
-        Command::Create { link, app } => {
-            let session = Session::create(data, &link, &app)?;
+        Command::Create { link, app, name } => {
+            let session = Session::create(data, &link, &app, &name)?;
             println!("Created vault {}", to_text(&session.vault().0));
         }
-        Command::Grant { file, admin } => {
-            let grant = Session::open(data)?.grant(admin)?;
+        Command::Grant { file, name, admin } => {
+            let grant = Session::open(data)?.grant(&name, admin)?;
             write_secret(&file, &grant.encode()?)?;
             println!(
                 "Move {} to the other device and delete it afterwards.",
@@ -104,8 +116,46 @@ fn run(cli: Cli) -> Result<(), Error> {
         Command::Join { file } => {
             let text = std::fs::read_to_string(&file)
                 .map_err(|e| Error::Local(format!("{}: {e}", file.display())))?;
-            let mut session = Session::join(data, &Grant::decode(&text)?)?;
+            let mut session = Session::join(data, Grant::decode(&text)?)?;
             report(session.sync()?, &session);
+        }
+        Command::Devices => {
+            let mut session = Session::open(data)?;
+            let own = session.device();
+            for device in session.devices()? {
+                println!(
+                    "{}  {:?}{}{}",
+                    short(&device.key),
+                    device.name,
+                    if device.is_admin {
+                        ", administrator"
+                    } else {
+                        ""
+                    },
+                    if device.key == own {
+                        ", this device"
+                    } else {
+                        ""
+                    },
+                );
+            }
+        }
+        Command::Remove { device } => {
+            let mut session = Session::open(data)?;
+            let found: Vec<_> = session
+                .devices()?
+                .iter()
+                .filter(|d| d.name == device || short(&d.key) == device)
+                .map(|d| (d.key, d.name.clone()))
+                .collect();
+            let [(key, name)] = &found[..] else {
+                return Err(Error::Local(match found.len() {
+                    0 => format!("there is no device {device:?}"),
+                    n => format!("{n} devices are called {device:?}; use the ID"),
+                }));
+            };
+            session.remove(key)?;
+            println!("Removed {name:?}. It keeps what it already has, and receives nothing new.");
         }
         Command::Put {
             collection,
@@ -157,11 +207,21 @@ fn run(cli: Cli) -> Result<(), Error> {
         }
         Command::Confirm => {
             let mut session = Session::open(data)?;
-            session.confirm()?;
-            report(session.sync()?, &session);
+            report(session.confirm()?, &session);
         }
     }
     Ok(())
+}
+
+fn default_name() -> String {
+    ["COMPUTERNAME", "HOSTNAME"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok())
+        .unwrap_or_else(|| "Command line".to_owned())
+}
+
+fn short(key: &[u8; 32]) -> String {
+    key[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn watch(mut session: Session) -> Result<(), Error> {

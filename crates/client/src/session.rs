@@ -1,103 +1,36 @@
 //! A device at work: edits, encryption and the exchange with the service.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use kybisis_core::cbor::{self, Value};
-use kybisis_core::envelope::{Context, Kind, open, seal};
+use kybisis_core::cbor::Value;
+use kybisis_core::control::StoredRoster;
+use kybisis_core::envelope::Kind;
 use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
-use kybisis_core::keys::{AdminSecret, DataKey, MemberSecret};
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
 use kybisis_core::record::{FieldOp, RecordState};
 use kybisis_core::replica::{Change, EditError, RecordKey, Replica, View};
+use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::Role;
 use kybisis_core::sync::{
     Batch, Changes, Client, Cursor, Entry, PAGE, Reply, Request, Response, Status,
 };
 use kybisis_core::wire::{
-    Append, Code, Commit, Create, Manifest, Page, Snapshot, Upload, Usage, bytes_from_text,
-    decode_changes, encode_changes, from_text, to_text,
+    Append, Code, Create, Manifest, Page, Snapshot, Usage, decode_changes, encode_changes,
+    from_text, to_text,
 };
 use ureq::http::Method;
 
-use crate::http::{Error, Http, Keys, random};
+use crate::http::{Error, Http, random};
 use crate::local::{Local, Touched};
+use crate::place::{Grant, Identity, Place};
 
-/// Every service accepts envelopes of this size.
-const MAX_ENVELOPE: usize = 256 * 1024;
 /// Pins last ten minutes.
 const RENEW_PIN: Duration = Duration::from_secs(5 * 60);
 /// Compaction starts here for small vaults, and later for larger ones.
 const TAIL_ENTRIES: u64 = 128;
 const TAIL_BYTES: u64 = 64 * 1024;
-
-/// Access to a vault for another device.
-///
-/// This is a stand-in until devices connect by QR code or digits. Whoever has it has the vault, so
-/// it must travel over a channel the user trusts.
-pub struct Grant {
-    origin: String,
-    vault: VaultId,
-    app: String,
-    secret: [u8; 32],
-    is_admin: bool,
-}
-
-impl fmt::Debug for Grant {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Grant(..)")
-    }
-}
-
-const GRANT: &str = "kybisis-grant-1:";
-
-impl Grant {
-    pub fn encode(&self) -> Result<String, Error> {
-        let bytes = cbor::encode(&Value::Array(vec![
-            Value::text(&self.origin),
-            Value::bytes(self.vault.0),
-            Value::text(&self.app),
-            Value::bytes(self.secret),
-            Value::Bool(self.is_admin),
-        ]))?;
-        Ok(format!("{GRANT}{}", to_text(&bytes)))
-    }
-
-    pub fn decode(text: &str) -> Result<Grant, Error> {
-        let bad = || Error::Invalid("this is not a grant".to_owned());
-        let text = text.trim().strip_prefix(GRANT).ok_or_else(bad)?;
-        let value = cbor::decode(&bytes_from_text(text).ok_or_else(bad)?).map_err(|_| bad())?;
-        let [origin, vault, app, secret, Value::Bool(is_admin)] =
-            value.as_array().map_err(|_| bad())?
-        else {
-            return Err(bad());
-        };
-        Ok(Grant {
-            origin: origin.as_text()?.to_owned(),
-            vault: VaultId(vault.as_fixed()?),
-            app: app.as_text()?.to_owned(),
-            secret: secret.as_fixed()?,
-            is_admin: *is_admin,
-        })
-    }
-
-    fn keys(&self) -> Keys {
-        if self.is_admin {
-            let admin = AdminSecret::new(self.secret);
-            Keys {
-                member: admin.member_secret(),
-                admin: Some(admin),
-            }
-        } else {
-            Keys {
-                member: MemberSecret::new(self.secret),
-                admin: None,
-            }
-        }
-    }
-}
 
 /// What a synchronization achieved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,14 +49,18 @@ pub enum Outcome {
 
 #[derive(Debug)]
 pub struct Session {
-    local: Local,
-    http: Http,
-    client: Client,
-    keys: Keys,
-    data_key: DataKey,
-    app: String,
+    pub(crate) local: Local,
+    pub(crate) http: Http,
+    pub(crate) client: Client,
+    pub(crate) identity: Identity,
+    /// The vault as it is now: its ID, generation and keys.
+    pub(crate) place: Place,
+    /// The device list as last seen.
+    pub(crate) roster: Roster,
+    /// The revision the service named last, for the present vault.
+    pub(crate) roster_rev: u64,
     /// What the present copy's manifest promises about its pages.
-    pages_root: Option<[u8; 32]>,
+    pub(crate) pages_root: Option<[u8; 32]>,
     pinned: Option<Instant>,
     /// Sizes of the log and the snapshot in the last answer.
     tail: (u64, u64, u64),
@@ -133,8 +70,9 @@ pub struct Session {
 }
 
 impl Session {
-    /// Creates a vault with a setup link from the operator.
-    pub fn create(path: &Path, link: &str, app: &str) -> Result<Session, Error> {
+    /// Creates a vault with a setup link from the operator. `name` is what the other devices call
+    /// this one.
+    pub fn create(path: &Path, link: &str, app: &str, name: &str) -> Result<Session, Error> {
         let bad = || Error::Invalid("this is not a setup link".to_owned());
         let (origin, token) = link.trim().split_once("/c#setup=").ok_or_else(bad)?;
         let token = from_text(token).ok_or_else(bad)?;
@@ -145,27 +83,24 @@ impl Session {
         }
         let vault = VaultId::new(info.cell, random())
             .ok_or_else(|| Error::Invalid("the service names an impossible cell".to_owned()))?;
-        let grant = Grant {
-            origin: origin.to_owned(),
-            vault,
-            app: app.to_owned(),
-            secret: random(),
-            is_admin: true,
+        let (identity, place) = Identity::found(origin, app, vault);
+        let roster = Roster {
+            revision: 1,
+            devices: vec![Device {
+                key: identity.delivery.public(),
+                name: name.to_owned(),
+                is_admin: true,
+            }],
         };
-        let mut session = Session::start(path, &grant, http)?;
         let mut first = [0; 16];
         first[8..].copy_from_slice(&random::<8>());
-        let (cursor, snapshot) = (Cursor(first), SnapshotId(random()));
-        let manifest = session.manifest(snapshot, cursor, &[])?;
-        let admin = session.keys.admin.as_ref().expect("made above");
         let create = Create {
-            admin_pub: admin.signing_key().verifying_key().to_bytes(),
-            member_pub: session.keys.member.signing_key().verifying_key().to_bytes(),
-            cursor,
-            snapshot,
-            manifest,
+            roster: place.seal_roster(&roster)?,
             authorization: Some(token),
+            ..place.creation(&identity, Cursor(first))?
         };
+        let mut session = Session::start(path, identity, place, http)?;
+        session.keep_roster(roster)?;
         let body = create.encode()?;
         // Stored before it is sent, so an answer that gets lost does not lose the vault.
         session.local.set("create", &body)?;
@@ -181,47 +116,57 @@ impl Session {
     }
 
     /// Connects this device to an existing vault.
-    pub fn join(path: &Path, grant: &Grant) -> Result<Session, Error> {
-        let http = Http::new(&grant.origin)?;
-        Session::start(path, grant, http)
+    pub fn join(path: &Path, grant: Grant) -> Result<Session, Error> {
+        let http = Http::new(&grant.identity.origin)?;
+        Session::start(path, grant.identity, grant.place, http)
     }
 
-    fn start(path: &Path, grant: &Grant, http: Http) -> Result<Session, Error> {
+    fn start(path: &Path, identity: Identity, place: Place, http: Http) -> Result<Session, Error> {
         let mut local = Local::create(path)?;
-        local.set("grant", grant.encode()?.as_bytes())?;
-        let client = Client::new(Replica::new(ReplicaId(random())), grant.vault);
+        local.set("identity", &identity.encode(&place)?)?;
+        let client = Client::new(Replica::new(ReplicaId(random())), place.vault);
         local.save(&client, &Touched::All)?;
-        Ok(Session::with(local, http, client, grant))
+        Ok(Session::with(local, http, client, identity, place))
     }
 
     pub fn open(path: &Path) -> Result<Session, Error> {
         let mut local = Local::open(path)?;
-        let grant = local.get("grant")?;
-        let grant = grant
-            .and_then(|g| String::from_utf8(g).ok())
-            .ok_or_else(|| Error::Local("it is incomplete".to_owned()))?;
-        let grant = Grant::decode(&grant)?;
+        let incomplete = || Error::Local("it is incomplete".to_owned());
+        let (identity, place) = Identity::decode(&local.get("identity")?.ok_or_else(incomplete)?)?;
         let mut client = local.load()?;
+        if client.vault() != place.vault {
+            // It moved to a successor and was stopped before the rest was stored.
+            client.follow(place.vault);
+            local.save(&client, &Touched::Keys(BTreeSet::new()))?;
+        }
         // The allowance may have changed since. Asking once more costs one request.
         client.retry_space();
-        let http = Http::new(&grant.origin)?;
-        let mut session = Session::with(local, http, client, &grant);
+        let http = Http::new(&identity.origin)?;
+        let mut session = Session::with(local, http, client, identity, place);
         session.pages_root = match session.local.get("pages_root")? {
             Some(root) => root.try_into().ok(),
             None => None,
         };
+        if let Some(stored) = session.local.get("roster")? {
+            let stored = StoredRoster::decode(&stored)?;
+            // One of an earlier generation does not open, and is fetched again.
+            if let Ok(roster) = session.place.open_roster(&stored) {
+                session.roster_rev = roster.revision;
+                session.roster = roster;
+            }
+        }
         Ok(session)
     }
 
-    fn with(local: Local, http: Http, client: Client, grant: &Grant) -> Session {
-        let keys = grant.keys();
+    fn with(local: Local, http: Http, client: Client, identity: Identity, place: Place) -> Session {
         Session {
             local,
             http,
             client,
-            data_key: keys.member.data_key(),
-            keys,
-            app: grant.app.clone(),
+            identity,
+            place,
+            roster: Roster::default(),
+            roster_rev: 0,
             pages_root: None,
             pinned: None,
             tail: (0, 0, 0),
@@ -234,8 +179,14 @@ impl Session {
             return Ok(());
         };
         let vault = self.client.vault();
-        self.http
-            .call(&self.keys, Role::Admin, &Method::POST, vault, "", &body)?;
+        self.http.call(
+            &self.place.keys,
+            Role::Admin,
+            &Method::POST,
+            vault,
+            "",
+            &body,
+        )?;
         let create = Create::decode(&body)?;
         let time = self.http.time();
         self.client.adopt(
@@ -248,22 +199,6 @@ impl Session {
         );
         self.save(&Touched::All)?;
         self.local.remove("create")
-    }
-
-    /// Access for another device, with or without the right to manage the vault.
-    pub fn grant(&self, admin: bool) -> Result<Grant, Error> {
-        let secret = match (&self.keys.admin, admin) {
-            (Some(own), true) => *own.expose(),
-            (None, true) => return Err(Error::Refused(Code::NotAllowed.into())),
-            (_, false) => *self.keys.member.expose(),
-        };
-        Ok(Grant {
-            origin: self.http.origin().to_owned(),
-            vault: self.client.vault(),
-            app: self.app.clone(),
-            secret,
-            is_admin: admin,
-        })
     }
 
     pub fn vault(&self) -> VaultId {
@@ -316,7 +251,7 @@ impl Session {
         self.save(&Touched::Keys(BTreeSet::new()))
     }
 
-    fn save(&mut self, touched: &Touched) -> Result<(), Error> {
+    pub(crate) fn save(&mut self, touched: &Touched) -> Result<(), Error> {
         self.local.save(&self.client, touched)
     }
 
@@ -343,8 +278,25 @@ impl Session {
         self.exchange(seconds)
     }
 
-    fn exchange(&mut self, mut wait_s: u64) -> Result<Outcome, Error> {
+    fn exchange(&mut self, wait_s: u64) -> Result<Outcome, Error> {
         self.finish_creation()?;
+        let mut outcome = self.converge(wait_s)?;
+        while !matches!(outcome, Outcome::Removed | Outcome::Unknown)
+            && self.roster_rev > self.roster.revision
+        {
+            match self.fetch_roster() {
+                Ok(_) => break,
+                // Replaced just now.
+                Err(Error::Refused(failure)) if failure.code == Code::Closed => {
+                    outcome = self.converge(0)?;
+                }
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(outcome)
+    }
+
+    fn converge(&mut self, mut wait_s: u64) -> Result<Outcome, Error> {
         let mut compacted = false;
         loop {
             let time = self.http.time();
@@ -436,6 +388,7 @@ impl Session {
                 Code::ReadOnly => Reply::ReadOnly,
                 Code::UnknownVault => Reply::Unknown,
                 Code::VaultQuota => Reply::NoSpace,
+                Code::Closed => Reply::Closed(self.move_on(failure.note.as_deref())?),
                 _ => return Err(Error::Refused(failure)),
             },
             Err(other) => return Err(other),
@@ -471,34 +424,14 @@ impl Session {
         Ok(at_head && sent && settled)
     }
 
-    fn member(&mut self, method: &Method, rest: &str, body: &[u8]) -> Result<Vec<u8>, Error> {
-        let vault = self.client.vault();
-        self.http
-            .call(&self.keys, Role::Member, method, vault, rest, body)
-    }
-
-    fn context(&self, kind: Kind) -> Context {
-        Context {
-            vault: self.client.vault(),
-            // Counts replacements of the vault, which come with removing devices.
-            generation: 0,
-            kind,
-        }
-    }
-
-    fn seal(&self, kind: Kind, payload: &[u8]) -> Result<Vec<u8>, Error> {
-        let context = self.context(kind);
-        Ok(seal(
-            &self.data_key,
-            &context,
-            random(),
-            payload,
-            MAX_ENVELOPE,
-        )?)
-    }
-
-    fn open_sealed(&self, kind: Kind, envelope: &[u8]) -> Result<Vec<u8>, Error> {
-        Ok(open(&self.data_key, &self.context(kind), envelope)?.1)
+    pub(crate) fn member(
+        &mut self,
+        method: &Method,
+        rest: &str,
+        body: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        self.place
+            .call(&mut self.http, Role::Member, method, rest, body)
     }
 
     fn send(&mut self, request: &Request, wait_s: u64) -> Result<Reply, Error> {
@@ -543,7 +476,9 @@ impl Session {
         }
         // The operation ID and the stamps are final from here on, also for the next process.
         self.save(&Touched::Keys(BTreeSet::new()))?;
-        let envelope = self.seal(Kind::Batch(batch.op_id), &encode_changes(&batch.changes)?)?;
+        let envelope = self
+            .place
+            .seal(Kind::Batch(batch.op_id), &encode_changes(&batch.changes)?)?;
         let mut stored = batch.op_id.0.to_vec();
         stored.extend(&envelope);
         self.local.set("batch", &stored)?;
@@ -553,11 +488,12 @@ impl Session {
     fn changes(&mut self, answer: &[u8]) -> Result<Reply, Error> {
         let page = Page::decode(answer)?;
         self.tail = (page.tail_count, page.tail_bytes, page.snapshot_bytes);
+        self.roster_rev = page.roster_rev;
         let entries = page
             .entries
             .into_iter()
             .map(|entry| {
-                let payload = self.open_sealed(Kind::Batch(entry.op_id), &entry.batch)?;
+                let payload = self.place.open(Kind::Batch(entry.op_id), &entry.batch)?;
                 Ok(Entry {
                     cursor: entry.cursor,
                     batch: Batch {
@@ -582,9 +518,11 @@ impl Session {
     fn pin(&mut self, snapshot: SnapshotId) -> Result<Reply, Error> {
         let rest = format!("/snapshots/{}/pin", to_text(&snapshot.0));
         let answer = Snapshot::decode(&self.member(&Method::POST, &rest, &[])?)?;
-        let payload = self.open_sealed(Kind::Manifest(snapshot), &answer.manifest)?;
+        let payload = self
+            .place
+            .open(Kind::Manifest(snapshot), &answer.manifest)?;
         let manifest = Manifest::decode(&payload)?;
-        if manifest.app != self.app {
+        if manifest.app != self.identity.app {
             return Err(Error::Invalid(format!(
                 "the vault belongs to {}",
                 manifest.app
@@ -614,7 +552,9 @@ impl Session {
         }
         let rest = format!("/snapshots/{}/pages/data/{number}", to_text(&snapshot.0));
         let envelope = self.member(&Method::GET, &rest, &[])?;
-        let payload = self.open_sealed(Kind::Page(snapshot, PageKind::Data, number), &envelope)?;
+        let payload = self
+            .place
+            .open(Kind::Page(snapshot, PageKind::Data, number), &envelope)?;
         let changes = decode_changes(&payload)?;
         let digest = page_digest(&envelope);
         let mut digests = self.local.page_digests()?;
@@ -631,22 +571,6 @@ impl Session {
         Ok(Reply::Page { changes })
     }
 
-    fn manifest(
-        &self,
-        snapshot: SnapshotId,
-        through: Cursor,
-        digests: &[[u8; 32]],
-    ) -> Result<Vec<u8>, Error> {
-        let manifest = Manifest {
-            app: self.app.clone(),
-            through,
-            data_pages: digests.len() as u32,
-            index_pages: 0,
-            pages_root: pages_root(digests, &[]),
-        };
-        self.seal(Kind::Manifest(snapshot), &manifest.encode()?)
-    }
-
     fn publish(
         &mut self,
         previous: SnapshotId,
@@ -654,35 +578,14 @@ impl Session {
         through: Cursor,
         pages: &[Vec<Change>],
     ) -> Result<Reply, Error> {
-        let mut sealed = Vec::new();
-        for (n, page) in pages.iter().filter(|p| !p.is_empty()).enumerate() {
-            let kind = Kind::Page(snapshot, PageKind::Data, n as u32);
-            sealed.push(self.seal(kind, &encode_changes(page)?)?);
-        }
-        let digests: Vec<_> = sealed.iter().map(|p| page_digest(p)).collect();
-        let manifest = self.manifest(snapshot, through, &digests)?;
-        let bytes = sealed.iter().map(Vec::len).sum::<usize>() + manifest.len();
-        let upload = Upload {
-            snapshot,
-            previous,
+        let bytes = self.place.publish(
+            &mut self.http,
+            &self.identity.app,
+            (previous, snapshot),
             through,
-            bytes: bytes as u64,
-        };
-        self.member(&Method::POST, "/uploads", &upload.encode()?)?;
-        let id = to_text(&snapshot.0);
-        for (n, page) in sealed.iter().enumerate() {
-            let rest = format!("/uploads/{id}/pages/data/{n}");
-            self.member(&Method::PUT, &rest, page)?;
-        }
-        let commit = Commit {
-            data_pages: digests.len() as u32,
-            index_pages: 0,
-            pages_root: pages_root(&digests, &[]),
-            manifest,
-        };
-        let rest = format!("/uploads/{id}/commit");
-        self.member(&Method::POST, &rest, &commit.encode()?)?;
-        self.tail = (0, 0, bytes as u64);
+            pages,
+        )?;
+        self.tail = (0, 0, bytes);
         Ok(Reply::Published)
     }
 
@@ -690,21 +593,6 @@ impl Session {
 
     pub fn usage(&mut self) -> Result<Usage, Error> {
         Ok(Usage::decode(&self.member(&Method::GET, "/usage", &[])?)?)
-    }
-
-    /// Confirms after a restore that this vault is the right one, so that it takes writes again.
-    pub fn confirm(&mut self) -> Result<(), Error> {
-        let vault = self.client.vault();
-        self.http
-            .call(
-                &self.keys,
-                Role::Admin,
-                &Method::POST,
-                vault,
-                "/confirm",
-                &[],
-            )
-            .map(|_| ())
     }
 }
 

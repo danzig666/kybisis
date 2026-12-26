@@ -99,7 +99,7 @@ impl Reader {
     }
 }
 
-fn map(entries: Vec<(&str, Value)>) -> Result<Vec<u8>, Error> {
+pub(crate) fn map(entries: Vec<(&str, Value)>) -> Result<Vec<u8>, Error> {
     cbor::encode(&Value::Map(
         entries
             .into_iter()
@@ -182,6 +182,9 @@ pub struct Create {
     pub snapshot: SnapshotId,
     /// Sealed manifest of an empty snapshot.
     pub manifest: Vec<u8>,
+    /// The first device list, at revision 1. Empty for a successor, which gets its list when it
+    /// takes over.
+    pub roster: Vec<u8>,
     /// From a setup link. Not part of what makes two creations equal.
     pub authorization: Option<[u8; 16]>,
 }
@@ -194,6 +197,7 @@ impl Create {
             ("cursor", Value::bytes(self.cursor.0)),
             ("snapshot", Value::bytes(self.snapshot.0)),
             ("manifest", Value::bytes(self.manifest.clone())),
+            ("roster", Value::bytes(self.roster.clone())),
         ];
         entries.extend(
             self.authorization
@@ -210,6 +214,7 @@ impl Create {
             cursor: Cursor(r.fixed("cursor")?),
             snapshot: SnapshotId(r.fixed("snapshot")?),
             manifest: r.bytes("manifest")?,
+            roster: r.bytes("roster")?,
             authorization: r
                 .optional("authorization")
                 .map(|v| v.as_fixed())
@@ -266,6 +271,8 @@ pub struct Page {
     pub head: Cursor,
     pub snapshot: SnapshotId,
     pub read_only: bool,
+    /// Tells a device to fetch the device list again.
+    pub roster_rev: u64,
     /// The appended operation, new or repeated.
     pub receipt: Option<OpId>,
     /// Size of the log since the active snapshot, for deciding when to compact.
@@ -293,6 +300,7 @@ impl Page {
             ("head", Value::bytes(self.head.0)),
             ("snapshot", Value::bytes(self.snapshot.0)),
             ("read_only", Value::Bool(self.read_only)),
+            ("roster_rev", Value::uint(self.roster_rev)?),
             ("tail_count", Value::uint(self.tail_count)?),
             ("tail_bytes", decimal(self.tail_bytes)),
             ("snapshot_bytes", decimal(self.snapshot_bytes)),
@@ -326,6 +334,7 @@ impl Page {
                 .optional("receipt")
                 .map(|v| v.as_fixed().map(OpId))
                 .transpose()?,
+            roster_rev: r.uint("roster_rev")?,
             tail_count: r.uint("tail_count")?,
             tail_bytes: r.decimal("tail_bytes")?,
             snapshot_bytes: r.decimal("snapshot_bytes")?,
@@ -567,6 +576,8 @@ codes! {
     Conflict "conflict" 409;
     CompactionRequired "compaction_required" 409;
     OperationReused "operation_reused" 409;
+    /// The vault was replaced. The signed note says by what, and for whom.
+    Closed "closed" 410;
     TooLarge "too_large" 413;
     ReadOnly "read_only" 423;
     Busy "busy" 503;
@@ -584,6 +595,8 @@ pub struct Failure {
     pub snapshot: Option<SnapshotId>,
     /// Bytes needed and allowed, with `vault_quota`.
     pub space: Option<(u64, u64)>,
+    /// The transition, with `closed`: body and signature.
+    pub note: Option<Box<(Vec<u8>, [u8; 64])>>,
 }
 
 impl From<Code> for Failure {
@@ -592,6 +605,7 @@ impl From<Code> for Failure {
             code,
             snapshot: None,
             space: None,
+            note: None,
         }
     }
 }
@@ -603,6 +617,10 @@ impl Failure {
         if let Some((needed, limit)) = self.space {
             entries.push(("needed_bytes", decimal(needed)));
             entries.push(("limit_bytes", decimal(limit)));
+        }
+        if let Some(note) = &self.note {
+            let pair = vec![Value::bytes(note.0.clone()), Value::bytes(note.1)];
+            entries.push(("note", Value::Array(pair)));
         }
         map(entries).expect("only text and bytes")
     }
@@ -624,6 +642,15 @@ impl Failure {
                 (Ok(needed), Ok(limit)) => Some((needed, limit)),
                 _ => None,
             },
+            note: match r.optional("note") {
+                Some(note) => match note.as_array()? {
+                    [Value::Bytes(body), signature] => {
+                        Some(Box::new((body.clone(), signature.as_fixed()?)))
+                    }
+                    _ => return Err(Error::Shape("a note has two parts")),
+                },
+                None => None,
+            },
         })
     }
 }
@@ -642,6 +669,7 @@ mod tests {
             cursor,
             snapshot,
             manifest: vec![5; 300],
+            roster: vec![1],
             authorization: Some([6; 16]),
         };
         assert_eq!(Create::decode(&create.encode().unwrap()), Ok(create));
@@ -663,6 +691,7 @@ mod tests {
             head: cursor,
             snapshot,
             read_only: true,
+            roster_rev: 4,
             receipt: Some(OpId([9; 16])),
             tail_count: 3,
             tail_bytes: u64::MAX,
@@ -672,7 +701,7 @@ mod tests {
         let full = Failure {
             code: Code::FullRequired,
             snapshot: Some(snapshot),
-            space: None,
+            ..Code::FullRequired.into()
         };
         assert_eq!(Failure::decode(&full.encode()), Ok(full));
         let quota = Failure {
@@ -680,6 +709,11 @@ mod tests {
             ..Code::VaultQuota.into()
         };
         assert_eq!(Failure::decode(&quota.encode()), Ok(quota));
+        let closed = Failure {
+            note: Some(Box::new((vec![1, 2, 3], [4; 64]))),
+            ..Code::Closed.into()
+        };
+        assert_eq!(Failure::decode(&closed.encode()), Ok(closed));
     }
 
     #[test]

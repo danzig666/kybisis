@@ -5,6 +5,10 @@
 //! deterministic simulator in `sim/`.
 
 pub mod cbor;
+#[cfg(feature = "sign")]
+pub mod control;
+#[cfg(feature = "content")]
+pub mod delivery;
 #[cfg(feature = "content")]
 pub mod envelope;
 pub mod hlc;
@@ -15,6 +19,8 @@ pub mod pages;
 pub mod quota;
 pub mod record;
 pub mod replica;
+#[cfg(feature = "content")]
+pub mod roster;
 #[cfg(feature = "sign")]
 pub mod sign;
 pub mod sync;
