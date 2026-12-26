@@ -260,6 +260,12 @@ in its own outbox and nothing else from there. It keeps every deletion marker, s
 along as after any other replacement. This only happens if the content gets smaller, and once for the
 same situation, because it sends everything again.
 
+**Not specified: discarding old deletion markers.** They are kept for good. A replacement that simply leaves them out
+does not work: the other devices compare the copy with what they had confirmed, and put every missing marker back. It
+needs a mark in the replacement's signed note that tells devices to give up what the copy lacks, a rule for edits that were made
+before and not sent yet, and one for a service that is restored to a time before it. Until then, a new vault without
+old markers comes from leaving the vault and connecting again (section 14).
+
 ## 8. Generation changes
 
 *Modelled and tested. The fixtures are in [`control.json`](fixtures/control.json).*
@@ -581,7 +587,6 @@ gets them is the **reader**. Which of them has a vault does not matter for the e
 | Someone who saw the code | Can take the reader's place at the relay. The real reader then cannot join, or gets no valid answer, and shows no value to compare. The user must not confirm on the display. |
 | Someone who made the user scan another code | Can talk to both devices. The two values differ, except with a chance of one in a million for each attempt. |
 | Someone with control over one of the two devices | Everything. |
-
 | Someone who guesses the digits, also the relay | Has one attempt for each invitation, and is right once in 100,000. The two values still differ. |
 | Someone who tries locators | Can take the reader's place, so that the user needs a new code. |
 

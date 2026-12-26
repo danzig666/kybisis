@@ -189,6 +189,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci
+      - run: node tools/docs.mjs
       - run: npm run check -w js
       - run: npm run check -w extension
       - run: npm run build -w extension

@@ -270,6 +270,63 @@ fn sixteen_mebibytes_arrive_over_a_connection_that_keeps_failing() {
     assert!(failures >= 4, "only {failures} interruptions");
 }
 
+/// Q05: far more than anybody needs. Takes minutes and much memory, so it runs only when asked:
+/// `cargo test --release -p kybisis-server --test end_to_end -- --ignored --nocapture large`.
+/// `KYBISIS_MIB` sets the size.
+#[test]
+#[ignore = "takes minutes"]
+fn a_large_vault_arrives_whole() {
+    let mib: usize = std::env::var("KYBISIS_MIB").map_or(256, |n| n.parse().unwrap());
+    let port = free_port();
+    let proxy = Proxy::new(port);
+    let server = Server::with(port, proxy.origin.clone(), "");
+    let config = std::fs::read_to_string(server.path("kybisis.toml")).unwrap();
+    let config = config.replace("[storage]\n", "[storage]\nstaging_pool_mib = 4096\n");
+    std::fs::write(server.path("kybisis.toml"), config).unwrap();
+    server.command(&["reload"]).unwrap();
+    let mut a = server.create("a.db");
+    server.quota(&a, "4096");
+    let begun = Instant::now();
+    let mut count = 0;
+    // The log takes 1,024 changes, so a device compacts now and then.
+    for part in 0..mib.div_ceil(16) {
+        count += fill(&mut a, part * 1_000_000, 16 * MIB);
+        assert_eq!(a.sync().unwrap(), Outcome::Current);
+    }
+    a.compact().unwrap();
+    println!(
+        "{count} records, {mib} MiB written in {:.0?}",
+        begun.elapsed()
+    );
+
+    let path = server.path("b.db");
+    drop(server.join("b.db", &mut a));
+    let begun = Instant::now();
+    // The connection breaks once in each quarter.
+    let mut failures = 0;
+    loop {
+        proxy.allow((mib * MIB / 4) as i64);
+        let mut b = Session::open(&path).unwrap();
+        match b.sync() {
+            Ok(outcome) => {
+                assert_eq!(outcome, Outcome::Current);
+                println!("read in {:.0?}, {failures} interruptions", begun.elapsed());
+                assert_eq!(b.list("blobs").len(), count);
+                assert_eq!(b.list("blobs"), a.list("blobs"));
+                break;
+            }
+            Err(Error::Offline(_)) => failures += 1,
+            Err(other) => panic!("{other}"),
+        }
+        assert!(failures < 10, "it makes no progress");
+    }
+    assert!(failures >= 3, "only {failures} interruptions");
+    if let Some(peak) = server.peak_memory() {
+        println!("the server used at most {} MiB", peak / MIB);
+        assert!(peak < 512 * MIB, "{peak} bytes");
+    }
+}
+
 #[test]
 fn an_answer_that_gets_lost_does_not_repeat_the_edit() {
     let port = free_port();

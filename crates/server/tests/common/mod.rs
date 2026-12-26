@@ -100,6 +100,14 @@ impl Server {
         }
     }
 
+    /// The most memory it has used, where the system says so.
+    pub fn peak_memory(&self) -> Option<usize> {
+        let id = self.child.as_ref()?.id();
+        let status = std::fs::read_to_string(format!("/proc/{id}/status")).ok()?;
+        let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+        Some(line.split_whitespace().nth(1)?.parse::<usize>().ok()? * 1024)
+    }
+
     pub fn command(&self, args: &[&str]) -> Result<String, String> {
         let output = Command::new(PROGRAM)
             .args(args)

@@ -26,7 +26,7 @@ Android and iOS apps, desktop programs, command line tools and TV apps. See
 | [`prototypes/connect`](prototypes/connect) | Clickable mock-up of connecting two devices |
 | [`prototypes/probe`](prototypes/probe), [`tools/probe`](tools/probe) | Checks whether an engine or device can run a client |
 | [`tools/load`](tools/load) | Loads the server and [reports what it measured](docs/load.md) |
-| [`docs`](docs) | [Using it in a web app](docs/apps.md), [in a native app](docs/native.md), [plan](docs/implementation-plan.md), [review of the plan](docs/plan-review.md), [status](docs/status.md), [dependencies](docs/dependencies.md), [platforms](docs/platforms.md) |
+| [`docs`](docs) | [Using it in a web app](docs/apps.md), [in a native app](docs/native.md), [plan](docs/implementation-plan.md), [review of the plan](docs/plan-review.md), [for reviewers](docs/review.md), [tests](docs/tests.md), [status](docs/status.md), [dependencies](docs/dependencies.md), [platforms](docs/platforms.md) |
 
 ## Build and test
 

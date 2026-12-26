@@ -203,6 +203,42 @@ kybisis-client move "https://new.example.org/c#setup=..."
   asks for permission to use the new address, and a userscript needs a `@connect` line for it.
 - The old server knows where the vault went, and keeps the backups it made.
 
+## When something is wrong
+
+Start with `sudo kybisis status` and `journalctl -u kybisis`. Devices keep all their edits while the server is away
+or refuses them, and send them later. There is no hurry that would justify deleting something.
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `certificate  failed, next try in …` | Let's Encrypt cannot reach this machine on port 443, or the DNS name points elsewhere | Correct that. It tries again by itself. An existing certificate is used until it expires |
+| `free on disk` is below `disk_reserve_mib` | The server takes no new changes. Reading, compacting and removing devices go on until half of that | Make space. The daily copies are in `data_dir/backups`, and each is as large as the database |
+| `allowance refusals` grows | A vault is full | `quota show` says which. Raise its allowance, or let its user delete something |
+| `awaiting confirmation` is not 0 | Vaults that wait since a restore | One of their administrators has to confirm, in the app or with `kybisis-client confirm` |
+| `longest queue of writes` is in the thousands | The disk is slow, or something else uses it | Look at what else runs on it |
+| `the daily backup failed` in the log | Mostly no space for another copy | Make space, then run `kybisis backup` once |
+| `the writer failed; stopping` in the log | An error in the program. systemd starts it again, and nothing that was acknowledged is lost | Report it with the lines before it |
+| `the database has layout …` in the log | The program is older than the one that used the database before | Install the newer one again |
+| The machine is gone | | Install with the same domain on another one, [restore](#backup-and-restore), change the DNS entry |
+| A user has lost every device | | The recovery sheet or an exported file. The operator cannot open a vault |
+| Someone else had access to the machine | They could read which vaults there are, how large, when and from which addresses they are used. Not what is in them. They could also hold changes back | Set up a new machine from a backup. The keys to the content were never on the old one |
+
+**Updating.** Run `install` of the new version. It keeps the configuration. A new version can change
+the layout of the database, and then the old one does not open it any more. So make a backup first.
+
+## How much it can take
+
+[Measured numbers](load.md) are from a small machine that also ran the load. Two limits do not depend on the machine:
+
+- The server remembers the signature of each request for a minute, so that nobody can send a request twice. There is
+  room for about 1,000,000 of them, and 8,192 for each vault. That is about 15,000 signed requests in each second, and 136 for one vault.
+  Whoever sends more is told to come back later.
+- One thread writes to the database, and each group of changes waits for the disk once. A slow disk
+  makes writes slow, and `kybisis status` shows it as a long queue. With a million vaults, `status` itself takes
+  half a minute or more if the system has nothing of the database in memory, because it adds up all vaults.
+
+A device that waits for news keeps a connection open. `max_connections` is 4,096 at first, so more devices than that need a
+higher number. `kybisis install` lets the service open 65,536 files, and each connection is one.
+
 ## Not there yet
 
 Limits per address for anything but connecting, removing a vault, and giving a server another address. A vault can [move](#moving-to-another-server) instead.
