@@ -92,6 +92,98 @@ fn an_edit_that_is_refused_leaves_nothing_behind() {
 }
 
 #[test]
+fn q10_a_device_without_space_for_a_new_copy_keeps_what_it_has() {
+    let mut server = Server::new();
+    let mut a = server.create("a.db");
+    server.quota(&a, "8");
+    a.put("notes", "1", field(Value::text("before"))).unwrap();
+    a.sync().unwrap();
+    let mut b = server.join("b.db", &mut a);
+    b.sync().unwrap();
+    b.put("notes", "2", field(Value::text("written offline")))
+        .unwrap();
+    drop(b);
+
+    // What `b` missed is only in a new copy, and its disk has space for two pages of it.
+    let count = fill(&mut a, 0, 2 * MIB);
+    // The server keeps all changes since then for `b`, until the time for its first copy is over.
+    server.kill();
+    let db = rusqlite::Connection::open(server.path("data").join("cell-0.db")).unwrap();
+    db.execute_batch("UPDATE images SET expires_at = 0")
+        .unwrap();
+    db.close().unwrap();
+    server.start();
+    a.put("notes", "1", field(Value::text("after"))).unwrap();
+    a.sync().unwrap();
+    assert!(a.compact().unwrap());
+    let change = |sql: &str| {
+        let db = rusqlite::Connection::open(server.path("b.db")).unwrap();
+        db.execute_batch(sql).unwrap();
+        db.close().unwrap();
+    };
+    change(
+        "CREATE TRIGGER full BEFORE UPDATE ON pages
+         WHEN (SELECT count(*) FROM pages WHERE digest IS NOT NULL) >= 2
+         BEGIN SELECT RAISE(ABORT, 'no space'); END",
+    );
+    for _ in 0..2 {
+        let mut b = Session::open(&server.path("b.db")).unwrap();
+        let error = b.sync().unwrap_err();
+        assert!(matches!(error, Error::Local(_)), "{error}");
+        assert_eq!(text(&b, "1").unwrap(), "before");
+        assert_eq!(text(&b, "2").unwrap(), "written offline");
+        assert_eq!((b.list("blobs").len(), b.waiting()), (0, 1));
+    }
+
+    change("DROP TRIGGER full");
+    let mut b = Session::open(&server.path("b.db")).unwrap();
+    assert_eq!(b.sync().unwrap(), Outcome::Current);
+    assert_eq!(text(&b, "1").unwrap(), "after");
+    assert_eq!((b.list("blobs").len(), b.waiting()), (count, 0));
+    a.sync().unwrap();
+    assert_eq!(text(&a, "2").unwrap(), "written offline");
+}
+
+#[test]
+fn a01_two_apps_of_one_device_do_not_depend_on_each_other() {
+    let server = Server::new();
+    let create = |file: &str, app: &str| {
+        let link = server.command(&["link"]).unwrap();
+        let link = link.lines().next().unwrap();
+        Session::create(&dial(), &server.path(file), link, app, "television").unwrap()
+    };
+    let mut films = create("films.db", "org.example.films");
+    let mut music = create("music.db", "org.example.music");
+    films
+        .put("notes", "1", field(Value::text("a film")))
+        .unwrap();
+    music
+        .put("notes", "1", field(Value::text("a song")))
+        .unwrap();
+    films.sync().unwrap();
+    music.sync().unwrap();
+    assert_ne!(films.vault(), music.vault());
+    server.quota(&films, "4");
+    assert_eq!(films.usage().unwrap().limit_bytes, 4 * MIB as u64);
+    assert_eq!(music.usage().unwrap().limit_bytes, MIB as u64);
+
+    // The system deletes the files of an app that is removed.
+    drop(films);
+    for file in ["films.db", "films.db-wal", "films.db-shm"] {
+        let _ = std::fs::remove_file(server.path(file));
+    }
+    music
+        .put("notes", "2", field(Value::text("another song")))
+        .unwrap();
+    assert_eq!(music.sync().unwrap(), Outcome::Current);
+    drop(music);
+    let mut music = Session::open(&server.path("music.db")).unwrap();
+    assert_eq!(music.sync().unwrap(), Outcome::Current);
+    assert_eq!(text(&music, "1").unwrap(), "a song");
+    assert_eq!(text(&music, "2").unwrap(), "another song");
+}
+
+#[test]
 fn a_vault_grows_past_its_allowance_while_devices_are_connected() {
     let server = Server::new();
     let mut a = server.create("a.db");

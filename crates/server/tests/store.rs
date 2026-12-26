@@ -507,6 +507,42 @@ fn the_audit_notices_wrong_totals() {
 }
 
 #[test]
+fn an_upgrade_that_fails_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cell.db");
+    let db = open(&path);
+    // The second table of the new layout cannot be made.
+    db.execute_batch(
+        "DROP TABLE moves; DROP TABLE arrivals; PRAGMA user_version = 2;
+         CREATE VIEW arrivals AS SELECT 1",
+    )
+    .unwrap();
+    let layout = |db: &Connection| -> (i64, Vec<String>) {
+        let version = db.query_row("PRAGMA user_version", [], |r| r.get(0));
+        let mut names = db
+            .prepare("SELECT name FROM sqlite_schema ORDER BY name")
+            .unwrap();
+        let names = names.query_map([], |r| r.get(0)).unwrap();
+        (version.unwrap(), names.collect::<Result<_, _>>().unwrap())
+    };
+    let before = layout(&db);
+    drop(db);
+    let identity = Identity {
+        cell: 1,
+        service: [0; 16],
+        restore_id: 0,
+    };
+    store::open_writer(&path, identity).unwrap_err();
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(layout(&db), before);
+
+    // Without the obstacle it works.
+    db.execute_batch("DROP VIEW arrivals").unwrap();
+    drop(db);
+    assert!(store::audit(&open(&path)).unwrap().is_empty());
+}
+
+#[test]
 fn a_newer_database_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("cell.db");
