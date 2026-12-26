@@ -23,6 +23,10 @@ there is one form. A reader accepts three to five for the locator, so a relay ca
 code and the digits belong to the same invitation. *Not built:* two devices without a vault that create one
 while they connect. One of them has to create it first.
 
+**Open, for the SDK in 0.4:** whether a device asks for digits only when the user wants them. The command line
+always does. Four digits are easy to guess, so a stranger can take the reader's place and make the user show
+a new code. With the QR code alone nobody could. The stranger learns nothing either way.
+
 ### 2. Stamps from the future must be held, not clamped
 
 Test M02 allows "clamped/quarantined". Clamping rewrites a stamp using the receiver's own clock, so

@@ -167,18 +167,28 @@ function channel(keys: Keys, proof: Bytes) {
   return lines((context, length) => hkdf(sha256, keys.key, undefined, context, length));
 }
 
+/** Someone who guesses gets one attempt, so no step can be repeated with the same digits. */
+function once<A, R>(step: (input: A) => R): (input: A) => R {
+  let used = false;
+  return (input) => {
+    if (used) throw new Error("these digits have been used; show new ones");
+    used = true;
+    return step(input);
+  };
+}
+
 /** The reader's side for someone who types. Each step takes the display's next message. */
 export function digitReader(shown: string, random: Bytes, nonce: Bytes, own: Introduction) {
   const { point, finish } = typed("a", shown, random);
   return {
     point,
-    prove(theirs: Bytes) {
+    prove: once((theirs: Bytes) => {
       const keys = finish(theirs);
       return {
         proof: keys.proof,
-        introduce: (proof: Bytes) => introduce(channel(keys, proof), new Uint8Array(0), nonce, own),
+        introduce: once((proof: Bytes) => introduce(channel(keys, proof), new Uint8Array(0), nonce, own)),
       };
-    },
+    }),
   };
 }
 
@@ -186,16 +196,16 @@ export function digitReader(shown: string, random: Bytes, nonce: Bytes, own: Int
 export function digitDisplay(shown: string, random: Bytes, nonce: Bytes, own: Introduction) {
   const { point, finish } = typed("b", shown, random);
   return {
-    answer(theirs: Bytes) {
+    answer: once((theirs: Bytes) => {
       const keys = finish(theirs);
       return {
         point,
-        check(proof: Bytes) {
+        check: once((proof: Bytes) => {
           const open = channel(keys, proof);
-          return { proof: keys.proof, answer: (hello: Bytes) => respond(open, hello, 0, nonce, own) };
-        },
+          return { proof: keys.proof, answer: once((hello: Bytes) => respond(open, hello, 0, nonce, own)) };
+        }),
       };
-    },
+    }),
   };
 }
 

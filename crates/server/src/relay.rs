@@ -181,10 +181,15 @@ impl Relay {
         let mut state = self.state();
         let id = match place {
             Place::Code(join) => state.joins.get(join),
-            Place::Locator(digits) if digits.len() == 4 => digits
-                .parse()
-                .ok()
-                .and_then(|n: u32| state.locators.get(&n)),
+            // Parsing alone would also take a plus sign.
+            Place::Locator(digits)
+                if digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                digits
+                    .parse()
+                    .ok()
+                    .and_then(|n: u32| state.locators.get(&n))
+            }
             Place::Locator(_) => None,
         };
         let id = *id.ok_or(Code::NotFound)?;
@@ -397,6 +402,10 @@ mod tests {
         relay.end(session, Side::Display, id, now).unwrap();
         assert_eq!(join(&locator, [4; 16]), Err(Code::NotFound));
         assert_eq!(relay.state().locators.len(), 1999);
+        // A number written in another way is not a locator. 0123 and the like are in use here.
+        let used = seen.iter().find(|l| l.starts_with('0') && **l != locator);
+        let signed = format!("+{}", &used.unwrap()[1..]);
+        assert_eq!(join(&signed, [4; 16]), Err(Code::NotFound));
         // Without asking for one there is none.
         assert_eq!(
             relay.open([9; 16], [9; 16], false, [9; 16], now).unwrap().1,

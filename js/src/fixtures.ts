@@ -296,17 +296,17 @@ function exchange(f: any, equal: Equal) {
 
   const d = f.digits;
   const nonces = [fromHex(f.reader_nonce), fromHex(f.display_nonce)] as const;
-  const types = connect.digitReader(d.shown, fromHex(d.reader_random), nonces[0], laptop);
-  const shows = connect.digitDisplay(d.shown, fromHex(d.display_random), nonces[1], tv);
+  const typing = (digits: string) => connect.digitReader(digits, fromHex(d.reader_random), nonces[0], laptop);
+  const showing = () => connect.digitDisplay(d.shown, fromHex(d.display_random), nonces[1], tv);
+  const [types, shows] = [typing(d.shown), showing()];
   equal("reader's point", toHex(types.point), d.from_reader[0]);
   const doubting = shows.answer(types.point);
   equal("display's point", toHex(doubting.point), d.from_display[0]);
   const proving = types.prove(doubting.point);
   equal("reader's proof", toHex(proving.proof), d.from_reader[1]);
-  equal("a wrong proof", throws(() => doubting.check(doubting.point.slice(0, 32))), true);
+  equal("a second reader", throws(() => shows.answer(types.point)), true);
   const proved = doubting.check(proving.proof);
   equal("display's proof", toHex(proved.proof), d.from_display[1]);
-  equal("a proof sent back", throws(() => proving.introduce(proving.proof)), true);
   const second = proving.introduce(proved.proof);
   equal("typed hello", toHex(second.hello), d.from_reader[2]);
   const responded = proved.answer(second.hello);
@@ -315,9 +315,12 @@ function exchange(f: any, equal: Equal) {
   equal("typed open", toHex(met.open), d.from_reader[3]);
   equal("typed values", `${met.meeting.value}, ${responded.meet(met.open).value}`, `${d.value}, ${d.value}`);
   const other = d.shown.replace(/.$/, (last: string) => (last === "0" ? "1" : "0"));
-  const slip = connect.digitReader(other, fromHex(d.reader_random), nonces[0], laptop);
-  const doubts = shows.answer(slip.point);
+  const slip = typing(other);
+  const doubts = showing().answer(slip.point);
   equal("wrong digits", throws(() => doubts.check(slip.prove(doubts.point).proof)), true);
+  equal("a second proof", throws(() => doubts.check(proving.proof)), true);
+  const echoed = typing(d.shown).prove(doubting.point);
+  equal("a proof sent back", throws(() => echoed.introduce(echoed.proof)), true);
   equal("locator", connect.parseDigits(d.shown)?.locator, d.locator);
   equal("not digits", connect.parseDigits("123-456-78a") ?? connect.parseDigits("12-12345"), undefined);
   equal("typed join request", map({ join: d.locator, token }), d.join_request);
