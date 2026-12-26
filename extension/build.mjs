@@ -19,9 +19,11 @@ const manifest = (browser) => ({
   version: "0.1.0",
   action: { default_popup: "popup.html", default_title: "__MSG_name__" },
   options_ui: { page: "page.html", open_in_tab: true },
-  permissions: ["activeTab", "alarms", "storage"],
-  // Nobody can click on the browser's question in a test.
-  ...(isTest ? { host_permissions: ["http://127.0.0.1/*"] } : { optional_host_permissions: servers }),
+  // Nobody can click on the browser's questions in a test.
+  permissions: ["activeTab", "alarms", "storage", ...(isTest ? ["bookmarks"] : [])],
+  ...(isTest
+    ? { host_permissions: ["http://127.0.0.1/*"] }
+    : { optional_host_permissions: servers, optional_permissions: ["bookmarks"] }),
   content_security_policy: {
     extension_pages:
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
@@ -54,6 +56,8 @@ for (const browser of ["chrome", "firefox"]) {
       // Minutes. Browsers do not keep to less than half a minute outside of tests.
       LOOK_EVERY: isTest ? "0.05" : "5",
       RETRY_AFTER: isTest ? "0.03" : "1",
+      // Seconds.
+      QUIET_FOR: isTest ? "0.1" : "2",
     },
   });
   cpSync(here("pages"), out, { recursive: true });
