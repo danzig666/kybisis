@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use http::{Request, Response};
 use kybisis_client::{
-    App, Batch, Connecting, DeviceInfo, Difference, Error, Item, Items, Options, Point, Reason,
-    State, Step, Transport, Trouble, Value, Why,
+    App, Batch, Connecting, DeviceInfo, Difference, Error, Item, Items, Moved, Options, Point,
+    Reason, State, Step, Transport, Trouble, Value, Why,
 };
 use kybisis_core::cbor;
 
@@ -547,6 +547,7 @@ fn state(state: State) -> i32 {
         State::Removed => 8,
         State::Storage => 9,
         State::Failing => 10,
+        State::Moving => 11,
     }
 }
 
@@ -1351,6 +1352,49 @@ pub unsafe extern "C" fn kyb_remove_device(app: *const KybApp, key: *const [u8; 
 pub unsafe extern "C" fn kyb_confirm_restored(app: *const KybApp) -> i32 {
     // SAFETY: The rules of the header.
     unsafe { call(app, App::confirm_restored) }
+}
+
+/// Runs something that ends with the vault at one service or the other.
+unsafe fn moving(
+    app: *const KybApp,
+    has_moved: *mut bool,
+    run: impl FnOnce(&App) -> Result<Moved, Error>,
+) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let moved = run(&unsafe { see(app) }?.app)?;
+        // SAFETY: The rules of the header.
+        unsafe { put(has_moved, moved == Moved::There) };
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_move_to(
+    app: *const KybApp,
+    link: KybText,
+    has_moved: *mut bool,
+) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let (app, link) = unsafe { (see(app)?, text(link)?) };
+        let moved = app.app.move_to(link)?;
+        // SAFETY: The rules of the header.
+        unsafe { put(has_moved, moved == Moved::There) };
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_resume_move(app: *const KybApp, has_moved: *mut bool) -> i32 {
+    // SAFETY: The rules of the header.
+    unsafe { moving(app, has_moved, App::resume_move) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_cancel_move(app: *const KybApp, has_moved: *mut bool) -> i32 {
+    // SAFETY: The rules of the header.
+    unsafe { moving(app, has_moved, App::cancel_move) }
 }
 
 #[unsafe(no_mangle)]

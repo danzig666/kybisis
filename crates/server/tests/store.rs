@@ -692,6 +692,7 @@ mod replacing {
             admin_pub: key(n).verifying_key().to_bytes(),
             member_pub: [n + 100; 32],
             grants: BTreeMap::new(),
+            origin: None,
         };
         Note::new(&key(source), &transition).unwrap()
     }
@@ -930,5 +931,317 @@ mod replacing {
         assert_eq!(store::vaults(&bench.db).unwrap(), [vault_id(4)]);
         assert_eq!(store::roster(&bench.db, vault_id(4)).unwrap().revision, 8);
         bench.clean();
+    }
+}
+
+// Moving a vault between two services (plan, section 17: X02) ------------------------------------
+
+mod moving {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    use kybisis_core::control::{Activate, Departure, Note, Transition};
+    use kybisis_core::moving::Destination;
+    use kybisis_core::sign::SigningKey;
+
+    fn key(n: u8) -> SigningKey {
+        SigningKey::from_bytes(&[n; 32])
+    }
+
+    fn create(n: u8) -> (VaultId, Create) {
+        let (id, create) = creation(n);
+        let create = Create {
+            admin_pub: key(n).verifying_key().to_bytes(),
+            roster: Vec::new(),
+            ..create
+        };
+        (id, create)
+    }
+
+    fn announce(bench: &Bench, n: u8, now: u64) -> Result<VaultId, StoreError> {
+        let (id, create) = create(n);
+        store::announce(&bench.db, &LIMITS, id, &create, now).map(|()| id)
+    }
+
+    /// Two services. The first one has vault 1, the second one waits for vault 2.
+    fn start() -> (Bench, VaultId, Bench, VaultId) {
+        let (from, to) = (Bench::new(), Bench::new());
+        let (one, create) = create(1);
+        let create = Create {
+            roster: vec![1; 10],
+            ..create
+        };
+        store::authorize(&from.db, [1; 16], 10).unwrap();
+        store::create(&from.db, &LIMITS, one, &create, 0).unwrap();
+        store::authorize(&to.db, [2; 16], 10).unwrap();
+        (from, one, Bench { next: 50, ..to }, announce_first())
+    }
+
+    fn announce_first() -> VaultId {
+        create(2).0
+    }
+
+    fn departure(from: &Bench, one: VaultId, two: VaultId, attempt: SnapshotId) -> Departure {
+        let page = from.page(one);
+        let transition = Transition {
+            source: one,
+            successor: two,
+            generation: 0,
+            op_id: OpId(attempt.0),
+            admin_pub: key(2).verifying_key().to_bytes(),
+            member_pub: [102; 32],
+            grants: BTreeMap::new(),
+            origin: Some("https://other.example".to_owned()),
+        };
+        Departure {
+            position: Some((page.head, page.roster_rev)),
+            note: Note::new(&key(1), &transition).unwrap(),
+            roster: vec![7; 20],
+        }
+    }
+
+    fn activation(snapshot: SnapshotId) -> Activate {
+        Activate {
+            snapshot,
+            roster: vec![7; 20],
+        }
+    }
+
+    #[test]
+    fn x02_a_vault_moves_and_every_request_can_be_repeated() {
+        let (mut from, one, mut to, two) = start();
+        from.append(one, 100).unwrap();
+        announce(&to, 2, 0).unwrap();
+        announce(&to, 2, 5).unwrap();
+        assert!(store::vaults(&to.db).unwrap().is_empty(), "it is not open");
+        assert_eq!(code(to.append(two, 10)), Code::Conflict);
+        let attempt = to.compact(two, 500).unwrap();
+        assert_eq!(
+            store::arrival(&to.db, two).unwrap(),
+            Destination::Waiting(attempt)
+        );
+
+        // Something was written while the content was copied.
+        let late = departure(&from, one, two, attempt);
+        from.append(one, 10).unwrap();
+        assert_eq!(code(store::depart(&from.db, one, &late)), Code::Conflict);
+
+        let leave = departure(&from, one, two, attempt);
+        for _ in 0..2 {
+            store::depart(&from.db, one, &leave).unwrap();
+        }
+        let page = from.page(one);
+        assert!(page.read_only && page.moving);
+        assert_eq!(code(from.append(one, 10)), Code::ReadOnly);
+        assert_eq!(code(from.compact(one, 10)), Code::ReadOnly);
+        let shown = store::departing(&from.db, one).unwrap();
+        assert_eq!(shown.note, leave.note);
+        assert_eq!(shown.roster, leave.roster);
+        // Members hear nothing about where it goes before it takes writes there.
+        assert!(store::transition(&from.db, one).unwrap().is_none());
+
+        for _ in 0..2 {
+            store::activate(&to.db, two, &activation(attempt)).unwrap();
+        }
+        assert_eq!(
+            store::arrival(&to.db, two).unwrap(),
+            Destination::Active(attempt)
+        );
+        assert_eq!(code(store::withdraw(&to.db, two)), Code::Conflict);
+        to.append(two, 10).unwrap();
+        // Also after the devices made another snapshot.
+        to.compact(two, 300).unwrap();
+        store::activate(&to.db, two, &activation(attempt)).unwrap();
+
+        for _ in 0..2 {
+            let note = store::finish(&from.db, one, attempt, None).unwrap();
+            assert_eq!(note, leave.note);
+        }
+        let Err(StoreError::Refused(failure)) = store::read(&from.db, &LIMITS, one, None) else {
+            panic!("closed");
+        };
+        assert_eq!(failure.code, Code::Closed);
+        assert_eq!(failure.note.unwrap().0, leave.note.body);
+        assert_eq!(code(store::stay(&from.db, one, attempt)), Code::Closed);
+        assert_eq!(store::transitions(&from.db).unwrap(), [leave.note]);
+        for bench in [from, to] {
+            while store::sweep(&bench.db, 1).unwrap() {}
+            bench.clean();
+        }
+    }
+
+    #[test]
+    fn a_vault_that_was_given_up_never_comes_back() {
+        let (from, one, mut to, two) = start();
+        announce(&to, 2, 0).unwrap();
+        let attempt = to.compact(two, 500).unwrap();
+        store::depart(&from.db, one, &departure(&from, one, two, attempt)).unwrap();
+        for _ in 0..2 {
+            store::withdraw(&to.db, two).unwrap();
+        }
+        store::authorize(&to.db, [2; 16], 10).unwrap();
+        for _ in 0..2 {
+            assert_eq!(store::arrival(&to.db, two).unwrap(), Destination::Absent);
+            assert_eq!(code(announce(&to, 2, 0)), Code::Conflict);
+            let (_, again) = create(2);
+            assert_eq!(
+                code(store::create(&to.db, &LIMITS, two, &again, 0)),
+                Code::Conflict
+            );
+            assert_eq!(
+                code(store::activate(&to.db, two, &activation(attempt))),
+                Code::Conflict
+            );
+            // Its remains are gone after this.
+            while store::sweep(&to.db, 1).unwrap() {}
+        }
+        let other = SnapshotId([99; 16]);
+        assert_eq!(code(store::stay(&from.db, one, other)), Code::Conflict);
+        assert_eq!(
+            code(store::finish(&from.db, one, other, None)),
+            Code::Conflict
+        );
+        for _ in 0..2 {
+            store::stay(&from.db, one, attempt).unwrap();
+        }
+        assert_eq!(
+            code(store::finish(&from.db, one, attempt, None)),
+            Code::Conflict
+        );
+        let mut from = from;
+        assert!(!from.append(one, 10).unwrap().read_only);
+        from.clean();
+        to.clean();
+    }
+
+    #[test]
+    fn a_vault_that_waits_for_too_long_is_given_up() {
+        let (_, _, to, two) = start();
+        announce(&to, 2, 0).unwrap();
+        let day = 24 * 60 * 60 * 1000;
+        while store::sweep(&to.db, day).unwrap() {}
+        assert_eq!(store::arrival(&to.db, two).unwrap(), Destination::Absent);
+        assert_eq!(code(announce(&to, 2, day)), Code::Conflict);
+        to.clean();
+    }
+
+    #[test]
+    fn a_restore_gives_up_what_waits_and_takes_the_note_of_what_left() {
+        let (from, one, mut to, two) = start();
+        announce(&to, 2, 0).unwrap();
+        let attempt = to.compact(two, 500).unwrap();
+        let leave = departure(&from, one, two, attempt);
+        for bench in [&from, &to] {
+            store::mark_restored(&bench.db, 5).unwrap();
+        }
+        assert_eq!(store::arrival(&to.db, two).unwrap(), Destination::Absent);
+        // The backup is from before it left.
+        assert_eq!(
+            store::hand_over(&from.db, std::slice::from_ref(&leave.note)).unwrap(),
+            1
+        );
+        assert_eq!(
+            store::hand_over(&from.db, std::slice::from_ref(&leave.note)).unwrap(),
+            0
+        );
+        assert_eq!(code(store::confirm(&from.db, one)), Code::Closed);
+        from.clean();
+        to.clean();
+    }
+
+    #[test]
+    fn only_a_note_of_the_administrator_about_this_vault_freezes_it() {
+        let (mut from, one, _, two) = start();
+        from.append(one, 100).unwrap();
+        let attempt = SnapshotId([9; 16]);
+        let good = departure(&from, one, two, attempt);
+        let content = Transition::decode(&good.note.body).unwrap();
+        let bad = |signer: u8, change: &dyn Fn(&mut Transition)| {
+            let mut content = content.clone();
+            change(&mut content);
+            let note = Note::new(&key(signer), &content).unwrap();
+            let request = Departure {
+                note,
+                ..good.clone()
+            };
+            assert_eq!(
+                code(store::depart(&from.db, one, &request)),
+                Code::BadRequest
+            );
+        };
+        bad(3, &|_| {});
+        bad(1, &|t| t.source = two);
+        bad(1, &|t| t.origin = None);
+        bad(1, &|t| t.generation = 1);
+        store::depart(&from.db, one, &good).unwrap();
+    }
+
+    /// After a restore, the administrator who moved it brings the note. It can come after another
+    /// administrator has confirmed the backup and devices have written.
+    #[test]
+    fn only_a_note_of_the_administrator_about_this_attempt_finishes_a_move() {
+        let (mut from, one, _, two) = start();
+        let attempt = SnapshotId([9; 16]);
+        let good = departure(&from, one, two, attempt).note;
+        let content = Transition::decode(&good.body).unwrap();
+        let bad = |signer: u8, change: &dyn Fn(&mut Transition)| {
+            let mut content = content.clone();
+            change(&mut content);
+            let note = Note::new(&key(signer), &content).unwrap();
+            assert_eq!(
+                code(store::finish(&from.db, one, attempt, Some(&note))),
+                Code::BadRequest
+            );
+        };
+        bad(3, &|_| {});
+        bad(1, &|t| t.source = two);
+        bad(1, &|t| t.origin = None);
+        bad(1, &|t| t.generation = 1);
+        // It says itself which attempt it belongs to.
+        let other = SnapshotId([8; 16]);
+        assert_eq!(
+            code(store::finish(&from.db, one, other, Some(&good))),
+            Code::BadRequest
+        );
+        assert!(!from.append(one, 10).unwrap().read_only);
+
+        // While another attempt has frozen it, that one counts.
+        let present = departure(&from, one, two, other);
+        store::depart(&from.db, one, &present).unwrap();
+        assert_eq!(
+            code(store::finish(&from.db, one, attempt, Some(&good))),
+            Code::Conflict
+        );
+        store::stay(&from.db, one, other).unwrap();
+
+        store::mark_restored(&from.db, 5).unwrap();
+        store::confirm(&from.db, one).unwrap();
+        from.append(one, 10).unwrap();
+        for _ in 0..2 {
+            let note = store::finish(&from.db, one, attempt, Some(&good)).unwrap();
+            assert_eq!(note, good);
+        }
+        assert_eq!(
+            code(store::read(&from.db, &LIMITS, one, None)),
+            Code::Closed
+        );
+        assert_eq!(store::transitions(&from.db).unwrap(), [good]);
+        from.clean();
+    }
+
+    #[test]
+    fn a_database_from_before_gets_what_moving_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cell.db");
+        let db = open(&path);
+        db.execute_batch("DROP TABLE moves; DROP TABLE arrivals; PRAGMA user_version = 2")
+            .unwrap();
+        assert!(store::transitions(&db).unwrap().is_empty());
+        drop(db);
+        let db = open(&path);
+        let (id, create) = create(2);
+        store::authorize(&db, [2; 16], 10).unwrap();
+        store::announce(&db, &LIMITS, id, &create, 0).unwrap();
+        assert!(store::audit(&db).unwrap().is_empty());
     }
 }

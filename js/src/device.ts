@@ -29,7 +29,7 @@ import { Client, type StoredDownload } from "./sync.ts";
 import { decodeRoster } from "./wire.ts";
 
 const PHASES: readonly Phase[] = ["draft", "sent", "accepted"];
-const EXTRAS = ["roster", "batch", "pages_root", "create", "decision", "synced", "usage"] as const;
+const EXTRAS = ["roster", "batch", "pages_root", "create", "decision", "synced", "usage", "moved"] as const;
 export type Extra = (typeof EXTRAS)[number];
 
 /** Stands for the vault while there is none. */

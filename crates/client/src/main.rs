@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use kybisis_client::{
-    Dial, Difference, Display, Error, Lost, NewDevice, Outcome, RecordKey, Session, Why,
+    Dial, Difference, Display, Error, Lost, Moved, NewDevice, Outcome, RecordKey, Session, Why,
 };
 use kybisis_core::cbor::Value;
 use kybisis_core::connect::{Digits, PERSONAL, Plan};
@@ -145,6 +145,14 @@ enum Command {
     Compact,
     /// Show how much of its allowance the vault uses
     Usage,
+    /// Move the vault and all its devices to another service, or go on with that
+    Move {
+        /// A setup link from the operator of the other service, or its address if it is open to all
+        link: Option<String>,
+        /// Give it up. The vault stays where it is, unless it has arrived already
+        #[arg(long, conflicts_with = "link")]
+        cancel: bool,
+    },
     /// After the service was restored: accept its copy of this vault
     Confirm,
 }
@@ -373,6 +381,27 @@ fn run(cli: Cli) -> Result<(), Error> {
         Command::Usage => {
             let usage = Session::open(data)?.usage()?;
             println!("{} of {} bytes", usage.used_bytes, usage.limit_bytes);
+        }
+        Command::Move { link, cancel } => {
+            let mut session = Session::open(data)?;
+            let moved = match link {
+                Some(link) => session.move_to(&link),
+                None if cancel => session.cancel_move(),
+                None => session.resume_move(),
+            };
+            if moved.is_err() {
+                eprintln!(
+                    "If a move has begun, go on with `move`, or give it up with `move --cancel`."
+                );
+            }
+            match moved? {
+                Moved::There => println!(
+                    "The vault is at {} now. The other devices follow when they synchronize.\n\
+                     A recovery sheet from before does not work any longer: `recovery` makes a new one.",
+                    session.origin()
+                ),
+                Moved::Not => println!("The vault is at {}.", session.origin()),
+            }
         }
         Command::Confirm => {
             let mut session = Session::open(data)?;
@@ -626,6 +655,8 @@ fn report(outcome: Outcome, session: &Session) {
             Outcome::Current => "Up to date",
             Outcome::Full => "The vault is full. Edits are kept on this device.",
             Outcome::ReadOnly => "The service was restored. An administrator has to run `confirm`.",
+            Outcome::Moving =>
+                "The vault is moving to another service. An administrator can finish that with `move`.",
             Outcome::Unknown => "The service does not know this vault. The local copy is kept.",
             Outcome::Removed => "This device was removed. The local copy is kept.",
         }

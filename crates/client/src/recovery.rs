@@ -217,6 +217,7 @@ pub(crate) fn recover(
                 session.confirm()?;
             }
             Outcome::ReadOnly => return Err(Lost::Restored),
+            Outcome::Moving => return Err(blocked(Outcome::Moving).into()),
             // Replaced between the two calls. The service has another note now.
             Outcome::Removed => continue,
             Outcome::Unknown => return Err(Error::Refused(Code::UnknownVault.into()).into()),

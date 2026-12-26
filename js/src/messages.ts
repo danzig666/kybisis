@@ -23,6 +23,7 @@ const en = {
     clock: "Check this device's date and time, then try again.",
     full: "Sync storage is full. Changes are saved here.",
     restored: "Changes are saved here. An administrator needs to confirm recovery.",
+    moving: "Changes are saved here. The storage is moving to another server.",
     removed: "This device was disconnected. Your local copy is still available.",
     storage: "Couldn't save on this device. Free up space and try again.",
     failing: "Saved here. Syncing doesn't work.",
@@ -30,6 +31,7 @@ const en = {
   pending: (n: number) => (n === 1 ? "1 change is waiting to be sent." : `${n} changes are waiting to be sent.`),
   progress: (done: number, of: number) => `Downloaded ${done} of ${of} parts.`,
   synced: (when: string) => `Last synced ${when}.`,
+  movedTo: (server: string) => `The storage has moved to ${server}. This device needs permission to use it.`,
 
   codeHelp: "On the other device, open its sync settings and scan this or type the digits.",
   codeOnlyEnter: "Open the sync settings on the other device and copy its link here.",
@@ -167,6 +169,7 @@ const hu: Messages = {
     clock: "Ellenőrizd a dátumot és az időt ezen az eszközön, majd próbáld újra.",
     full: "Megtelt a szinkronizálás tárhelye. A módosítások itt el vannak mentve.",
     restored: "A módosítások itt el vannak mentve. A helyreállítást egy kezelőnek jóvá kell hagynia.",
+    moving: "A módosítások itt el vannak mentve. A tárhely egy másik kiszolgálóra költözik.",
     removed: "Ezt az eszközt leválasztották. A helyi másolat megmaradt.",
     storage: "Nem sikerült menteni ezen az eszközön. Szabadíts fel helyet, és próbáld újra.",
     failing: "Itt elmentve. A szinkronizálás nem működik.",
@@ -174,6 +177,7 @@ const hu: Messages = {
   pending: (n) => `${n} módosítás vár elküldésre.`,
   progress: (done, of) => `${of} részből ${done} letöltve.`,
   synced: (when) => `Utolsó szinkronizálás: ${when}.`,
+  movedTo: (server) => `A tárhely átköltözött ide: ${server}. Az eszköznek engedély kell a használatához.`,
 
   codeHelp: "Nyisd meg a másik eszközön a szinkronizálás beállításait, és olvasd be ezt, vagy írd be a számjegyeket.",
   codeOnlyEnter: "Nyisd meg a másik eszközön a szinkronizálás beállításait, és másold ide a hivatkozását.",

@@ -127,6 +127,7 @@ impl Real {
                     .iter()
                     .map(|device| (device_key(*device), vec![*device as u8])),
             ),
+            origin: None,
         };
         let note = Note::new(&admin_key(source), &transition).unwrap();
         // Not the model's snapshot, which is the one with the content.

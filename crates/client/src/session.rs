@@ -42,6 +42,9 @@ pub enum Outcome {
     Full,
     /// Everything was read. The service was restored, and an administrator has to confirm it.
     ReadOnly,
+    /// Everything was read. The vault is on its way to another service, and takes edits again when it is
+    /// there or the move was given up.
+    Moving,
     /// The service does not know this vault. The local copy stays as it is.
     Unknown,
     /// This device was removed. The local copy stays as it is.
@@ -59,6 +62,8 @@ pub struct Session {
     pub(crate) roster: Roster,
     /// The revision the service named last, for the present vault.
     pub(crate) roster_rev: u64,
+    /// Whether the vault takes no writes because it is moving to another service.
+    is_moving: bool,
     /// Whether this program asked for older transitions already.
     pub(crate) chain_asked: bool,
     /// What the present copy's manifest promises about its pages.
@@ -68,7 +73,7 @@ pub struct Session {
     tail: (u64, u64, u64),
     /// Allowance revision and snapshot when the vault was found full. A change of either is a
     /// reason to try again.
-    full_under: Option<(Option<String>, Option<SnapshotId>)>,
+    pub(crate) full_under: Option<(Option<String>, Option<SnapshotId>)>,
     /// Interruptions that the caller had taken into account when it asked this session to wait.
     woken: Option<u64>,
 }
@@ -321,6 +326,7 @@ impl Session {
             place,
             roster: Roster::default(),
             roster_rev: 0,
+            is_moving: false,
             chain_asked: false,
             pages_root: None,
             pinned: None,
@@ -546,7 +552,9 @@ impl Session {
                 self.compact()?;
                 continue;
             }
-            return Ok(if self.data.client.is_read_only() {
+            return Ok(if self.data.client.is_read_only() && self.is_moving {
+                Outcome::Moving
+            } else if self.data.client.is_read_only() {
                 Outcome::ReadOnly
             } else if self.data.client.is_out_of_space() || self.data.client.compaction_required() {
                 Outcome::Full
@@ -583,7 +591,10 @@ impl Session {
     /// Sends one request, applies the answer and stores the result. Returns whether this device is
     /// now at the head with nothing left to send that the service would take.
     fn perform(&mut self, request: &Request, wait_s: u64) -> Result<bool, Error> {
-        let reply = match self.send(request, wait_s) {
+        let answer = self.send(request, wait_s);
+        // Of the service that has answered. A note may lead to another one.
+        let restore_id = self.http.restore_id;
+        let reply = match answer {
             Ok(reply) => reply,
             Err(Error::Refused(failure)) => match failure.code {
                 Code::FullRequired => Reply::FullRequired {
@@ -602,9 +613,7 @@ impl Session {
             },
             Err(other) => return Err(other),
         };
-        let restore_id = self
-            .http
-            .restore_id
+        let restore_id = restore_id
             .ok_or_else(|| Error::Invalid("the answer names no restore ID".to_owned()))?;
         let at_head = matches!(&reply, Reply::Changes { changes, .. }
             if changes.through == changes.head);
@@ -622,6 +631,10 @@ impl Session {
         self.data
             .client
             .handle(request, response, time, &mut random);
+        if self.data.client.vault() != self.place.vault {
+            // The service was restored since the last answer, and the client did not look at this one.
+            self.data.client.follow(self.place.vault);
+        }
         if was_downloading && !self.data.client.is_downloading() {
             touched = Touched::All;
         }
@@ -702,6 +715,7 @@ impl Session {
         let page = Page::decode(answer)?;
         self.tail = (page.tail_count, page.tail_bytes, page.snapshot_bytes);
         self.roster_rev = page.roster_rev;
+        self.is_moving = page.moving;
         let entries = page
             .entries
             .into_iter()
