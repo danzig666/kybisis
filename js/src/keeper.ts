@@ -2,6 +2,7 @@
 
 import type { Bytes } from "./bytes.ts";
 import { Device } from "./device.ts";
+import { POINT_BYTES } from "./points.ts";
 import { EditError } from "./replica.ts";
 import { SyncError } from "./service.ts";
 import type { Store } from "./store.ts";
@@ -18,6 +19,7 @@ const failed = (error: unknown) =>
  */
 export class Keeper {
   private readonly store: Store;
+  private readonly now: () => number;
   private current: Device | undefined;
   private revision = 0;
   /** Whether `current` is known to differ from the store. */
@@ -26,8 +28,10 @@ export class Keeper {
   /** After every change of what the app can see or of the exchange. */
   onChange: () => void = () => {};
 
-  constructor(store: Store) {
+  /** `now` is this device's clock, right or wrong. */
+  constructor(store: Store, now: () => number = Date.now) {
     this.store = store;
+    this.now = now;
     store.watch?.(() => {
       this.stale = true;
       // Nothing depends on this. It shows what others did.
@@ -38,6 +42,11 @@ export class Keeper {
   /** As of the last step. */
   get device(): Device | undefined {
     return this.current;
+  }
+
+  /** About how many bytes restore points may take. */
+  get pointBytes(): number {
+    return this.store.pointBytes ?? POINT_BYTES;
   }
 
   /** Reads what others wrote. Undefined if the store has no device. */
@@ -66,6 +75,8 @@ export class Keeper {
         await this.reload();
         const device = this.current;
         if (!device) throw new SyncError("storage", "the local copy was deleted");
+        // From a step that was refused.
+        device.marked = undefined;
         let result: T;
         try {
           result = step(device);
@@ -104,7 +115,7 @@ export class Keeper {
   }
 
   private async save(device: Device): Promise<boolean> {
-    const changes = device.takeChanges();
+    const changes = device.takeChanges(this.now(), this.pointBytes);
     if (changes.size === 0) return true;
     // Shown at once. If it cannot be stored, it disappears again.
     this.current = device;

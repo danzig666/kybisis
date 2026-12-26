@@ -4,11 +4,13 @@ export { Kybisis, Batch, Collection } from "./kybisis.ts";
 export type {
   AppValue,
   DeviceInfo,
+  Difference,
   Fields,
   ImportPreview,
   Item,
   Options,
   Recent,
+  RestorePoint,
   State,
   Status,
   StorageUsage,

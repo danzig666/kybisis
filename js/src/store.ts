@@ -16,6 +16,8 @@ export interface Contents {
  * no lock: each commit says what it is based on.
  */
 export interface Store {
+  /** About how many bytes restore points may take, if that is less than usual. */
+  readonly pointBytes?: number;
   /** Everything, as after one commit. */
   load(): Promise<Contents>;
   /**

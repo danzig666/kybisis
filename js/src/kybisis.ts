@@ -10,6 +10,7 @@ import type { HistoryEntry, Values } from "./history.ts";
 import { IndexedDbStore } from "./indexeddb.ts";
 import { confirm, newRecovery, remove, removeRecovery, type NewSheet } from "./members.ts";
 import { deviceKey } from "./place.ts";
+import { becomeLike, differences, hasRoom } from "./points.ts";
 import { valuesOf } from "./record.ts";
 import { EditError, keyOf, type Change, type Replica } from "./replica.ts";
 import { invalid, SyncError, type Host } from "./service.ts";
@@ -110,6 +111,25 @@ export interface Recent {
     before: Fields | undefined;
     after: Fields | undefined;
   }[];
+}
+
+/** An earlier time whose content can be restored, just before something happened. */
+export interface RestorePoint {
+  id: number;
+  /** By this device's clock. */
+  atMs: number;
+  /** `change`: the first one in an hour, here or from another device. */
+  why: "change" | "connect" | "import" | "restore";
+}
+
+/** A record that was different at a restore point. */
+export interface Difference {
+  collection: string;
+  id: string;
+  /** Undefined if there was no such record. */
+  then: Fields | undefined;
+  /** Undefined if there is none now. */
+  now: Fields | undefined;
 }
 
 export interface ImportPreview {
@@ -486,6 +506,62 @@ export class Kybisis {
     this.background.nudge();
   }
 
+  // Earlier times -----------------------------------------------------------------------------
+
+  /**
+   * Earlier times whose content can be restored, newest first. This device makes them by itself:
+   * before the first change of an hour, wherever that comes from, and before connecting, importing
+   * and restoring. Other devices have their own.
+   */
+  points(): RestorePoint[] {
+    return [...this.session.device.points].reverse().map(({ id, atMs, why }) => ({ id, atMs, why }));
+  }
+
+  /** The records that were different at a restore point, in the order of collections and IDs. */
+  differences(point: number): Difference[] {
+    const { points, client } = this.session.device;
+    const utf8 = new TextEncoder();
+    const order = (a: string, b: string) => (a === b ? 0 : compareBytes(utf8.encode(a), utf8.encode(b)));
+    return found(differences(points, point, client.replica))
+      .sort((a, b) => order(a.collection, b.collection) || order(a.id, b.id))
+      .map(({ collection, id, then, now }) => ({
+        collection,
+        id,
+        then: then && fieldsToApp(then),
+        now: now && fieldsToApp(now),
+      }));
+  }
+
+  /**
+   * Makes records what they were at a restore point: changes them back, brings them back or deletes
+   * them. `chosen` says which ones, by default all that were different. Like any edit it reaches the
+   * other devices. It makes a restore point first, and Undo takes it back too. Gives how many
+   * records were different.
+   */
+  async restore(point: number, chosen?: readonly { collection: string; id: string }[]): Promise<number> {
+    const wanted = chosen && new Set(chosen.map(keyOf));
+    let count = 0;
+    await this.session.edit((replica, time, opId, device) => {
+      const all = found(differences(device.points, point, replica)).filter((d) => !wanted || wanted.has(keyOf(d)));
+      count = all.length;
+      if (count > 0) device.marked = "restore";
+      for (const d of all) becomeLike(replica, d, d.then, time, opId);
+    });
+    this.background.nudge();
+    return count;
+  }
+
+  /** Whether what is here could be restored for a while if it was replaced now. It may be too much. */
+  get isRestorable(): boolean {
+    const { device, keeper } = this.session;
+    return hasRoom(device.client.replica, keeper.pointBytes);
+  }
+
+  /** Forgets all restore points of this device, and with them what was deleted. */
+  async forgetPoints(): Promise<void> {
+    await this.session.keeper.update((device) => void (device.points = []));
+  }
+
   // The connection ----------------------------------------------------------------------------
 
   get status(): Status {
@@ -671,6 +747,11 @@ export class Kybisis {
       },
     };
   }
+}
+
+function found<T>(differences: T | undefined): T {
+  if (!differences) throw invalid("there is no such restore point");
+  return differences;
 }
 
 function sameState(a: Change["state"], b: Change["state"]): boolean {
