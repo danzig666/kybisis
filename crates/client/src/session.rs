@@ -22,6 +22,7 @@ use kybisis_core::wire::{
 };
 
 use crate::data::{Held, NOWHERE};
+use crate::history::{Difference, Point};
 use crate::http::{Dial, Error, Http, Reason, random};
 use crate::local::Touched;
 use crate::place::{Identity, Place};
@@ -413,6 +414,22 @@ impl Session {
     pub fn delete(&mut self, collection: &str, id: &str) -> Result<(), Error> {
         let key = RecordKey::new(collection, id);
         self.edit(|replica, op| replica.delete(key, op))
+    }
+
+    /// Earlier times whose content can be restored, the newest first.
+    pub fn points(&self) -> Result<Vec<Point>, Error> {
+        self.data.points()
+    }
+
+    /// The records that were different at a restore point.
+    pub fn differences(&self, point: i64) -> Result<Vec<Difference>, Error> {
+        self.data.differences(point)
+    }
+
+    /// Makes these records what they were at a restore point. Returns how many were different.
+    pub fn restore(&mut self, point: i64, keys: &BTreeSet<RecordKey>) -> Result<usize, Error> {
+        let time = self.http.time();
+        self.data.restore(point, keys, time)
     }
 
     fn edit(

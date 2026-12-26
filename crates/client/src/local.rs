@@ -11,9 +11,11 @@ use kybisis_core::sync::{Client, Cursor, StoredDownload};
 use kybisis_core::wire::{decode_changes, encode_changes};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::http::Error;
+use crate::history::{self, Why};
+use crate::http::{Error, wall_ms};
 
-const SCHEMA: i64 = 1;
+/// 2: with restore points.
+const SCHEMA: i64 = 2;
 
 /// Which confirmed records a step may have changed.
 #[derive(Debug)]
@@ -25,6 +27,11 @@ pub enum Touched {
 #[derive(Debug)]
 pub struct Local {
     db: Connection,
+    /// The next step begins a restore point for this reason, if there is anything to restore.
+    marked: Option<Why>,
+    /// Instead of the device's clock.
+    #[cfg(test)]
+    pub now_ms: Option<u64>,
     /// The outbox as stored, to write only differences.
     outbox: HashMap<OpId, Pending>,
     held: Vec<Change>,
@@ -70,8 +77,10 @@ impl Local {
              CREATE TABLE outbox (n INTEGER PRIMARY KEY, op_id BLOB NOT NULL UNIQUE,
                  phase INTEGER NOT NULL, change BLOB NOT NULL) STRICT;
              CREATE TABLE pages (n INTEGER PRIMARY KEY, digest BLOB, changes BLOB) STRICT;
+             {}
              PRAGMA user_version = {SCHEMA};
-             COMMIT;"
+             COMMIT;",
+            history::TABLES
         ))?;
         Ok(())
     }
@@ -84,7 +93,12 @@ impl Local {
         let version: i64 = local
             .db
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version != SCHEMA {
+        if version == 1 {
+            local.db.execute_batch(&format!(
+                "BEGIN; {} PRAGMA user_version = {SCHEMA}; COMMIT;",
+                history::TABLES
+            ))?;
+        } else if version != SCHEMA {
             return Err(Error::Local(format!("unknown layout {version}")));
         }
         Ok(local)
@@ -111,9 +125,29 @@ impl Local {
     fn with(db: Connection) -> Local {
         Local {
             db,
+            marked: None,
+            #[cfg(test)]
+            now_ms: None,
             outbox: HashMap::new(),
             held: Vec::new(),
         }
+    }
+
+    pub fn db(&self) -> &Connection {
+        &self.db
+    }
+
+    /// Begins a restore point with the next step, whether or not that changes anything.
+    pub fn mark(&mut self, why: Option<Why>) {
+        self.marked = why;
+    }
+
+    fn now_ms(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(now_ms) = self.now_ms {
+            return now_ms;
+        }
+        wall_ms()
     }
 
     pub fn get(&self, key: &str) -> Result<Option<Vec<u8>>, Error> {
@@ -158,7 +192,10 @@ impl Local {
         touched: &Touched,
         meta: &[(&str, Option<&[u8]>)],
     ) -> Result<(), Error> {
+        let marked = self.marked.take();
         let tx = self.db.unchecked_transaction()?;
+        // While the file still has what was there before.
+        history::keep(&tx, &self.outbox, client, touched, marked, self.now_ms())?;
         for (key, value) in meta {
             match value {
                 Some(value) => tx.execute(

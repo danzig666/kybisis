@@ -2,15 +2,15 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{Server, dial, field, free_port, text};
 use kybisis_client::{
-    App, Connecting, Error, Options, Reason, State, Status, Step, Transport, Trouble, Value,
-    default_transport, read,
+    App, Batch, Connecting, Error, Options, Reason, RecordKey, State, Status, Step, Transport,
+    Trouble, Value, Why, default_transport, read,
 };
 use ureq::http::{Request, Response};
 
@@ -420,6 +420,99 @@ fn a_vault_can_replace_what_was_here() {
     assert!(only(&two));
     one.until_idle();
     assert!(only(&one));
+}
+
+/// The records of the notes with these IDs that were different at a restore point.
+fn different(device: &Device, point: i64, ids: &[&str]) -> BTreeSet<RecordKey> {
+    let all = device.app.differences(point).unwrap().into_iter();
+    all.map(|d| d.key)
+        .filter(|key| ids.contains(&key.id.as_str()))
+        .collect()
+}
+
+#[test]
+fn what_was_replaced_can_be_restored_everywhere() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    one.put("a", "from one");
+    let mut two = Device::new(&server, "two");
+    two.put("b", "from two");
+    two.put("c", "not wanted");
+    pair(&one, &two, false);
+    let is = |d: &Device, all: &[(&str, &str)]| {
+        let all = all.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
+        d.notes() == all.collect()
+    };
+    two.until("one's content", SOON, |d| is(d, &[("a", "from one")]));
+    two.restart();
+
+    let points = two.app.points().unwrap();
+    let before = points.iter().find(|p| p.why == Why::Connect).unwrap();
+    assert_eq!(different(&two, before.id, &["a", "b", "c"]).len(), 3);
+    let keys = different(&two, before.id, &["b"]);
+    assert_eq!(two.app.restore(before.id, &keys).unwrap(), 1);
+    let both = [("a", "from one"), ("b", "from two")];
+    assert!(is(&two, &both));
+    one.until("the restored record", SOON, |d| is(d, &both));
+
+    // And back again.
+    let undo = two.app.points().unwrap()[0];
+    assert_eq!(undo.why, Why::Restore);
+    let keys = different(&two, undo.id, &["b"]);
+    two.app.restore(undo.id, &keys).unwrap();
+    one.until("one's content", SOON, |d| is(d, &[("a", "from one")]));
+}
+
+/// What others did is in the restore points too, and what they do at the same time stays.
+#[test]
+fn a_restore_takes_back_what_another_device_did() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    let all = |batch: &mut Batch| {
+        for id in ["changed", "deleted", "later"] {
+            batch.put("notes", id, field(Value::text("good")));
+        }
+    };
+    one.app.batch(all).unwrap();
+    let two = Device::new(&server, "two");
+    pair(&one, &two, true);
+    two.until("the content", SOON, |d| d.notes().len() == 3);
+    one.until_idle();
+    two.until_idle();
+    two.put("changed", "bad");
+    two.app.delete("notes", "deleted").unwrap();
+    two.put("new", "bad");
+    one.until("the damage", SOON, |d| {
+        let notes = d.notes();
+        notes.len() == 3 && notes["changed"] == "bad" && notes.contains_key("new")
+    });
+    two.until_idle();
+
+    // Without a connection, both go on.
+    one.wire.cut(true);
+    two.wire.cut(true);
+    let point = one.app.points().unwrap().last().unwrap().id;
+    let keys = different(&one, point, &["changed", "deleted", "new"]);
+    assert_eq!(one.app.restore(point, &keys).unwrap(), 3);
+    let fields = BTreeMap::from([("stars".to_owned(), Value::Int(5))]);
+    two.app.put("notes", "changed", fields).unwrap();
+    two.put("later", "from two");
+    one.wire.cut(false);
+    two.wire.cut(false);
+    for device in [&one, &two] {
+        device.app.set_online(false);
+        device.app.set_online(true);
+        device.until("the same everywhere", Duration::from_secs(20), |d| {
+            let expected = [
+                ("changed", "good"),
+                ("deleted", "good"),
+                ("later", "from two"),
+            ];
+            let expected = expected.map(|(k, v)| (k.to_owned(), v.to_owned()));
+            let stars = d.app.get("notes", "changed").unwrap();
+            d.notes() == expected.into() && stars.fields.get("stars") == Some(&Value::Int(5))
+        });
+    }
 }
 
 #[test]

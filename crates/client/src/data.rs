@@ -11,6 +11,7 @@ use kybisis_core::ids::{OpId, ReplicaId, VaultId};
 use kybisis_core::replica::{EditError, RecordKey, Replica};
 use kybisis_core::sync::Client;
 
+use crate::history::Why;
 use crate::http::{Error, random};
 use crate::local::{Local, Touched};
 
@@ -114,6 +115,7 @@ impl Data {
         if self.client.vault() != NOWHERE {
             return Err(Error::Invalid("it is connected already".to_owned()));
         }
+        self.local.mark(Some(Why::Connect));
         let (stored, before) = if afresh {
             let client = Client::new(Replica::new(ReplicaId(random())), vault);
             let before = std::mem::replace(&mut self.client, client);

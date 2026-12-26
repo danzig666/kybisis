@@ -105,6 +105,33 @@ televisions, one shows digits and the other one enters them with the remote cont
 On a server without [`create = "open"`](server.md), one device first needs a setup link. It can be entered like
 any other code.
 
+## Earlier times
+
+A device remembers what its content was. Before the first change in an hour, wherever that comes from, and
+before connecting, importing and restoring, it makes a restore point. An app needs to do nothing for that.
+
+```rust
+for point in app.points()? {                             // the newest first
+    draw_time(point.at_ms, point.why);
+}
+let all = app.differences(point.id)?;                    // each record as it was then and as it is now
+let chosen = all.into_iter().filter(is_wanted).map(|d| d.key).collect();
+app.restore(point.id, &chosen)?;
+```
+
+In C these are `kyb_points`, `kyb_differences` and `kyb_restore`.
+
+- Show what would change, and let the user choose. A restore also deletes what was added since. An app
+  may have records for which that is not what people expect. A login is an example: without its record a
+  device may be signed out.
+- A restore is a new edit. It reaches the other devices, and what others change in other fields meanwhile
+  stays. It makes a restore point first, so it can be taken back.
+- Points belong to the device. A new device begins without any, and one that is reinstalled does too.
+- All points of the last day stay, and of each day before that the first one and those before something
+  large. The oldest go when there are more than 60, or when they take more than 16 MB. Only what changed
+  takes space.
+- They hold what was deleted, also passwords and the like. `forget_points` deletes them.
+
 ## What waits
 
 Reading, editing and every step of connecting return at once, also while the library waits for an answer
@@ -147,4 +174,5 @@ the content.
 ## Not there yet
 
 These are only in the [TypeScript library](apps.md): Undo, the list of recent changes, and
-export and import. The Rust client can export and import, but `App` does not offer it.
+export and import. The Rust client can export and import, but `App` does not offer it. The TypeScript library
+has no restore points yet.

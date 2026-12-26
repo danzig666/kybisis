@@ -2,7 +2,7 @@
 //!
 //! The file is in the age format, so the `age` program can also open it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,10 +12,10 @@ use age::{Decryptor, Encryptor, scrypt};
 use kybisis_core::archive::{
     Archive, Header, MAX_FRAME, Reading, frames, passphrase, typed_passphrase,
 };
-use kybisis_core::cbor::Value;
 use kybisis_core::ids::OpId;
-use kybisis_core::replica::{Change, EditError, RecordKey, Replica, View};
+use kybisis_core::replica::{Change, RecordKey, View};
 
+use crate::history::{Why, become_like};
 use crate::http::{Error, random};
 use crate::local::Touched;
 use crate::session::Session;
@@ -190,17 +190,13 @@ impl Session {
         let replica = &mut self.data.client.replica;
         let edited = keys.into_iter().try_for_each(|key| {
             let there = archive.records[key].values().unwrap_or_default();
-            let here = replica.get(key).and_then(|state| state.values());
-            for field in here.into_iter().flat_map(BTreeMap::into_keys) {
-                if !there.contains_key(&field) {
-                    replica.clear_field(key.clone(), field, OpId(random()), time)?;
-                }
-            }
-            put(replica, key, there, time)
+            become_like(replica, key, Some(there), &mut || OpId(random()), time)
         });
+        self.data.local.mark(Some(Why::Import));
         let saved = edited
             .map_err(Error::from)
             .and_then(|()| self.save(Touched::Keys(BTreeSet::new())));
+        self.data.local.mark(None);
         if let Err(error) = saved {
             self.data.client.replica = before;
             return Err(error);
@@ -209,26 +205,12 @@ impl Session {
     }
 }
 
-/// A record can be larger than one edit may be.
-fn put(
-    replica: &mut Replica,
-    key: &RecordKey,
-    fields: BTreeMap<String, Value>,
-    time: kybisis_core::hlc::TimeSource,
-) -> Result<(), EditError> {
-    match replica.put(key.clone(), fields.clone(), OpId(random()), time) {
-        Err(EditError::TooLarge { .. }) if fields.len() > 1 => {
-            fields.into_iter().try_for_each(|(name, value)| {
-                let one = BTreeMap::from([(name, value)]);
-                replica.put(key.clone(), one, OpId(random()), time)
-            })
-        }
-        result => result,
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use kybisis_core::cbor::Value;
+
     use super::*;
 
     /// Written by the age format's own JavaScript library. `export.json` has the passphrase and the

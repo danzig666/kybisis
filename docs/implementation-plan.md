@@ -167,6 +167,16 @@ Because a valid replica only authors a patch at vector `V` after observing a liv
 
 The model must satisfy associativity, commutativity and idempotence for full records, partial patches and markers. Keep a separate local history for Undo. Do not copy it to a newly joined device by default.
 
+### Restoring an earlier time
+
+Added after draft 6, at the user's request. Neither Undo nor the server's backup covers this: Undo has only edits of this device, and a restored server gets back from the devices what its backup lacks.
+
+- Each device keeps restore points of what the user sees, whoever changed it: before the first change of an hour, and before connecting, importing and restoring. When a record changes for the first time after a point, its previous content goes to that point in the same transaction.
+- The user picks a time, sees which records were different, and restores all of them or some.
+- A restore consists of new edits that observed the present state. It never brings back vectors, stamps, cursors, members or keys.
+- It makes a restore point first, so it can be taken back.
+- Points stay on the device. The service could not make them, because it cannot read the content.
+
 ### Retention
 
 Version 1 retains deletion vectors during ordinary compaction. Expiring history may use immutable date buckets with an agreed retention boundary. Never expire ordinary deletion markers by wall time alone. For long-lived collections, section 6 defines a coordinated generation-change maintenance operation to retire old metadata.
