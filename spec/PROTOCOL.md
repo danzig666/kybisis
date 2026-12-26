@@ -690,6 +690,26 @@ service refuses, it sends *no*.
 All other combinations end with an explanation: neither has a vault nor could make one, both have one, or
 the only one with a vault is a member. So do different apps.
 
+### What a device brings along
+
+A device that is let in can bring its records. They are from another history if the device was never connected or left
+another vault. Deletion vectors only mean something in the history they are from: a marker would delete a record
+that has the same ID by chance, and a higher counter would replace it as a whole. So before the first request, in one
+step with storing the new keys, the device
+
+1. keeps only the states that make up the live records as the app sees them, confirmed, held and in the outbox,
+2. empties their deletion vectors, and leaves their stamps and values,
+3. drops everything else, also deletion markers and what an earlier deletion has beaten,
+4. goes on with a new replica ID, because its counters begin anew.
+
+The rest is the ordinary repair of section 7: what the vault does not have goes to the outbox. A live record in both
+is merged field by field. A record that the vault knows as deleted stays deleted, and one that was deleted and
+brought back there keeps the vault's fields.
+
+A device remembers the ID of the vault it left. If it comes back to that one, the history is the same, and all of it
+counts. After a removal the vault has another ID, so deletions made offline by a removed device are not taken
+over when it is let in again. The records then come back on that device.
+
 ### Relay
 
 The calls are not signed. Each side makes a random `token` of 16 bytes and proves with it that it is the

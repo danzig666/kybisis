@@ -221,6 +221,21 @@ class Drawn {
     this.flow.start(this.asAdmin);
   }
 
+  /** Gives up the vault of this device, to go to that of another one with everything. */
+  private combine(): void {
+    const { texts: t, sync } = this;
+    const devices = sync.devices();
+    const isLast = devices.length > 1 && !devices.some((d) => d.isAdmin && !d.isThis);
+    this.sure({
+      text: isLast ? `${t.combineSure} ${t.combineLast}` : t.combineSure,
+      yes: t.combine,
+      run: async () => {
+        await sync.disconnect();
+        this.connect();
+      },
+    });
+  }
+
   private onStep(step: Step): void {
     const before = this.step;
     this.step = step;
@@ -525,7 +540,11 @@ class Drawn {
         return [
           this.p(t.trouble[step.trouble], "bad"),
           step.trouble === "failed" && step.error ? this.p(step.error.message, "dim") : undefined,
-          this.el("div", {}, this.button("retry", t.retry, () => this.connect(), "main"), this.back()),
+          this.el("div", {},
+            this.button("retry", t.retry, () => this.connect(), "main"),
+            step.trouble === "two vaults" && this.button("combine", t.combine, () => this.combine()),
+            this.back(),
+          ),
         ];
     }
   }

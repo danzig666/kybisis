@@ -19,6 +19,9 @@ use crate::local::{Local, Touched};
 pub const NOWHERE: VaultId = VaultId([0; 16]);
 
 /// What belongs to one vault and not to the device.
+/// Remembers which vault the content comes from.
+const LEFT: &str = "left";
+
 const OF_VAULT: [&str; 7] = [
     "identity",
     "roster",
@@ -105,7 +108,8 @@ impl Data {
     }
 
     /// Moves a device without a vault to `vault`, and stores `meta` with that. What the device has
-    /// becomes part of the vault, unless it is to start `afresh`. If this fails, nothing changed.
+    /// becomes part of the vault, unless it is to start `afresh`. Its deletions only count if it comes
+    /// back to the vault that they were made in. If this fails, nothing changed.
     pub fn connect(
         &mut self,
         vault: VaultId,
@@ -115,29 +119,34 @@ impl Data {
         if self.client.vault() != NOWHERE {
             return Err(Error::Invalid("it is connected already".to_owned()));
         }
+        let is_back = self.local.get(LEFT)?.is_some_and(|left| left == vault.0);
+        let mut meta = meta.to_vec();
+        meta.push((LEFT, None));
         self.local.mark(Some(Why::Connect));
-        let (stored, before) = if afresh {
-            let client = Client::new(Replica::new(ReplicaId(random())), vault);
-            let before = std::mem::replace(&mut self.client, client);
-            (self.save_with(Touched::All, meta), Some(before))
+        let before = self.client.clone();
+        if afresh {
+            self.client = Client::new(Replica::new(ReplicaId(random())), vault);
         } else {
-            self.client.follow(vault);
-            (self.save_with(Touched::Keys(BTreeSet::new()), meta), None)
-        };
-        if stored.is_err() {
-            match before {
-                Some(before) => self.client = before,
-                None => self.client.follow(NOWHERE),
+            if !is_back {
+                self.client.replica.leave_history(ReplicaId(random()));
             }
+            self.client.follow(vault);
+        }
+        let stored = self.save_with(Touched::All, &meta);
+        if stored.is_err() {
+            self.client = before;
         }
         stored
     }
 
     /// Forgets the vault and its keys, and keeps the content.
     pub fn disconnect(&mut self) -> Result<(), Error> {
+        let left = self.client.vault();
+        debug_assert!(left != NOWHERE);
         self.client.follow(NOWHERE);
-        let gone = OF_VAULT.map(|key| (key, None));
-        self.save_with(Touched::Keys(BTreeSet::new()), &gone)
+        let mut meta = OF_VAULT.map(|key| (key, None)).to_vec();
+        meta.push((LEFT, Some(&left.0[..])));
+        self.save_with(Touched::Keys(BTreeSet::new()), &meta)
     }
 }
 

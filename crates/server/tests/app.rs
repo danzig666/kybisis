@@ -870,3 +870,81 @@ fn an_app_moves_to_another_service_and_goes_on_by_itself() {
         assert!(seen.last().unwrap().0.contains(&other.origin));
     }
 }
+
+/// Deletions belong to the vault they were made in. Another one can have the same ID by chance.
+#[test]
+fn what_was_deleted_in_one_vault_stays_in_another() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    for id in ["deleted", "again", "local"] {
+        one.app
+            .put(
+                "notes",
+                id,
+                BTreeMap::from([
+                    ("value".to_owned(), Value::text("theirs")),
+                    ("more".to_owned(), Value::text("kept")),
+                ]),
+            )
+            .unwrap();
+    }
+    one.app.sync().unwrap();
+
+    // It had a vault of its own, which another device still uses.
+    let other = with_vault(&server, "other");
+    let stays = Device::new(&server, "stays");
+    pair(&other, &stays, true);
+    for id in ["deleted", "again", "new"] {
+        other.put(id, "first");
+    }
+    other.app.delete("notes", "deleted").unwrap();
+    other.app.delete("notes", "again").unwrap();
+    other.app.sync().unwrap();
+    other.put("again", "ours");
+    other.app.sync().unwrap();
+    other.app.delete("notes", "new").unwrap();
+    other.put("new", "ours");
+    other.app.disconnect().unwrap();
+    pair(&one, &other, true);
+
+    // It never had a vault.
+    let local = Device::new(&server, "local");
+    local.put("local", "ours");
+    local.app.delete("notes", "local").unwrap();
+    pair(&one, &local, true);
+
+    let all = [
+        ("again", "ours"),
+        ("deleted", "theirs"),
+        ("local", "theirs"),
+        ("new", "ours"),
+    ];
+    let all: BTreeMap<_, _> = all.map(|(a, b)| (a.to_owned(), b.to_owned())).into();
+    for device in [&one, &other, &local] {
+        device.until("the same", SOON, |d| d.notes() == all);
+        // Fields that only one of them had.
+        let again = device.app.get("notes", "again").unwrap();
+        assert_eq!(again.fields["more"], Value::text("kept"));
+    }
+    assert_eq!(one.app.devices().len(), 3);
+    stays.app.sync().unwrap();
+    assert_eq!(stays.notes().len(), 2);
+}
+
+/// What was deleted while a device was not connected counts when it comes back to the same vault.
+#[test]
+fn a_device_that_comes_back_brings_its_deletions() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    one.put("1", "hello");
+    one.put("2", "hello");
+    let two = Device::new(&server, "two");
+    pair(&one, &two, true);
+    two.until("the content", SOON, |d| d.notes().len() == 2);
+    two.app.disconnect().unwrap();
+    two.app.delete("notes", "1").unwrap();
+    pair(&one, &two, true);
+    for device in [&one, &two] {
+        device.until("the deletion", SOON, |d| d.notes().len() == 1);
+    }
+}
