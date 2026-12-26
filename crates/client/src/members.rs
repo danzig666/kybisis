@@ -296,7 +296,13 @@ impl Session {
             (false, None) => return Ok(()),
         };
         match self.attempt(&decision, head) {
-            Err(Error::Refused(f)) if matches!(f.code, Code::Conflict | Code::Closed) => Ok(()),
+            // The last means that the prepared successor is gone: another administrator was faster,
+            // or preparing it took more than a day.
+            Err(Error::Refused(f))
+                if matches!(f.code, Code::Conflict | Code::Closed | Code::UnknownVault) =>
+            {
+                Ok(())
+            }
             result => result,
         }
     }
