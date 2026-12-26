@@ -60,7 +60,7 @@ pub struct Session {
     /// The revision the service named last, for the present vault.
     pub(crate) roster_rev: u64,
     /// What the present copy's manifest promises about its pages.
-    pages_root: Option<[u8; 32]>,
+    pub(crate) pages_root: Option<[u8; 32]>,
     pinned: Option<Instant>,
     /// Sizes of the log and the snapshot in the last answer.
     tail: (u64, u64, u64),

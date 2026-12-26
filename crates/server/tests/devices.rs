@@ -227,6 +227,52 @@ fn a_second_removal_waits_for_the_first() {
     assert_eq!(d.sync().unwrap(), Outcome::Removed);
 }
 
+#[test]
+fn a_device_stopped_while_it_moves_continues_in_the_new_vault() {
+    let mut server = Server::new();
+    let mut a = server.create("a");
+    let mut b = server.join("b", &mut a);
+    let c = server.join("c", &mut a);
+    b.sync().unwrap();
+    // A batch is sealed for the old vault and does not get there.
+    server.kill();
+    write(&mut b, "1", "sealed before the move");
+    assert!(matches!(b.sync(), Err(Error::Offline(_))));
+    drop(b);
+    std::fs::copy(server.path("b"), server.path("stopped")).unwrap();
+    server.start();
+    a.remove(&c.device()).unwrap();
+    let mut b = Session::open(&server.path("b")).unwrap();
+    b.sync().unwrap();
+    drop(b);
+    // The same device, stopped when it had stored where it belongs and nothing else.
+    let open = |name| rusqlite::Connection::open(server.path(name)).unwrap();
+    let identity: Vec<u8> = open("b")
+        .query_row("SELECT value FROM meta WHERE key = 'identity'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let kept = open("stopped")
+        .query_row("SELECT count(*) FROM meta WHERE key = 'batch'", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap();
+    assert_eq!(kept, 1, "there is no batch to confuse it");
+    open("stopped")
+        .execute(
+            "UPDATE meta SET value = ? WHERE key = 'identity'",
+            [identity],
+        )
+        .unwrap();
+    let mut stopped = Session::open(&server.path("stopped")).unwrap();
+    write(&mut stopped, "2", "after it");
+    assert_eq!(stopped.sync().unwrap(), Outcome::Current);
+    assert_eq!(a.sync().unwrap(), Outcome::Current);
+    assert_eq!(stopped.vault(), a.vault());
+    assert_eq!(read(&a, "1").unwrap(), "sealed before the move");
+    assert_eq!(read(&a, "2").unwrap(), "after it");
+}
+
 /// Restores a backup from before a removal. `notes` says whether what happened since is known.
 fn restored(notes: bool) {
     let mut server = Server::new();

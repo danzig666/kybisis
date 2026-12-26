@@ -120,6 +120,20 @@ impl Local {
         Ok(())
     }
 
+    /// Stores the access to a successor and forgets what belongs to the vault before it.
+    pub fn enter(&self, identity: &[u8]) -> Result<(), Error> {
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta VALUES ('identity', ?)",
+            [identity],
+        )?;
+        tx.execute(
+            "DELETE FROM meta WHERE key IN ('roster', 'decision', 'batch', 'pages_root')",
+            [],
+        )?;
+        Ok(tx.commit()?)
+    }
+
     /// Stores what a step changed, all of it or none.
     pub fn save(&mut self, client: &Client, touched: &Touched) -> Result<(), Error> {
         let tx = self.db.unchecked_transaction()?;

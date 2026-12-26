@@ -397,16 +397,15 @@ impl Session {
         }
         let mut identity = self.identity.clone();
         identity.chain.push(note);
-        // One step. If the program stops before the rest is stored, opening the file again starts
-        // from the new vault with the old content and reads the difference.
-        self.local.set("identity", &identity.encode(&place)?)?;
+        // If the program stops before the rest is stored, opening the file again starts from the
+        // new vault with the old content and reads the difference.
+        self.local.enter(&identity.encode(&place)?)?;
         self.identity = identity;
         self.place = place;
         self.roster = Roster::default();
         self.roster_rev = 0;
-        self.local.remove("roster")?;
-        self.local.remove("decision")?;
-        self.local.remove("batch")
+        self.pages_root = None;
+        Ok(())
     }
 }
 
