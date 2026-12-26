@@ -123,13 +123,15 @@ answers, also for the notes and repairs.
 |---|---|
 | Container image | [Done](server.md#in-a-container), without rights and with a read-only system. CI uses it on x86-64 and ARM. **Open:** publishing it. |
 | Home Assistant app | [Done](server.md#in-home-assistant), as far as it can be tested without Home Assistant. CI runs it in Docker with the network, settings and data directory that Home Assistant would give it, makes a backup the same way, goes back to it, and the vault waits for its administrator. **Open:** Home Assistant itself, a proxy or tunnel in it, and an app store entry. A restore there also deletes the app's own daily copies and what it knows about removed devices, so a device removed after the backup can read the backup's content until an administrator confirms. |
+| Android, Compose UI | A [library](native.md#kotlin-on-android) for Kotlin, a finished screen and a sample app. Tests run it on a computer, with a simulated Android and the real server: they connect two devices by link and by digits, share, recover and restore, and use the screen with touch and with arrow keys. **Not tested:** a phone, a television and an emulator, so also the camera, background work and the packaged library on ARM. **Open:** keys in the Android Keystore, undo, recent changes, export and import. |
+| A phone scans a television | The code of the QR code and the reader are tested with drawn pictures: turned, noisy and unevenly lit. **Open:** a real camera and screen. |
 
 ## 0.8
 
 | Asked for | State |
 |---|---|
 | Move a vault to another server | [Done](server.md#moving-to-another-server) for native apps, C and the command line. The [rules](../sim/src/moving.rs) were searched for every order of events, with lost and late requests and restored backups. [Tests](../crates/server/tests/moving.rs) move vaults between two real servers and lose every request in turn, or its answer, or end the server right after it. Each time the same device goes on, gives up, or another administrator goes on, and all devices end in one vault with every edit. Browsers follow. **Open:** starting a move in a browser, and a real browser that asks for permission. If the old server is restored to before the move and has also lost its notes, its administrator's other devices could accept that copy, and there would be two vaults. |
-| Combine two vaults | [Done](apps.md#two-vaults) by bringing one device's content along to the other vault, with an offer in the web panel. [Tests](../js/service/combine.test.ts) lose every request in turn, or its answer, and end the program: nothing is added twice, the vault that was left keeps its content and devices, and nobody else gets access. This differs from the plan, which had an import with an ID and a preview in two services at once: the step is a single one on the device, and sending again is harmless because of the operation IDs. The other devices of the vault that was left have to be connected one by one. **Open:** the offer on Android. |
+| Combine two vaults | [Done](apps.md#two-vaults) by bringing one device's content along to the other vault, with an offer in the web panel and the Android panel. [Tests](../js/service/combine.test.ts) lose every request in turn, or its answer, and end the program: nothing is added twice, the vault that was left keeps its content and devices, and nobody else gets access. This differs from the plan, which had an import with an ID and a preview in two services at once: the step is a single one on the device, and sending again is harmless because of the operation IDs. The other devices of the vault that was left have to be connected one by one. |
 | Load tests with measured numbers, maintenance | Not begun |
 
 ## Measurements
@@ -153,4 +155,4 @@ the library functions that Chromium 68 lacks removed.
 The library for browsers has 220 KB, or 80 KB compressed, and 360 KB as one file for userscripts.
 
 **Not tested:** a real Chromium 68 or 94 engine, any browser other than Chromium, a real userscript
-manager, Android, iOS, TLS and root certificates on a TV, and storage that survives a power cut.
+manager, a real Android device, iOS, TLS and root certificates on a TV, and storage that survives a power cut.

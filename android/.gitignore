@@ -1,0 +1,7 @@
+build/
+.gradle/
+.kotlin/
+local.properties
+# Made by native.sh.
+/kybisis/src/main/jniLibs/
+/kybisis/src/main/kotlin/io/github/danzig666/kybisis/kybisis.kt
