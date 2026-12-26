@@ -37,6 +37,9 @@ jobs:
           for program in kybisis kybisis-client; do
             cp "target/${{ matrix.target }}/release/$program" "dist/$program-${{ matrix.target }}"
           done
+          for name in server client; do
+            node tools/parts.mjs cargo kybisis-$name ${{ matrix.target }} > dist/parts-$name-${{ matrix.target }}.cdx.json
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.copy }}-${{ matrix.target }}
@@ -59,6 +62,7 @@ jobs:
       - run: |
           mkdir dist
           tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --exclude=./test -cf - -C js/dist . | gzip -n > dist/kybisis-web.tar.gz
+          node tools/parts.mjs npm js > dist/parts-web.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.copy }}-web
