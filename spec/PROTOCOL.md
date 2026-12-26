@@ -331,6 +331,9 @@ revision than it has seen.
 - From then on every request for the source gets `closed` with the note. The content of the source is
   deleted, the note is kept.
 - An allowance set for the source stays with the successor.
+- Replacing the source discards the other successors that were prepared for it. An administrator who gets
+  `conflict`, `closed` or `unknown_vault` while preparing or replacing synchronizes first. That shows whether
+  another administrator was faster, or the source itself is gone. Then it decides anew.
 
 ## 9. Restoring the service
 

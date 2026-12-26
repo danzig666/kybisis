@@ -180,4 +180,6 @@ kybisis-client export notes.age
 kybisis-client --data new.db import notes.age --preview
 ```
 
-The file is in the [age](https://age-encryption.org) format, so `age --decrypt` also opens it.
+The file is in the [age](https://age-encryption.org) format, so other programs for that format open it
+too. They need the passphrase exactly as it was printed, with capitals and hyphens. Tried with the format's
+JavaScript library, not with the `age` program.
