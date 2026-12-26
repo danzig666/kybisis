@@ -1,0 +1,519 @@
+{
+  "valid": [
+    {
+      "value": [
+        "null"
+      ],
+      "hex": "f6"
+    },
+    {
+      "value": [
+        "bool",
+        false
+      ],
+      "hex": "f4"
+    },
+    {
+      "value": [
+        "bool",
+        true
+      ],
+      "hex": "f5"
+    },
+    {
+      "value": [
+        "bytes",
+        ""
+      ],
+      "hex": "40"
+    },
+    {
+      "value": [
+        "bytes",
+        "ffffffffffffffffffffffffffffffffffffffffffffffff"
+      ],
+      "hex": "5818ffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
+      "value": [
+        "text",
+        ""
+      ],
+      "hex": "60"
+    },
+    {
+      "value": [
+        "text",
+        "Árvíztűrő tükörfúrógép 🎬"
+      ],
+      "hex": "7824c3817276c3ad7a74c5b172c5912074c3bc6bc3b67266c3ba72c3b367c3a97020f09f8eac"
+    },
+    {
+      "value": [
+        "text",
+        "é"
+      ],
+      "hex": "62c3a9"
+    },
+    {
+      "value": [
+        "text",
+        "é"
+      ],
+      "hex": "6365cc81"
+    },
+    {
+      "value": [
+        "text",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "hex": "79010078787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878"
+    },
+    {
+      "value": [
+        "array",
+        []
+      ],
+      "hex": "80"
+    },
+    {
+      "value": [
+        "array",
+        [
+          [
+            "int",
+            "1"
+          ],
+          [
+            "array",
+            [
+              [
+                "null"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "hex": "820181f6"
+    },
+    {
+      "value": [
+        "map",
+        []
+      ],
+      "hex": "a0"
+    },
+    {
+      "value": [
+        "map",
+        [
+          [
+            "",
+            [
+              "int",
+              "4"
+            ]
+          ],
+          [
+            "a",
+            [
+              "int",
+              "3"
+            ]
+          ],
+          [
+            "aa",
+            [
+              "int",
+              "2"
+            ]
+          ],
+          [
+            "b",
+            [
+              "int",
+              "1"
+            ]
+          ],
+          [
+            "zz",
+            [
+              "int",
+              "6"
+            ]
+          ],
+          [
+            "é",
+            [
+              "int",
+              "5"
+            ]
+          ],
+          [
+            "～",
+            [
+              "int",
+              "7"
+            ]
+          ],
+          [
+            "🎬",
+            [
+              "int",
+              "8"
+            ]
+          ]
+        ]
+      ],
+      "hex": "a8600461610361620162616102627a7a0662c3a90563efbd9e0764f09f8eac08"
+    },
+    {
+      "value": [
+        "int",
+        "0"
+      ],
+      "hex": "00"
+    },
+    {
+      "value": [
+        "int",
+        "0"
+      ],
+      "hex": "00"
+    },
+    {
+      "value": [
+        "int",
+        "23"
+      ],
+      "hex": "17"
+    },
+    {
+      "value": [
+        "int",
+        "-23"
+      ],
+      "hex": "36"
+    },
+    {
+      "value": [
+        "int",
+        "24"
+      ],
+      "hex": "1818"
+    },
+    {
+      "value": [
+        "int",
+        "-24"
+      ],
+      "hex": "37"
+    },
+    {
+      "value": [
+        "int",
+        "255"
+      ],
+      "hex": "18ff"
+    },
+    {
+      "value": [
+        "int",
+        "-255"
+      ],
+      "hex": "38fe"
+    },
+    {
+      "value": [
+        "int",
+        "256"
+      ],
+      "hex": "190100"
+    },
+    {
+      "value": [
+        "int",
+        "-256"
+      ],
+      "hex": "38ff"
+    },
+    {
+      "value": [
+        "int",
+        "65535"
+      ],
+      "hex": "19ffff"
+    },
+    {
+      "value": [
+        "int",
+        "-65535"
+      ],
+      "hex": "39fffe"
+    },
+    {
+      "value": [
+        "int",
+        "65536"
+      ],
+      "hex": "1a00010000"
+    },
+    {
+      "value": [
+        "int",
+        "-65536"
+      ],
+      "hex": "39ffff"
+    },
+    {
+      "value": [
+        "int",
+        "4294967295"
+      ],
+      "hex": "1affffffff"
+    },
+    {
+      "value": [
+        "int",
+        "-4294967295"
+      ],
+      "hex": "3afffffffe"
+    },
+    {
+      "value": [
+        "int",
+        "4294967296"
+      ],
+      "hex": "1b0000000100000000"
+    },
+    {
+      "value": [
+        "int",
+        "-4294967296"
+      ],
+      "hex": "3affffffff"
+    },
+    {
+      "value": [
+        "int",
+        "9007199254740991"
+      ],
+      "hex": "1b001fffffffffffff"
+    },
+    {
+      "value": [
+        "int",
+        "-9007199254740991"
+      ],
+      "hex": "3b001ffffffffffffe"
+    },
+    {
+      "value": [
+        "float",
+        "3ff8000000000000"
+      ],
+      "hex": "f93e00"
+    },
+    {
+      "value": [
+        "float",
+        "bff8000000000000"
+      ],
+      "hex": "f9be00"
+    },
+    {
+      "value": [
+        "float",
+        "412e848100000000"
+      ],
+      "hex": "fa49742408"
+    },
+    {
+      "value": [
+        "float",
+        "3ff199999999999a"
+      ],
+      "hex": "fb3ff199999999999a"
+    },
+    {
+      "value": [
+        "float",
+        "3fb999999999999a"
+      ],
+      "hex": "fb3fb999999999999a"
+    },
+    {
+      "value": [
+        "float",
+        "3e70000000000000"
+      ],
+      "hex": "f90001"
+    },
+    {
+      "value": [
+        "float",
+        "3f0ff80000000000"
+      ],
+      "hex": "f903ff"
+    },
+    {
+      "value": [
+        "float",
+        "36a0000000000000"
+      ],
+      "hex": "fa00000001"
+    },
+    {
+      "value": [
+        "float",
+        "0000000000000001"
+      ],
+      "hex": "fb0000000000000001"
+    },
+    {
+      "value": [
+        "float",
+        "37f282e889eecd16"
+      ],
+      "hex": "fb37f282e889eecd16"
+    },
+    {
+      "value": [
+        "float",
+        "431ffffffffffffe"
+      ],
+      "hex": "fb431ffffffffffffe"
+    },
+    {
+      "value": [
+        "float",
+        "409ffe0000000000"
+      ],
+      "hex": "fa44fff000"
+    },
+    {
+      "value": [
+        "float",
+        "40a0010000000000"
+      ],
+      "hex": "fa45000800"
+    },
+    {
+      "value": [
+        "float",
+        "415fffffe0000000"
+      ],
+      "hex": "fa4affffff"
+    }
+  ],
+  "invalid": [
+    {
+      "why": "integer longer than needed",
+      "hex": "1817"
+    },
+    {
+      "why": "length longer than needed",
+      "hex": "580161"
+    },
+    {
+      "why": "integer above 2^53-1",
+      "hex": "1b0020000000000000"
+    },
+    {
+      "why": "integer below -(2^53-1)",
+      "hex": "3b001fffffffffffff"
+    },
+    {
+      "why": "integral number as a float",
+      "hex": "f93c00"
+    },
+    {
+      "why": "negative zero",
+      "hex": "f98000"
+    },
+    {
+      "why": "float longer than needed",
+      "hex": "fa3fc00000"
+    },
+    {
+      "why": "infinity",
+      "hex": "f97c00"
+    },
+    {
+      "why": "not a number",
+      "hex": "f97e00"
+    },
+    {
+      "why": "integral float outside the safe range",
+      "hex": "fb7e37e43c8800759c"
+    },
+    {
+      "why": "duplicate key",
+      "hex": "a2616101616102"
+    },
+    {
+      "why": "keys out of order",
+      "hex": "a2616201616101"
+    },
+    {
+      "why": "longer key first",
+      "hex": "a262616101616202"
+    },
+    {
+      "why": "integer key",
+      "hex": "a10101"
+    },
+    {
+      "why": "indefinite array",
+      "hex": "9fff"
+    },
+    {
+      "why": "indefinite text",
+      "hex": "7f6161ff"
+    },
+    {
+      "why": "tag",
+      "hex": "c100"
+    },
+    {
+      "why": "undefined",
+      "hex": "f7"
+    },
+    {
+      "why": "unassigned simple value",
+      "hex": "e0"
+    },
+    {
+      "why": "two-byte simple value",
+      "hex": "f820"
+    },
+    {
+      "why": "invalid UTF-8",
+      "hex": "61ff"
+    },
+    {
+      "why": "encoded surrogate",
+      "hex": "63eda080"
+    },
+    {
+      "why": "trailing byte",
+      "hex": "0000"
+    },
+    {
+      "why": "truncated text",
+      "hex": "6261"
+    },
+    {
+      "why": "array longer than the input",
+      "hex": "9bffffffff00000000"
+    },
+    {
+      "why": "empty input",
+      "hex": ""
+    },
+    {
+      "why": "nested too deeply",
+      "hex": "81818181818181818181818181818181818181818181818181818181818181818180"
+    }
+  ]
+}
