@@ -1,5 +1,6 @@
 //! Running the service: start, connections, housekeeping, operator commands and stopping.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,7 @@ use kybisis_core::ids::VaultId;
 use kybisis_core::quota::MIB;
 use kybisis_core::wire::{from_text, to_text};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::sync::{Semaphore, watch};
 use tokio_rustls::TlsAcceptor;
 
@@ -31,6 +32,9 @@ const HANDSHAKE_TIME: Duration = Duration::from_secs(10);
 const IDLE_TIME: Duration = Duration::from_secs(75);
 const DRAIN_TIME: Duration = Duration::from_secs(10);
 const LINK_MINUTES: u64 = 15;
+/// Connections that the operating system holds until they are accepted. With the usual 128, some
+/// devices wait a second or longer when many come back at once. The system may allow fewer.
+const BACKLOG: u32 = 4096;
 
 #[derive(Debug)]
 pub struct Service {
@@ -127,9 +131,7 @@ impl Service {
 
     pub async fn bind(&self) -> Result<TcpListener, String> {
         let address = self.config().listen;
-        TcpListener::bind(address)
-            .await
-            .map_err(|e| format!("cannot listen on {address}: {e}"))
+        listen(address).map_err(|e| format!("cannot listen on {address}: {e}"))
     }
 
     /// Serves until [`Service::stop`]. Then it finishes what is under way.
@@ -513,4 +515,17 @@ async fn serve_connection(
             let _ = connection.await;
         }
     }
+}
+
+fn listen(address: SocketAddr) -> std::io::Result<TcpListener> {
+    let socket = match address {
+        SocketAddr::V4(_) => TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => TcpSocket::new_v6()?,
+    };
+    // As the standard library does it: a restart works right away. On Windows the option would let
+    // another program take over the port.
+    #[cfg(not(windows))]
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    socket.listen(BACKLOG)
 }
