@@ -328,12 +328,18 @@ export class Kybisis {
    * Opens what is stored, synchronizes once and closes it again. For programs that the platform
    * wakes up now and then, such as the background of a browser extension. If they end in the middle
    * of it, the next time goes on from there.
+   *
+   * `work` is called before and after that, for what the program itself does with the content. What it
+   * changes afterwards is sent as well.
    */
-  static async once(options: Options): Promise<Status> {
+  static async once(options: Options, work?: (sync: Kybisis) => Promise<void>): Promise<Status> {
     const store = options.store ?? new IndexedDbStore(options.app);
     const sync = new Kybisis(await Session.open(options.host ?? webHost, store, options.app), options);
     try {
-      return await sync.sync();
+      await work?.(sync);
+      const status = await sync.sync();
+      await work?.(sync);
+      return sync.status.pending > status.pending ? await sync.sync() : status;
     } finally {
       await sync.close();
     }

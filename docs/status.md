@@ -115,8 +115,8 @@ answers, also for the notes and repairs.
 
 | Asked for | State |
 |---|---|
-| Chrome and Firefox extensions | A first [extension](../extension) that saves pages to a list, with the panel for connecting devices. [Tests](../extension/test) load the packages into real browsers. They run with permission for the test server, so **not tested:** the browser's question for that permission. **Open:** bookmarks, icons, encryption of the local copy with a key that scripts cannot read, and publishing in the browsers' stores. |
-| Both browsers and the command line share one list across forced background termination | Chrome and Firefox each share a list with the command line, while the tests end the background at many moments, also in the middle of its work. Alarms send and fetch without an open page. **Open:** both browsers in one list, and a browser that ends completely. |
+| Chrome and Firefox extensions | An [extension](../extension) that saves pages to a list and shares bookmarks, with the panel for connecting devices. [Tests](../extension/test) load the packages into real browsers. They run with permission for the test server, so **not tested:** the browser's questions for permissions, and bookmarks along with a browser's own sync. **Open:** icons, encryption of the local copy with a key that scripts cannot read, and publishing in the browsers' stores. |
+| Both browsers and the command line share one list across forced background termination | Chrome and Firefox each share a list with the command line, while the tests end the background at many moments, also in the middle of its work. Alarms send and fetch without an open page. The bookmarks of Chrome and Firefox are in one vault, also with both backgrounds ended. Thousands of random histories of three simulated browsers end the same everywhere, without a loss. **Open:** a browser that ends completely. |
 
 ## Measurements
 
