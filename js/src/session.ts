@@ -3,7 +3,7 @@
 
 import { compareBytes, concat, type Bytes } from "./bytes.ts";
 import { encode } from "./cbor.ts";
-import { openGrant, openTransition, type Access, type Device as Member, type Transition } from "./control.ts";
+import { follows, openGrant, openTransition, type Access, type Device as Member, type Transition } from "./control.ts";
 import type { Granted, Introduction } from "./connect.ts";
 import { Device } from "./device.ts";
 import { pagesRoot } from "./envelope.ts";
@@ -692,7 +692,8 @@ function moveOn(device: Device, note: Note | undefined): Reply {
   } catch {
     throw damaged(FORGED);
   }
-  if (!same(transition.source, place.vault) || transition.generation !== place.generation + 1) throw damaged(FORGED);
+  if (!follows(transition, place.vault, place.generation)) throw damaged(FORGED);
+  if (transition.origin !== undefined) throw damaged("the way to another service, which is not supported yet,");
   let access: Access | undefined;
   try {
     access = openGrant(identity.delivery, transition);

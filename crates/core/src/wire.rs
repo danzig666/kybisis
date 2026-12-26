@@ -273,6 +273,8 @@ pub struct Page {
     pub head: Cursor,
     pub snapshot: SnapshotId,
     pub read_only: bool,
+    /// The reason is that the vault moves to another service.
+    pub moving: bool,
     /// Tells a device to fetch the device list again.
     pub roster_rev: u64,
     /// The appended operation, new or repeated.
@@ -308,6 +310,7 @@ impl Page {
             ("snapshot_bytes", decimal(self.snapshot_bytes)),
         ];
         fields.extend(self.receipt.map(|op| ("receipt", Value::bytes(op.0))));
+        fields.extend(self.moving.then_some(("moving", Value::Bool(true))));
         map(fields)
     }
 
@@ -332,6 +335,7 @@ impl Page {
             head: Cursor(r.fixed("head")?),
             snapshot: SnapshotId(r.fixed("snapshot")?),
             read_only: r.flag("read_only")?,
+            moving: matches!(r.optional("moving"), Some(Value::Bool(true))),
             receipt: r
                 .optional("receipt")
                 .map(|v| v.as_fixed().map(OpId))
@@ -806,6 +810,7 @@ mod tests {
             head: cursor,
             snapshot,
             read_only: true,
+            moving: false,
             roster_rev: 4,
             receipt: Some(OpId([9; 16])),
             tail_count: 3,

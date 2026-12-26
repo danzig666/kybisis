@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
-use kybisis_core::ids::OpId;
+use kybisis_core::ids::SnapshotId;
 use kybisis_core::moving::{Destination, Source, Step, Wish, next};
 
 /// The rules that make it safe. Without any one of them, something goes wrong.
@@ -58,7 +58,8 @@ enum Request {
 enum Place {
     #[default]
     Absent,
-    Waiting(Option<(u8, u8)>),
+    /// The attempt whose content it has, and what was in the source then.
+    Waiting(u8, u8),
     Active(u8, u8),
     Withdrawn,
 }
@@ -94,14 +95,15 @@ struct State {
     attempts: u8,
 }
 
-fn op(attempt: u8) -> OpId {
-    OpId([attempt; 16])
+/// Attempts begin with 1. 0 is the empty snapshot of a new vault.
+fn op(attempt: u8) -> SnapshotId {
+    SnapshotId([attempt; 16])
 }
 
 fn seen(place: Place) -> Destination {
     match place {
         Place::Absent | Place::Withdrawn => Destination::Absent,
-        Place::Waiting(ready) => Destination::Waiting(ready.map(|(attempt, _)| op(attempt))),
+        Place::Waiting(attempt, _) => Destination::Waiting(op(attempt)),
         Place::Active(attempt, _) => Destination::Active(op(attempt)),
     }
 }
@@ -124,12 +126,12 @@ impl State {
             Request::Arrive(v) => {
                 let returns = self.new[v] == Place::Withdrawn && !rules.withdrawn_for_good;
                 if self.new[v] == Place::Absent || returns {
-                    self.new[v] = Place::Waiting(None);
+                    self.new[v] = Place::Waiting(0, 0);
                 }
             }
             Request::Ready(v, attempt, content) => {
-                if let Place::Waiting(ready) = &mut self.new[v] {
-                    *ready = Some((attempt, content));
+                if let Place::Waiting(..) = self.new[v] {
+                    self.new[v] = Place::Waiting(attempt, content);
                 }
             }
             Request::Freeze(v, attempt, head) => {
@@ -138,14 +140,14 @@ impl State {
                 }
             }
             Request::Activate(v, attempt) => {
-                if let Place::Waiting(Some((ready, content))) = self.new[v]
+                if let Place::Waiting(ready, content) = self.new[v]
                     && (ready == attempt || !rules.activate_checks_attempt)
                 {
                     self.new[v] = Place::Active(ready, content);
                 }
             }
             Request::Withdraw(v) => {
-                if let Place::Waiting(_) = self.new[v] {
+                if let Place::Waiting(..) = self.new[v] {
                     self.new[v] = Place::Withdrawn;
                 }
             }
@@ -192,7 +194,7 @@ impl State {
         };
         let step = next(wish, source, seen(place));
         self.admins[admin] = Admin::default();
-        let first = |op: OpId| op.0[0];
+        let first = |op: SnapshotId| op.0[0];
         match step {
             Step::Arrive if place == Place::Withdrawn => {
                 // The service says that this one cannot come back. Another one can.
@@ -245,7 +247,7 @@ impl State {
             });
         }
         for v in 0..self.new.len() {
-            if let Place::Waiting(_) = self.new[v] {
+            if let Place::Waiting(..) = self.new[v] {
                 add(format!("vault {v} waited for too long"), &|s| {
                     s.new[v] = Place::Withdrawn;
                 });

@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::cbor::{self, Error, Value};
 use crate::ids::{OpId, SnapshotId, VaultId};
+use crate::moving::Destination;
 use crate::sync::Cursor;
 use crate::wire::{Create, Reader, map};
 
@@ -55,6 +56,8 @@ pub fn verify(key: &[u8; 32], purpose: Purpose, body: &[u8], signature: &[u8; 64
 
 /// "The vault `source` is over, and `successor` takes its place." Signed by the administrator of
 /// `source`.
+///
+/// If `origin` is there, the successor is at another service, which counts generations from zero.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transition {
     pub source: VaultId,
@@ -68,9 +71,20 @@ pub struct Transition {
     /// Access to the successor for every remaining device, by delivery key. A device that finds
     /// nothing here was removed.
     pub grants: BTreeMap<[u8; 32], Vec<u8>>,
+    /// Address of the other service, such as `https://sync.example.org`.
+    pub origin: Option<String>,
 }
 
 impl Transition {
+    /// Whether it leads on from this vault.
+    pub fn follows(&self, vault: VaultId, generation: u64) -> bool {
+        let expected = match self.origin {
+            Some(_) => 0,
+            None => generation + 1,
+        };
+        self.source == vault && self.generation == expected
+    }
+
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let grants = self
             .grants
@@ -79,9 +93,13 @@ impl Transition {
                 Value::Array(vec![Value::bytes(*key), Value::bytes(sealed.clone())])
             })
             .collect();
-        cbor::encode(&Value::Array(vec![
+        let kind = match self.origin {
+            Some(_) => "move",
+            None => "replace",
+        };
+        let mut parts = vec![
             Value::Int(1),
-            Value::text("replace"),
+            Value::text(kind),
             Value::bytes(self.source.0),
             Value::bytes(self.successor.0),
             Value::uint(self.generation)?,
@@ -89,7 +107,9 @@ impl Transition {
             Value::bytes(self.admin_pub),
             Value::bytes(self.member_pub),
             Value::Array(grants),
-        ]))
+        ];
+        parts.extend(self.origin.as_ref().map(Value::text));
+        cbor::encode(&Value::Array(parts))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Transition, Error> {
@@ -104,13 +124,16 @@ impl Transition {
             admin_pub,
             member_pub,
             list,
+            rest @ ..,
         ] = value.as_array()?
         else {
             return Err(Error::Shape("a transition of version 1 has nine parts"));
         };
-        if kind != "replace" {
-            return Err(Error::Shape("unknown kind of transition"));
-        }
+        let origin = match (kind.as_str(), rest) {
+            ("replace", []) => None,
+            ("move", [Value::Text(origin)]) => Some(origin.clone()),
+            _ => return Err(Error::Shape("unknown kind of transition")),
+        };
         let mut grants = BTreeMap::new();
         for grant in list.as_array()? {
             let [key, Value::Bytes(sealed)] = grant.as_array()? else {
@@ -134,6 +157,7 @@ impl Transition {
             admin_pub: admin_pub.as_fixed()?,
             member_pub: member_pub.as_fixed()?,
             grants,
+            origin,
         })
     }
 }
@@ -369,6 +393,99 @@ impl StoredRoster {
     }
 }
 
+/// Everything that another administrator needs to finish a move: the body of
+/// `POST /v1/vaults/{V}/move`, without `position` the answer to `GET`.
+///
+/// The attempt is named by the snapshot it is about, which is also the note's `op_id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Departure {
+    /// The exact position the snapshot was built from, and the revision of the device list.
+    pub position: Option<(Cursor, u64)>,
+    /// Not shown to other devices before the new vault takes writes.
+    pub note: Note,
+    /// The device list for the new vault.
+    pub roster: Vec<u8>,
+}
+
+impl Departure {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        let mut entries = vec![
+            ("note", self.note.to_value()),
+            ("roster", Value::bytes(self.roster.clone())),
+        ];
+        if let Some((head, roster_rev)) = &self.position {
+            entries.push(("head", Value::bytes(head.0)));
+            entries.push(("roster_rev", Value::uint(*roster_rev)?));
+        }
+        map(entries)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Departure, Error> {
+        let mut r = Reader::new(bytes)?;
+        let position = match r.optional("head") {
+            Some(head) => Some((Cursor(head.as_fixed()?), r.uint("roster_rev")?)),
+            None => None,
+        };
+        let departure = Departure {
+            position,
+            note: Note::from_value(&r.take("note")?)?,
+            roster: r.bytes("roster")?,
+        };
+        r.end()?;
+        Ok(departure)
+    }
+}
+
+/// `POST /v1/vaults/{V}/arrival/activate`: from now on the new vault takes writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Activate {
+    pub snapshot: SnapshotId,
+    /// The first device list.
+    pub roster: Vec<u8>,
+}
+
+impl Activate {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        map(vec![
+            ("snapshot", Value::bytes(self.snapshot.0)),
+            ("roster", Value::bytes(self.roster.clone())),
+        ])
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Activate, Error> {
+        let mut r = Reader::new(bytes)?;
+        let activate = Activate {
+            snapshot: SnapshotId(r.fixed("snapshot")?),
+            roster: r.bytes("roster")?,
+        };
+        r.end()?;
+        Ok(activate)
+    }
+}
+
+/// The answer to `GET /v1/vaults/{V}/arrival`.
+pub fn encode_arrival(state: Destination) -> Result<Vec<u8>, Error> {
+    let (name, snapshot) = match state {
+        Destination::Waiting(snapshot) => ("waiting", Some(snapshot)),
+        Destination::Active(snapshot) => ("active", Some(snapshot)),
+        Destination::Absent => ("withdrawn", None),
+    };
+    let mut entries = vec![("state", Value::text(name))];
+    entries.extend(snapshot.map(|s| ("snapshot", Value::bytes(s.0))));
+    map(entries)
+}
+
+pub fn decode_arrival(bytes: &[u8]) -> Result<Destination, Error> {
+    let mut r = Reader::new(bytes)?;
+    let snapshot = r.optional("snapshot").map(|s| s.as_fixed().map(SnapshotId));
+    match (r.take("state")?, snapshot.transpose()?) {
+        (Value::Text(s), Some(snapshot)) if s == "waiting" => Ok(Destination::Waiting(snapshot)),
+        (Value::Text(s), Some(snapshot)) if s == "active" => Ok(Destination::Active(snapshot)),
+        (Value::Text(s), None) if s == "withdrawn" => Ok(Destination::Absent),
+        _ => Err(Error::Shape("unknown state of a new vault")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,7 +499,39 @@ mod tests {
             admin_pub: [4; 32],
             member_pub: [5; 32],
             grants: BTreeMap::from([([6; 32], vec![7; 80]), ([8; 32], vec![9; 80])]),
+            origin: None,
         }
+    }
+
+    #[test]
+    fn a_move_says_where_to() {
+        let vault = VaultId([1; 16]);
+        assert!(transition().follows(vault, 0));
+        assert!(!transition().follows(vault, 1));
+        assert!(!transition().follows(VaultId([2; 16]), 0));
+        let away = Transition {
+            origin: Some("https://sync.example.org".to_owned()),
+            generation: 0,
+            ..transition()
+        };
+        assert!(away.follows(vault, 7));
+        assert_eq!(
+            Transition::decode(&away.encode().unwrap()),
+            Ok(away.clone())
+        );
+        // Neither kind passes for the other.
+        let mut value = cbor::decode(&away.encode().unwrap()).unwrap();
+        let Value::Array(parts) = &mut value else {
+            panic!()
+        };
+        parts[1] = Value::text("replace");
+        assert!(Transition::decode(&cbor::encode(&value).unwrap()).is_err());
+        let Value::Array(parts) = &mut value else {
+            panic!()
+        };
+        parts[1] = Value::text("move");
+        parts.pop();
+        assert!(Transition::decode(&cbor::encode(&value).unwrap()).is_err());
     }
 
     #[test]

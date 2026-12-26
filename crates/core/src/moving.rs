@@ -4,9 +4,11 @@
 //! What to do follows from the two answers alone, so another administrator can go on after a crash,
 //! and it does not matter how many try at the same time.
 //!
+//! An attempt is named by the snapshot with which it fills the new vault.
+//!
 //! The simulator goes through every order of events, see `sim/src/moving.rs`.
 
-use crate::ids::OpId;
+use crate::ids::SnapshotId;
 
 /// What the service that has the vault says about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +16,7 @@ pub enum Source {
     /// It takes writes.
     Open,
     /// It takes no writes, until this attempt succeeded or was given up.
-    Frozen(OpId),
+    Frozen(SnapshotId),
     /// It has published where the vault is now.
     Closed,
 }
@@ -22,12 +24,13 @@ pub enum Source {
 /// What the other service says about the new vault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Destination {
-    /// It never came, waited for too long, or was withdrawn.
+    /// It never came, or it waited for too long or was withdrawn, and then it never comes back.
     Absent,
-    /// It takes no writes yet. The attempt whose content is complete, if there is one.
-    Waiting(Option<OpId>),
+    /// It takes no writes yet. The attempt whose content it has. The first snapshot is empty and
+    /// belongs to none.
+    Waiting(SnapshotId),
     /// It takes writes. That is final.
-    Active(OpId),
+    Active(SnapshotId),
 }
 
 /// What the user wants.
@@ -39,17 +42,17 @@ pub enum Wish {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Announce the new vault to the other service. Only the device that has decided on the move can
-    /// do that.
+    /// Announce a new vault to the other service. Only the device that has decided on the move can
+    /// do that. If the last one was withdrawn, it has to be another one.
     Arrive,
     /// Copy the content for a new attempt, and freeze the source if nothing was written since.
     Copy,
-    Activate(OpId),
+    Activate(SnapshotId),
     /// Close the source, which then tells every device where to go.
-    Forward(OpId),
+    Forward(SnapshotId),
     /// Give the new vault up for good.
     Withdraw,
-    Unfreeze(OpId),
+    Unfreeze(SnapshotId),
     /// The vault has moved.
     Moved,
     /// The vault is where it was, and the new one is gone.
@@ -63,7 +66,7 @@ pub fn next(wish: Wish, source: Source, destination: Destination) -> Step {
         (Source::Closed, _) => Step::Moved,
         // Also if the source is open, because its service was restored from a backup.
         (_, Destination::Active(attempt)) => Step::Forward(attempt),
-        (Source::Frozen(attempt), Destination::Waiting(Some(ready)))
+        (Source::Frozen(attempt), Destination::Waiting(ready))
             if ready == attempt && wish == Wish::Move =>
         {
             Step::Activate(attempt)

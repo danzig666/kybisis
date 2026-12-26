@@ -59,6 +59,11 @@ class Fields {
     if (!Array.isArray(value)) throw malformed(name);
     return value;
   }
+
+  /** For what is only there if it is true. */
+  maybeFlag(name: string): boolean {
+    return this.map.get(name) === true;
+  }
 }
 
 function bytes(value: Value | undefined, length: number | undefined, what: string): Bytes {
@@ -160,6 +165,8 @@ export interface Page {
   head: Bytes;
   snapshot: Bytes;
   readOnly: boolean;
+  /** The reason is that the vault moves to another service. */
+  moving: boolean;
   /** Tells a device to fetch the device list again. */
   rosterRev: number;
   receipt: Bytes | undefined;
@@ -184,6 +191,7 @@ export function decodePage(content: Bytes): Page {
     head: fields.bytes("head", 16),
     snapshot: fields.bytes("snapshot", 16),
     readOnly: fields.flag("read_only"),
+    moving: fields.maybeFlag("moving"),
     rosterRev: fields.count("roster_rev"),
     receipt: fields.maybe("receipt", 16),
     tailCount: fields.count("tail_count"),

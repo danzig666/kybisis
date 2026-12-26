@@ -368,6 +368,7 @@ impl Session {
             admin_pub: next.admin_pub,
             member_pub: next.member_pub(),
             grants,
+            origin: None,
         };
         let own = self.place.keys.admin.as_ref().ok_or_else(not_admin)?;
         let note = Note::new(&own.signing_key(), &transition)?;
@@ -402,8 +403,13 @@ impl Session {
         let note = Note { body, signature };
         let transition = note
             .verified(&self.place.admin_pub)
-            .filter(|t| t.source == self.place.vault && t.generation == self.place.generation + 1)
+            .filter(|t| t.follows(self.place.vault, self.place.generation))
             .ok_or_else(forged)?;
+        if transition.origin.is_some() {
+            return Err(Error::Invalid(
+                "the vault moved to another service, which is not supported yet".to_owned(),
+            ));
+        }
         if !transition.grants.contains_key(&self.device()) {
             return Ok(Closure::Revoked);
         }
