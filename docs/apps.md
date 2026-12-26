@@ -47,7 +47,9 @@ A server lets in only the web pages it knows. Whoever runs it lists the app's ad
 - **Fields merge one by one.** If two devices change different fields of a record, both changes stay. If
   they change the same field, the later one stays, and the other is in `sync.recent()` on the device
   that made it.
-- **Deleting wins over editing.** `put` and `patch` do not bring a deleted record back. `recreate` does.
+- **Deleting wins over editing.** An edit from a device that did not know of the deletion yet does not
+  bring the record back. `put` after the deletion does. `patch` then fails, and `recreate` is `put` for
+  deleted records only.
 - **There is no schema.** The library does not check what the fields of a record are. Versions of an app
   that know a field keep it, and so do versions that do not. Add new fields with new names, treat
   missing ones as normal, and use another `app` for content that older versions must not touch.

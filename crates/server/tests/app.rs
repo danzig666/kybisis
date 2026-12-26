@@ -1,0 +1,625 @@
+//! Native apps with the real server.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use common::{Server, field, free_port, text};
+use kybisis_client::{
+    App, Connecting, Error, Options, Reason, State, Status, Step, Transport, Trouble, Value,
+    default_transport,
+};
+use ureq::http::{Request, Response};
+
+/// The real network, which a test can cut or slow down.
+struct Wire {
+    real: Arc<dyn Transport>,
+    is_cut: AtomicBool,
+    /// How long answers to anything but a wait take longer.
+    delay: Mutex<Duration>,
+    /// Loses the answer to the next request with this method and end of its path.
+    lose: Mutex<Option<(&'static str, &'static str)>>,
+    seen: Mutex<Vec<(String, Vec<u8>)>>,
+    open: AtomicUsize,
+}
+
+impl Wire {
+    fn new() -> Arc<Wire> {
+        Arc::new(Wire {
+            real: default_transport().unwrap(),
+            is_cut: AtomicBool::new(false),
+            delay: Mutex::default(),
+            lose: Mutex::default(),
+            seen: Mutex::default(),
+            open: AtomicUsize::new(0),
+        })
+    }
+
+    fn cut(&self, is_cut: bool) {
+        self.is_cut.store(is_cut, Ordering::Relaxed);
+    }
+
+    /// Requests so far that start like this, such as `POST`.
+    fn seen(&self, start: &str) -> Vec<(String, Vec<u8>)> {
+        let seen = self.seen.lock().unwrap();
+        let found = seen.iter().filter(|(line, _)| line.starts_with(start));
+        found.cloned().collect()
+    }
+}
+
+impl Transport for Wire {
+    fn run(&self, request: Request<Vec<u8>>) -> Result<Response<Vec<u8>>, String> {
+        let line = format!("{} {}", request.method(), request.uri());
+        let is_wait = line.contains("wait=") && !line.contains("wait=0");
+        self.seen
+            .lock()
+            .unwrap()
+            .push((line.clone(), request.body().clone()));
+        if self.is_cut.load(Ordering::Relaxed) {
+            return Err("cut".to_owned());
+        }
+        self.open.fetch_add(usize::from(is_wait), Ordering::Relaxed);
+        let answer = self.real.run(request);
+        self.open.fetch_sub(usize::from(is_wait), Ordering::Relaxed);
+        if !is_wait {
+            std::thread::sleep(*self.delay.lock().unwrap());
+        }
+        let lost = self
+            .lose
+            .lock()
+            .unwrap()
+            .take_if(|(method, end)| line.starts_with(*method) && line.ends_with(*end));
+        match lost {
+            Some(_) => Err("lost".to_owned()),
+            None => answer,
+        }
+    }
+}
+
+struct Device {
+    app: App,
+    wire: Arc<Wire>,
+    options: Options,
+}
+
+impl Device {
+    fn new(server: &Server, name: &str) -> Device {
+        let wire = Wire::new();
+        let mut options = Options::new(server.path(name), "test");
+        options.device_name = name.to_owned();
+        options.relay = Some(server.origin.clone());
+        options.is_shared = name.starts_with("TV");
+        options.transport = Some(wire.clone());
+        let app = App::open(options.clone(), || {}).unwrap();
+        Device { app, wire, options }
+    }
+
+    /// As after switching it off and on.
+    fn restart(&mut self) {
+        self.app.close();
+        self.app = App::open(self.options.clone(), || {}).unwrap();
+    }
+
+    fn put(&self, id: &str, value: &str) {
+        self.app
+            .put("notes", id, field(Value::text(value)))
+            .unwrap();
+    }
+
+    fn notes(&self) -> BTreeMap<String, String> {
+        let notes = self.app.list("notes");
+        let text = |fields: &BTreeMap<String, Value>| fields["value"].as_text().unwrap().to_owned();
+        notes
+            .iter()
+            .map(|(id, item)| (id.clone(), text(&item.fields)))
+            .collect()
+    }
+
+    fn until(&self, what: &str, time: Duration, is_so: impl Fn(&Device) -> bool) {
+        let begun = Instant::now();
+        let mut seen = 0;
+        while !is_so(self) {
+            let status = self.app.status();
+            assert!(begun.elapsed() < time, "{what} did not happen: {status:?}");
+            // News wake it up. The rest is for what is not in the app.
+            seen = self.app.wait_for_news(seen, Duration::from_millis(100));
+        }
+    }
+
+    fn until_state(&self, state: State) -> Status {
+        let what = format!("{state:?}");
+        self.until(&what, Duration::from_secs(20), |d| {
+            d.app.status().state == state
+        });
+        self.app.status()
+    }
+
+    /// Until it has everything and waits for news.
+    fn until_idle(&self) {
+        self.until("waiting", Duration::from_secs(20), |d| {
+            let status = d.app.status();
+            status.state == State::Current
+                && status.pending == 0
+                && d.wire.open.load(Ordering::Relaxed) > 0
+        });
+    }
+
+    fn step(&self, connecting: &Connecting, is_it: impl Fn(&Step) -> bool) -> Step {
+        let begun = Instant::now();
+        let mut seen = 0;
+        loop {
+            let step = connecting.step();
+            if is_it(&step) {
+                return step;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(20), "{step:?}");
+            seen = self.app.wait_for_news(seen, Duration::from_millis(100));
+        }
+    }
+}
+
+fn is_shown(step: &Step) -> bool {
+    matches!(step, Step::Code { code: Some(_), .. })
+}
+
+fn is_question(step: &Step) -> bool {
+    matches!(step, Step::Confirm { .. })
+}
+
+fn is_done(step: &Step) -> bool {
+    matches!(step, Step::Done { .. })
+}
+
+/// Connects two devices with digits. Gives the questions they asked.
+fn pair(shows: &Device, types: &Device, merge: bool) -> [Step; 2] {
+    let (showing, typing) = (shows.app.connect(), types.app.connect());
+    showing.start(false);
+    let Step::Code {
+        code: Some(code), ..
+    } = shows.step(&showing, is_shown)
+    else {
+        unreachable!()
+    };
+    typing.enter(code.digits.as_ref().unwrap());
+    let questions = [
+        shows.step(&showing, is_question),
+        types.step(&typing, is_question),
+    ];
+    let value = |step: &Step| match step {
+        Step::Confirm { value, .. } => value.clone(),
+        _ => unreachable!(),
+    };
+    assert_eq!(value(&questions[0]), value(&questions[1]));
+    showing.confirm(merge);
+    typing.confirm(merge);
+    shows.step(&showing, is_done);
+    types.step(&typing, is_done);
+    questions
+}
+
+fn open_server() -> Server {
+    let port = free_port();
+    Server::with(
+        port,
+        format!("http://127.0.0.1:{port}"),
+        "create = \"open\"",
+    )
+}
+
+fn setup_link(server: &Server) -> String {
+    let link = server.command(&["link"]).unwrap();
+    link.lines().next().unwrap().to_owned()
+}
+
+fn with_vault(server: &Server, name: &str) -> Device {
+    let device = Device::new(server, name);
+    let connecting = device.app.connect();
+    connecting.enter(&setup_link(server));
+    device.step(
+        &connecting,
+        |s| matches!(s, Step::Code { is_created, .. } if *is_created),
+    );
+    device
+}
+
+const SOON: Duration = Duration::from_secs(5);
+
+/// The first exit criterion for televisions: both have favourites, nobody types more than digits,
+/// and everything is there after they were switched off.
+#[test]
+fn two_televisions_connect_with_digits_and_keep_everything() {
+    let server = open_server();
+    let mut one = Device::new(&server, "TV 1");
+    let mut two = Device::new(&server, "TV 2");
+    one.put("a", "from one");
+    two.put("b", "from two");
+    assert_eq!(one.app.status().state, State::Local);
+    let questions = pair(&one, &two, true);
+    // The one where someone types manages the other.
+    assert!(matches!(
+        questions[0],
+        Step::Confirm {
+            gives: false,
+            count: 1,
+            ..
+        }
+    ));
+    assert!(matches!(
+        questions[1],
+        Step::Confirm {
+            gives: true,
+            makes: true,
+            ..
+        }
+    ));
+    let both = |d: &Device| d.notes().len() == 2;
+    one.until("the note of the other", SOON, both);
+    two.until("the note of the other", SOON, both);
+    assert_eq!(one.notes(), two.notes());
+    for device in [&mut one, &mut two] {
+        let devices = device.app.devices();
+        device.wire.cut(true);
+        device.restart();
+        assert_eq!(device.notes().len(), 2);
+        assert_eq!(device.app.devices(), devices);
+        assert_eq!(devices.len(), 2);
+        device.until_state(State::Unavailable);
+        assert!(device.app.status().synced_ms.is_some());
+        device.wire.cut(false);
+    }
+    one.put("c", "after that");
+    two.until("the new note", Duration::from_secs(10), |d| {
+        d.notes().len() == 3
+    });
+    assert!(two.app.status().is_admin && !one.app.status().is_admin);
+}
+
+#[test]
+fn an_edit_never_waits_for_a_request() {
+    let server = Server::new();
+    let device = with_vault(&server, "a");
+    device.until_idle();
+    let begun = Instant::now();
+    device.put("1", "while it waits for news");
+    assert!(begun.elapsed() < Duration::from_secs(1));
+    assert_eq!(device.notes()["1"], "while it waits for news");
+    // It does not take until the service has answered the wait.
+    device.until("sending", SOON, |d| d.app.status().pending == 0);
+
+    // The same while something is being sent, and while there is no network.
+    *device.wire.delay.lock().unwrap() = Duration::from_secs(2);
+    let before = device.wire.seen("POST").len();
+    device.put("2", "slow");
+    device.until("a request", SOON, |d| d.wire.seen("POST").len() > before);
+    let begun = Instant::now();
+    device.put("3", "during that");
+    device.wire.cut(true);
+    device.put("4", "without a network");
+    assert!(begun.elapsed() < Duration::from_secs(1));
+    assert_eq!(device.notes().len(), 4);
+    device.until_state(State::Unavailable);
+    let begun = Instant::now();
+    device.put("5", "during a pause");
+    assert!(begun.elapsed() < Duration::from_secs(1));
+    *device.wire.delay.lock().unwrap() = Duration::ZERO;
+    device.wire.cut(false);
+    device.app.set_online(true);
+    device.until("sending", Duration::from_secs(20), |d| {
+        d.app.status().pending == 0
+    });
+}
+
+/// What the service has, as another device sees it.
+fn as_seen_by_another(server: &Server, device: &Device, name: &str) -> Vec<String> {
+    let other = Device::new(server, name);
+    pair(&other, device, true);
+    other.notes().into_values().collect()
+}
+
+#[test]
+fn only_a_wait_is_cut_off() {
+    let server = Server::new();
+    let device = with_vault(&server, "a");
+    device.until_idle();
+    *device.wire.delay.lock().unwrap() = Duration::from_millis(300);
+    for n in 0..5 {
+        let before = device.wire.seen("POST").len();
+        device.put(&n.to_string(), "x");
+        device.until("a request", SOON, |d| d.wire.seen("POST").len() > before);
+        // None of these ends it.
+        device.app.set_visible(true);
+        device.app.set_online(true);
+        device.put("other", &n.to_string());
+    }
+    device.until("sending", SOON, |d| d.app.status().pending == 0);
+    *device.wire.delay.lock().unwrap() = Duration::ZERO;
+    // An interrupted request would have been sent once more, the same to the byte.
+    let mut sent = device.wire.seen("POST");
+    let all = sent.len();
+    sent.sort();
+    sent.dedup();
+    assert_eq!(sent.len(), all);
+    assert_eq!(as_seen_by_another(&server, &device, "b").len(), 6);
+}
+
+#[test]
+fn an_edit_is_stored_when_its_call_returns() {
+    let server = Server::new();
+    let device = with_vault(&server, "a");
+    device.until_idle();
+    device.wire.cut(true);
+    device.put("1", "first");
+    device
+        .app
+        .batch(|b| {
+            b.put("notes", "2", field(Value::text("second")));
+            b.delete("notes", "1");
+        })
+        .unwrap();
+    let refused = device.app.batch(|b| {
+        b.put("notes", "3", field(Value::text("third")));
+        b.delete("notes", "unknown");
+    });
+    assert!(matches!(refused, Err(Error::Edit(_))));
+    // What a computer that loses its power now would have.
+    for suffix in ["", "-wal"] {
+        let name = |start: &str| server.path(&format!("{start}{suffix}"));
+        if name("a").exists() {
+            std::fs::copy(name("a"), name("copy")).unwrap();
+        }
+    }
+    let mut options = device.options.clone();
+    options.path = server.path("copy");
+    let copy = App::open(options, || {}).unwrap();
+    assert_eq!(*copy.content(), *device.app.content());
+    assert_eq!(device.notes().into_keys().collect::<Vec<_>>(), ["2"]);
+}
+
+#[test]
+fn an_edit_reaches_another_device_at_once() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    let two = Device::new(&server, "two");
+    let questions = pair(&one, &two, true);
+    assert!(matches!(
+        questions[0],
+        Step::Confirm {
+            gives: true,
+            makes: false,
+            ..
+        }
+    ));
+    for n in 0..5 {
+        let (from, to) = if n % 2 == 0 {
+            (&one, &two)
+        } else {
+            (&two, &one)
+        };
+        from.until_idle();
+        to.until_idle();
+        let id = n.to_string();
+        from.put(&id, "x");
+        to.until("the edit", SOON, |d| d.notes().contains_key(&id));
+    }
+}
+
+#[test]
+fn a_vault_can_replace_what_was_here() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    one.put("a", "from one");
+    let mut two = Device::new(&server, "two");
+    two.put("b", "from two");
+    pair(&one, &two, false);
+    let only = |d: &Device| d.notes().into_values().collect::<Vec<_>>() == ["from one"];
+    two.until("the content of the vault", SOON, only);
+    two.restart();
+    assert!(only(&two));
+    one.until_idle();
+    assert!(only(&one));
+}
+
+#[test]
+fn what_is_here_survives_a_vault_that_is_refused() {
+    let server = Server::new();
+    let mut device = Device::new(&server, "a");
+    device.put("1", "mine");
+    let link = setup_link(&server);
+    let connecting = device.app.connect();
+    // Someone else uses it first.
+    let other = Device::new(&server, "b");
+    let others = other.app.connect();
+    others.enter(&link);
+    other.step(&others, is_shown);
+    connecting.enter(&link);
+    device.step(&connecting, |s| {
+        matches!(
+            s,
+            Step::Code {
+                trouble: Some(Trouble::SetupRefused),
+                ..
+            }
+        )
+    });
+    assert_eq!(device.app.status().state, State::Local);
+    device.restart();
+    assert_eq!(device.notes()["1"], "mine");
+    // An answer that gets lost costs nothing.
+    *device.wire.lose.lock().unwrap() = Some(("POST", ""));
+    let connecting = device.app.connect();
+    connecting.enter(&setup_link(&server));
+    device.until("a vault", Duration::from_secs(20), |d| {
+        d.app.status().state == State::Current && d.app.status().pending == 0
+    });
+    assert_eq!(as_seen_by_another(&server, &device, "c"), ["mine"]);
+}
+
+#[test]
+fn troubles_have_names() {
+    let server = Server::new();
+    let device = Device::new(&server, "a");
+    let connecting = device.app.connect();
+    let because = |reason| move |step: &Step| matches!(step, Step::Code { trouble: Some(Trouble::Because(r)), .. } if *r == reason);
+    connecting.enter("something else");
+    device.step(&connecting, because(Reason::NotACode));
+    connecting.enter("1234 5678 9012");
+    device.step(&connecting, |s| {
+        matches!(
+            s,
+            Step::Code {
+                trouble: Some(_),
+                code: Some(_),
+                ..
+            }
+        )
+    });
+    connecting.enter("ABCD EFGH IJKL MNOP QRST UVWX YZ23 4567");
+    device.step(&connecting, |s| {
+        matches!(
+            s,
+            Step::Code {
+                trouble: Some(_),
+                ..
+            }
+        )
+    });
+
+    // Neither has a vault, and this service does not let everyone make one.
+    let other = Device::new(&server, "b");
+    let others = other.app.connect();
+    others.start(false);
+    let Step::Code {
+        code: Some(code), ..
+    } = other.step(&others, is_shown)
+    else {
+        unreachable!()
+    };
+    connecting.enter(&code.link);
+    let no_vault = |s: &Step| {
+        matches!(
+            s,
+            Step::Failed {
+                trouble: Trouble::NoVault,
+                ..
+            }
+        )
+    };
+    device.step(&connecting, no_vault);
+    other.step(&others, no_vault);
+
+    device.wire.cut(true);
+    let begun = Instant::now();
+    connecting.start(false);
+    drop(connecting);
+    device.app.close();
+    assert!(begun.elapsed() < Duration::from_secs(1));
+    assert!(device.app.put("notes", "1", BTreeMap::new()).is_err());
+}
+
+#[test]
+fn someone_can_say_no() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    let two = Device::new(&server, "two");
+    let (showing, typing) = (one.app.connect(), two.app.connect());
+    showing.start(true);
+    let Step::Code {
+        code: Some(code), ..
+    } = one.step(&showing, is_shown)
+    else {
+        unreachable!()
+    };
+    typing.enter(&code.link);
+    one.step(&showing, is_question);
+    let question = two.step(&typing, is_question);
+    assert!(matches!(question, Step::Confirm { as_admin: true, .. }));
+    showing.confirm(true);
+    // Also by closing the window.
+    drop(typing);
+    one.step(&showing, |s| {
+        matches!(
+            s,
+            Step::Code {
+                trouble: Some(Trouble::Because(Reason::Declined)),
+                ..
+            }
+        )
+    });
+    assert_eq!(one.app.devices().len(), 1);
+    assert_eq!(two.app.status().state, State::Local);
+}
+
+#[test]
+fn a_removed_device_keeps_its_content_and_can_come_back() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    one.put("1", "hello");
+    let two = Device::new(&server, "two");
+    pair(&one, &two, true);
+    two.until("the content", SOON, |d| d.notes().len() == 1);
+    let find = |devices: Vec<kybisis_client::DeviceInfo>| {
+        devices.into_iter().find(|d| !d.is_this).unwrap().key
+    };
+    one.app.remove_device(find(one.app.devices())).unwrap();
+    two.until_state(State::Removed);
+    assert!(two.app.devices().is_empty());
+    two.put("2", "alone");
+    one.put("3", "without it");
+    pair(&one, &two, true);
+    let all = |d: &Device| d.notes().len() == 3;
+    two.until("everything", SOON, all);
+    one.until("everything", SOON, all);
+
+    two.app.disconnect().unwrap();
+    assert_eq!(two.app.status().state, State::Local);
+    two.put("4", "mine");
+    assert_eq!(two.notes().len(), 4);
+    assert_eq!(one.app.sync().unwrap().state, State::Current);
+    assert!(all(&one));
+}
+
+#[test]
+fn a_recovery_sheet_connects_an_app() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    one.put("1", "hello");
+    one.app.sync().unwrap();
+    let sheet = one.app.new_recovery_sheet().unwrap();
+    assert!(one.app.has_recovery_sheet());
+    one.app.close();
+    let two = Device::new(&server, "two");
+    two.put("2", "more");
+    let connecting = two.app.connect();
+    connecting.enter(&sheet.link);
+    let done = two.step(&connecting, is_done);
+    assert!(matches!(
+        done,
+        Step::Done {
+            count: 2,
+            state: State::Current
+        }
+    ));
+    assert!(two.app.status().is_admin);
+    assert_eq!(two.app.devices().len(), 2);
+}
+
+/// Closing does not wait for the service, and the file is free at once.
+#[test]
+fn an_app_can_be_closed_at_any_time() {
+    let server = Server::new();
+    let mut device = with_vault(&server, "a");
+    device.until_idle();
+    for _ in 0..3 {
+        let begun = Instant::now();
+        device.restart();
+        assert!(begun.elapsed() < Duration::from_secs(1));
+        device.until_idle();
+    }
+    device.app.close();
+    let mut session = kybisis_client::Session::open(&server.path("a")).unwrap();
+    session.put("notes", "1", field(Value::text("x"))).unwrap();
+    assert_eq!(text(&session, "1").unwrap(), "x");
+}

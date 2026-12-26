@@ -43,6 +43,14 @@ impl NewDevice {
         }
     }
 
+    pub(crate) fn key(&self) -> DeliveryKey {
+        DeliveryKey::new(*self.delivery.expose())
+    }
+
+    pub(crate) fn into_key(self) -> DeliveryKey {
+        self.delivery
+    }
+
     pub fn introduce(&self) -> Introduction {
         Introduction {
             app: self.app.clone(),
@@ -380,9 +388,10 @@ impl Met {
         talk.send(&meeting.decline()?)
     }
 
-    /// Lets the other device know at once that nothing more will come.
-    pub(crate) fn end(&mut self) {
-        self.talk.end();
+    /// Tries that for a few seconds only. Then the other device has to wait.
+    pub(crate) fn decline_soon(mut self) -> Result<(), Error> {
+        self.talk.until = self.talk.until.min(Instant::now() + PATIENCE);
+        self.decline()
     }
 
     pub(crate) fn relay(&self) -> &str {
@@ -435,7 +444,7 @@ impl Met {
                     // An earlier attempt got lost, or its answer did.
                     Session::open_by(dial, path)?.settled(path)?
                 } else {
-                    let key = DeliveryKey::new(*device.delivery.expose());
+                    let key = device.key();
                     Session::found(dial, path, &relay, &device.app, &device.name, key, None)?
                 };
                 session.replace(Some(made));

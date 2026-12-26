@@ -24,7 +24,7 @@ use crate::transport::{Network, Transport, default_transport};
 
 const LIFETIME_S: u64 = 60;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Error {
     /// The service cannot be reached. Nothing is lost; try again later.
     Offline(String),
@@ -159,7 +159,7 @@ pub fn random<const N: usize>() -> [u8; N] {
     bytes
 }
 
-fn wall_ms() -> u64 {
+pub fn wall_ms() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |d| d.as_millis() as u64)
 }

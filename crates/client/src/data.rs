@@ -271,11 +271,18 @@ impl Shown {
 /// there while an answer is awaited and between the exchanges. An app can edit it there.
 #[derive(Default)]
 pub struct Shared {
-    slot: Mutex<Option<Data>>,
+    slot: Mutex<Slot>,
     returned: Condvar,
     /// For an app. Without one, nobody looks.
     shown: Option<Mutex<Shown>>,
     changed: Option<Box<dyn Fn() + Send + Sync>>,
+}
+
+#[derive(Default)]
+struct Slot {
+    data: Option<Data>,
+    /// The app has closed it. Nothing comes back, and nobody waits for it.
+    is_closed: bool,
 }
 
 impl fmt::Debug for Shared {
@@ -293,7 +300,10 @@ impl Shared {
         let mut shown = Shown::default();
         shown.update(&mut data);
         Shared {
-            slot: Mutex::new(Some(data)),
+            slot: Mutex::new(Slot {
+                data: Some(data),
+                is_closed: false,
+            }),
             returned: Condvar::new(),
             shown: Some(Mutex::new(shown)),
             changed: Some(Box::new(changed)),
@@ -324,32 +334,47 @@ impl Shared {
 
     fn put(&self, mut data: Data) {
         let changed = self.show(&mut data);
-        *self.slot.lock().expect(NO_PANIC) = Some(data);
+        {
+            let mut slot = self.slot.lock().expect(NO_PANIC);
+            if !slot.is_closed {
+                slot.data = Some(data);
+            }
+        }
         self.returned.notify_all();
         self.call(changed);
     }
 
-    /// The slot with the data in it. Waits until whoever has it is done.
-    fn full(&self) -> MutexGuard<'_, Option<Data>> {
+    /// Lets go of the file, at the latest when an exchange returns it.
+    pub fn close(&self) {
+        let mut slot = self.slot.lock().expect(NO_PANIC);
+        slot.is_closed = true;
+        slot.data = None;
+        self.returned.notify_all();
+    }
+
+    /// The slot with the data in it, unless it is closed. Waits until whoever has it is done.
+    fn full(&self) -> MutexGuard<'_, Slot> {
         let slot = self.slot.lock().expect(NO_PANIC);
-        let empty = |slot: &mut Option<Data>| slot.is_none();
+        let empty = |slot: &mut Slot| slot.data.is_none() && !slot.is_closed;
         self.returned.wait_while(slot, empty).expect(NO_PANIC)
     }
 
+    /// An app closes it only after the exchange has ended.
     fn take(&self) -> Data {
-        self.full().take().expect("it is full")
+        self.full().data.take().expect("it is open")
     }
 
     /// Uses the data where it is. Only for edits: an exchange that is waiting for an answer relies
     /// on everything else.
-    pub fn with<T>(&self, run: impl FnOnce(&mut Data) -> T) -> T {
+    pub fn with<T>(&self, run: impl FnOnce(&mut Data) -> T) -> Result<T, Error> {
         let mut slot = self.full();
-        let data = slot.as_mut().expect("it is full");
+        let closed = || Error::Local("this app is closed".to_owned());
+        let data = slot.data.as_mut().ok_or_else(closed)?;
         let result = run(data);
         let changed = self.show(data);
         drop(slot);
         self.call(changed);
-        result
+        Ok(result)
     }
 }
 
@@ -461,7 +486,7 @@ mod tests {
             let n = u64::from_be_bytes(random());
             if n % 4 > 0 {
                 let edit = |data: &mut Data| data.edit(|r, op| write(r, n >> 8, op()));
-                shared.with(edit).unwrap();
+                shared.with(edit).unwrap().unwrap();
             } else {
                 let mut held = Held::new(&shared);
                 write(&mut others, n >> 8, OpId(random())).unwrap();
@@ -476,10 +501,12 @@ mod tests {
                 held.save(Touched::Keys(keys)).unwrap();
             }
             let shown = shared.shown();
-            shared.with(|data| {
-                assert_eq!(*shown.content, Content::of(&data.client.replica));
-                assert_eq!(shown.pending, data.client.replica.outbox().len());
-            });
+            shared
+                .with(|data| {
+                    assert_eq!(*shown.content, Content::of(&data.client.replica));
+                    assert_eq!(shown.pending, data.client.replica.outbox().len());
+                })
+                .unwrap();
         }
     }
 

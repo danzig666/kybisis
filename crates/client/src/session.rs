@@ -22,7 +22,7 @@ use kybisis_core::wire::{
 };
 
 use crate::data::{Held, NOWHERE};
-use crate::http::{Dial, Error, Http, random};
+use crate::http::{Dial, Error, Http, Reason, random};
 use crate::local::Touched;
 use crate::place::{Identity, Place};
 
@@ -172,7 +172,14 @@ impl Entrance {
     }
 }
 
-fn not_connected() -> Error {
+/// The service and the permission in a setup link.
+pub(crate) fn setup_link(link: &str) -> Result<(String, [u8; 16]), Error> {
+    let bad = || Error::Connecting(Reason::NotACode);
+    let (origin, token) = link.trim().split_once("/c#setup=").ok_or_else(bad)?;
+    Ok((origin.to_owned(), from_text(token).ok_or_else(bad)?))
+}
+
+pub(crate) fn not_connected() -> Error {
     Error::Local("it is not connected to a vault".to_owned())
 }
 
@@ -196,11 +203,9 @@ impl Session {
         app: &str,
         name: &str,
     ) -> Result<Session, Error> {
-        let bad = || Error::Invalid("this is not a setup link".to_owned());
-        let (origin, token) = link.trim().split_once("/c#setup=").ok_or_else(bad)?;
-        let token = from_text(token).ok_or_else(bad)?;
+        let (origin, token) = setup_link(link)?;
         let delivery = DeliveryKey::new(random());
-        Session::found(dial, path, origin, app, name, delivery, Some(token))
+        Session::found(dial, path, &origin, app, name, delivery, Some(token))
     }
 
     /// Creates a vault at a service that lets anyone do so, or with the `token` of a setup link.

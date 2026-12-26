@@ -31,7 +31,7 @@ jobs:
       - run: rustup default ${{ env.RUST }}
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # Without exports, for programs that do not need the many crates they bring.
+      # Without exports, the command line and the built-in network stack, for programs that bring their own.
       - run: cargo clippy -p kybisis-client --no-default-features --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo run --locked -p kybisis-fixtures -- --check
