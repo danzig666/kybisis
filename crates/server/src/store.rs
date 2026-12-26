@@ -462,9 +462,9 @@ pub fn has_room(db: &Connection, limits: &Limits) -> Result<bool> {
     if limits.open_vaults == 0 {
         return Ok(false);
     }
-    let sql = "SELECT COUNT(*) FROM vaults
-         WHERE state = 'active' OR (state = 'pending' AND source_id IS NULL)";
-    let vaults: u64 = db.query_row(sql, [], |r| r.get(0))?;
+    let sql = "SELECT count(*) FROM (SELECT 1 FROM vaults
+         WHERE state = 'active' OR (state = 'pending' AND source_id IS NULL) LIMIT ?)";
+    let vaults: u64 = db.query_row(sql, [limits.open_vaults], |r| r.get(0))?;
     Ok(vaults < limits.open_vaults)
 }
 
@@ -680,7 +680,7 @@ pub fn prepare_successor(
         return Ok(());
     }
     let others: i64 = db.query_row(
-        "SELECT count(*) FROM vaults WHERE state = 'pending' AND source_id = ?",
+        "SELECT count(*) FROM vaults WHERE state <> 'active' AND state = 'pending' AND source_id = ?",
         [source.0],
         |r| r.get(0),
     )?;
@@ -775,7 +775,8 @@ fn close(db: &Connection, source: VaultId, successor: Option<VaultId>) -> Result
         retire(db, vid, "closed")?;
     }
     let mut others = db.prepare_cached(
-        "SELECT vid FROM vaults WHERE state = 'pending' AND source_id = ? AND id IS NOT ?",
+        "SELECT vid FROM vaults WHERE state <> 'active' AND state = 'pending'
+             AND source_id = ? AND id IS NOT ?",
     )?;
     let others = others
         .query_map(params![source.0, successor.map(|s| s.0)], |r| {
@@ -1388,7 +1389,7 @@ pub fn begin_upload(
     }
     let (reserved, own): (u64, i64) = db.query_row(
         "SELECT coalesce(sum(reserved_bytes), 0), count(*) FILTER (WHERE vid = ?)
-         FROM images WHERE phase = 'staging'",
+         FROM images WHERE phase <> 'active' AND phase = 'staging'",
         [vault.vid],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
@@ -1573,15 +1574,19 @@ fn reclaim(db: &Connection, vid: i64, now: u64) -> Result<()> {
 }
 
 /// Housekeeping in small steps. Returns whether there is more to do right away.
+///
+/// It runs often and on the only thread that writes, so nothing in it may look at every vault. That is
+/// what `<> 'active'` is for: SQLite uses a partial index only if the query repeats its condition.
 pub fn sweep(db: &Connection, now: u64) -> Result<bool> {
     db.execute(
         "UPDATE images SET phase = 'dropped', reserved_bytes = 0
-         WHERE phase = 'staging' AND expires_at <= ?",
+         WHERE phase <> 'active' AND phase = 'staging' AND expires_at <= ?",
         [now],
     )?;
     let vaults: Vec<i64> = db
         .prepare_cached(
-            "SELECT DISTINCT vid FROM images WHERE phase = 'retained' AND expires_at <= ? LIMIT 100",
+            "SELECT DISTINCT vid FROM images WHERE phase <> 'active' AND phase = 'retained'
+             AND expires_at <= ? LIMIT 100",
         )?
         .query_map([now], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -1589,16 +1594,21 @@ pub fn sweep(db: &Connection, now: u64) -> Result<bool> {
         reclaim(db, *vid, now)?;
     }
     let mut more = vaults.len() == 100;
-    more |= 1000
-        == db.execute(
-            "DELETE FROM receipts WHERE (vid, op_id) IN
-                 (SELECT vid, op_id FROM receipts WHERE expires_at <= ? LIMIT 1000)",
-            [now],
-        )?;
+    // Not in one statement, for which SQLite goes through all receipts.
+    let receipts = db
+        .prepare_cached("SELECT vid, op_id FROM receipts WHERE expires_at <= ? LIMIT 1000")?
+        .query_map([now], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, [u8; 16])>>>()?;
+    for receipt in &receipts {
+        db.prepare_cached("DELETE FROM receipts WHERE vid = ? AND op_id = ?")?
+            .execute(params![receipt.0, receipt.1])?;
+    }
+    more |= receipts.len() == 1000;
     db.execute("DELETE FROM authorizations WHERE expires_at <= ?", [now])?;
     let expired = db
         .prepare_cached(
-            "SELECT vid FROM vaults WHERE state = 'pending' AND expires_at <= ? LIMIT 100",
+            "SELECT vid FROM vaults WHERE state <> 'active' AND state = 'pending'
+             AND expires_at <= ? LIMIT 100",
         )?
         .query_map([now], |r| r.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1608,12 +1618,13 @@ pub fn sweep(db: &Connection, now: u64) -> Result<bool> {
     more |= DELETE_AT_ONCE as usize
         == db.execute(
             "DELETE FROM log WHERE n IN (SELECT n FROM log WHERE vid IN
-                 (SELECT vid FROM vaults WHERE state IN ('closed','dropped')) LIMIT ?)",
+                 (SELECT vid FROM vaults WHERE state <> 'active' AND state IN ('closed','dropped'))
+                 LIMIT ?)",
             [DELETE_AT_ONCE],
         )?;
     let dropped: Option<i64> = db
         .query_row(
-            "SELECT iid FROM images WHERE phase = 'dropped' LIMIT 1",
+            "SELECT iid FROM images WHERE phase <> 'active' AND phase = 'dropped' LIMIT 1",
             [],
             |r| r.get(0),
         )
@@ -1629,7 +1640,10 @@ pub fn sweep(db: &Connection, now: u64) -> Result<bool> {
         }
     } else {
         // Never used, so nobody will ask what became of it.
-        db.execute("DELETE FROM vaults WHERE state = 'dropped'", [])?;
+        db.execute(
+            "DELETE FROM vaults WHERE state <> 'active' AND state = 'dropped'",
+            [],
+        )?;
     }
     Ok(more)
 }
@@ -1735,7 +1749,8 @@ pub fn totals(db: &Connection, default_bytes: u64) -> Result<Totals> {
         },
     )?;
     totals.staging_bytes = db.query_row(
-        "SELECT coalesce(sum(reserved_bytes), 0) FROM images WHERE phase = 'staging'",
+        "SELECT coalesce(sum(reserved_bytes), 0) FROM images
+         WHERE phase <> 'active' AND phase = 'staging'",
         [],
         |r| get(r, 0),
     )?;
@@ -1801,7 +1816,7 @@ pub fn mark_restored(db: &Connection, restore_id: u64) -> Result<()> {
     )?;
     db.execute("UPDATE vaults SET held = 1 WHERE state = 'active'", [])?;
     let pending = db
-        .prepare("SELECT vid FROM vaults WHERE state = 'pending'")?
+        .prepare("SELECT vid FROM vaults WHERE state <> 'active' AND state = 'pending'")?
         .query_map([], |r| r.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for vid in pending {

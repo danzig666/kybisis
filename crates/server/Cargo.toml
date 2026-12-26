@@ -39,6 +39,7 @@ aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sy
 kybisis-client = { path = "../client" }
 cc = "1"
 kybisis-sim = { path = "../../sim" }
+rusqlite = { version = "0.44", features = ["trace"] }
 tempfile = "3"
 ureq = { version = "3.6", default-features = false }
 
