@@ -692,6 +692,7 @@ mod replacing {
             admin_pub: key(n).verifying_key().to_bytes(),
             member_pub: [n + 100; 32],
             grants: BTreeMap::new(),
+            origin: None,
         };
         Note::new(&key(source), &transition).unwrap()
     }

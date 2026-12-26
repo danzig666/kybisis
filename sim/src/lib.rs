@@ -10,6 +10,7 @@
 
 pub mod action;
 pub mod check;
+pub mod moving;
 pub mod reduce;
 pub mod rng;
 pub mod runner;

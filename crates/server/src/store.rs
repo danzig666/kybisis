@@ -657,7 +657,7 @@ pub fn replace(db: &Connection, source: VaultId, request: &Replace) -> Result<()
     let note = request
         .note
         .verified(&keys.admin)
-        .filter(|note| note.source == source)
+        .filter(|note| note.source == source && note.origin.is_none())
         .ok_or(Code::BadRequest)?;
     if let Some(done) = transition(db, source)? {
         return if done == request.note {
@@ -772,7 +772,10 @@ pub fn hand_over(db: &Connection, notes: &[Note]) -> Result<usize> {
             .map_err(|_| Code::BadRequest)?
             .source;
         let known = keys(db, source)?;
-        let content = note.verified(&known.admin).ok_or(Code::BadRequest)?;
+        let content = note
+            .verified(&known.admin)
+            .filter(|content| content.origin.is_none())
+            .ok_or(Code::BadRequest)?;
         if let Some(stored) = transition(db, source)? {
             if stored == *note {
                 continue;
@@ -900,6 +903,7 @@ fn after(
         head: vault.head,
         snapshot: active(db, vault.vid)?.id,
         read_only: vault.held,
+        moving: false,
         roster_rev: vault.roster_rev,
         receipt,
         tail_count: vault.tail_count,
