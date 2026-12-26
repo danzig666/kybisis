@@ -66,6 +66,39 @@ location / {
 Cloudflare Tunnel that points to `http://127.0.0.1:8787` should work the same way. That has not been
 tried yet.
 
+## In a container
+
+There is no image to download yet. [`integrations/container/Dockerfile`](../integrations/container/Dockerfile)
+makes one from the program: put both into one directory and run `docker build --tag kybisis .` there. Write
+a `kybisis.toml`:
+
+```toml
+origin = "https://sync.example.org"
+listen = "0.0.0.0:8787"
+data_dir = "/data"
+
+[tls]
+mode = "off"          # another web server does HTTPS, see above
+behind_proxy = true
+```
+
+```sh
+docker run --detach --name kybisis --restart unless-stopped --read-only --cap-drop ALL \
+  --volume kybisis:/data --volume ./kybisis.toml:/etc/kybisis/kybisis.toml:ro \
+  --publish 127.0.0.1:8787:8787 kybisis
+docker exec kybisis /kybisis link
+```
+
+All commands below work the same way, with `docker exec kybisis /kybisis` in front. To restore, stop the
+container and run `restore` in a new one with the same volumes. Do not copy the volume while the service runs.
+
+## In Home Assistant
+
+[`integrations/home-assistant`](../integrations/home-assistant) has an app for the Supervisor, with its settings,
+a page for administrators and [instructions](../integrations/home-assistant/kybisis/DOCS.md). It is not in any
+app store yet. If Home Assistant puts back one of its backups, the server notices, and every vault waits for
+an administrator as after `kybisis restore`.
+
 ## Everyday commands
 
 | Command | |
@@ -149,8 +182,7 @@ that. Run `kybisis restore` with a backup from it instead of just starting it.
 
 ## Not there yet
 
-Limits per address for anything but connecting, removing a vault, moving to another address, and a
-container image.
+Limits per address for anything but connecting, removing a vault, and moving to another address.
 
 ## Try it with two devices
 

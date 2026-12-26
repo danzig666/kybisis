@@ -71,8 +71,7 @@ repeat and alter requests, and restore a backup.
 
 **Not tested:** power loss (only the death of the process), a full disk (only a simulated lack of
 space), many vaults or devices at once, certificate renewal, Cloudflare Tunnel, and any Linux other
-than Ubuntu 24.04. **Not built:** limits per address (except for connecting and for new vaults without a link) or per vault, compression, removing a vault, a
-container image and the Home Assistant app.
+than Ubuntu 24.04. **Not built:** limits per address (except for connecting and for new vaults without a link) or per vault, compression and removing a vault.
 
 ## 0.3
 
@@ -117,6 +116,13 @@ answers, also for the notes and repairs.
 |---|---|
 | Chrome and Firefox extensions | A first [extension](../extension) that saves pages to a list, with the panel for connecting devices. [Tests](../extension/test) load the packages into real browsers. They run with permission for the test server, so **not tested:** the browser's question for that permission. **Open:** bookmarks, icons, encryption of the local copy with a key that scripts cannot read, and publishing in the browsers' stores. |
 | Both browsers and the command line share one list across forced background termination | Chrome and Firefox each share a list with the command line, while the tests end the background at many moments, also in the middle of its work. Alarms send and fetch without an open page. **Open:** both browsers in one list, and a browser that ends completely. |
+
+## 0.7
+
+| Asked for | State |
+|---|---|
+| Container image | [Done](server.md#in-a-container), without rights and with a read-only system. CI uses it on x86-64 and ARM. **Open:** publishing it. |
+| Home Assistant app | [Done](server.md#in-home-assistant), as far as it can be tested without Home Assistant. CI runs it in Docker with the network, settings and data directory that Home Assistant would give it, makes a backup the same way, goes back to it, and the vault waits for its administrator. **Open:** Home Assistant itself, a proxy or tunnel in it, and an app store entry. |
 
 ## Measurements
 
