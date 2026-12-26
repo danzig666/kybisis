@@ -1,0 +1,36 @@
+[package]
+name = "kybisis-ffi"
+description = "The interface of Kybisis for apps in C and languages that can call it."
+version.workspace = true
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+default = ["ureq"]
+# The built-in network stack. Without it, an app has to pass its own.
+ureq = ["kybisis-client/ureq"]
+
+[dependencies]
+kybisis-client = { path = "../client", default-features = false }
+kybisis-core = { path = "../core" }
+http = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+# The workspace forbids what this crate is for.
+[lints.rust]
+unsafe_code = "allow"
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+# The rules for all functions are in the header.
+missing_safety_doc = "allow"

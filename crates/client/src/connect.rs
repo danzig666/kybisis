@@ -1,23 +1,23 @@
 //! Connecting this device to another one through a relay (`spec/PROTOCOL.md` section 14).
 
+use std::cell::RefCell;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use http::Method;
 use kybisis_core::connect::{
-    Broken, ConnectCode, DigitReader, Digits, Held, Holding, Introduction, Invitation, Meeting,
-    Message, Plan, Reader,
+    Broken, ConnectCode, DigitReader, Digits, Granted, Held, Holding, Introduction, Invitation,
+    Meeting, Message, Plan, Reader,
 };
 use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::wire::{Code, Exchange, Join, Open, Place, bytes_from_text, to_text};
-use ureq::http::Method;
 
-use crate::http::{Error, Http, random};
+use crate::http::{Dial, Error, Http, Interrupt, Reason, random};
 use crate::session::Session;
 
 /// The relay answers a waiting request at the latest after this many seconds.
 const WAIT_S: u64 = 20;
 const PAUSE: Duration = Duration::from_millis(500);
-/// For the first calls. Nobody has anything to look at before they succeed.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Longer than the relay takes to allow an address one more attempt.
 const LONG_PAUSE: Duration = Duration::from_secs(5);
@@ -41,6 +41,14 @@ impl NewDevice {
             delivery: DeliveryKey::new(random()),
             suited,
         }
+    }
+
+    pub(crate) fn key(&self) -> DeliveryKey {
+        DeliveryKey::new(*self.delivery.expose())
+    }
+
+    pub(crate) fn into_key(self) -> DeliveryKey {
+        self.delivery
     }
 
     pub fn introduce(&self) -> Introduction {
@@ -72,13 +80,13 @@ impl Session {
 }
 
 /// What `own` can really offer at this relay. The vault would be made there.
-fn at(relay: &str, own: Introduction) -> Result<Introduction, Error> {
+fn at(dial: &Dial, relay: &str, own: Introduction) -> Result<Introduction, Error> {
     let could = matches!(own.holds, Holding::Could(_));
     if !could {
         return Ok(own);
     }
-    let mut http = Http::new(relay)?;
-    if persist(Instant::now() + PATIENCE, || http.info())?.create == "open" {
+    let mut http = dial.http(relay)?;
+    if persist_first(&mut http, Http::info)?.create == "open" {
         return Ok(own);
     }
     let holds = Holding::Nothing;
@@ -97,24 +105,42 @@ struct Talk {
     until: Instant,
 }
 
-/// Repeats what fails because of the connection, until `until`.
-fn persist<T>(until: Instant, mut run: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
+/// Repeats what fails because of the connection, until `until` or until it is stopped.
+fn persist<T>(
+    until: Instant,
+    interrupt: Option<&Interrupt>,
+    mut run: impl FnMut() -> Result<T, Error>,
+) -> Result<T, Error> {
     loop {
-        match run() {
-            Err(Error::Offline(_)) if Instant::now() + PAUSE < until => std::thread::sleep(PAUSE),
-            Err(Error::Refused(f))
-                if f.code == Code::RateLimited && Instant::now() + LONG_PAUSE < until =>
-            {
-                std::thread::sleep(LONG_PAUSE);
-            }
-            result => return result,
+        let result = run();
+        let pause = match &result {
+            Err(Error::Offline(_)) => PAUSE,
+            Err(Error::Refused(f)) if f.code == Code::RateLimited => LONG_PAUSE,
+            _ => return result,
+        };
+        if Instant::now() + pause >= until {
+            return result;
+        }
+        match interrupt {
+            None => std::thread::sleep(pause),
+            Some(interrupt) if interrupt.pause(pause) => {}
+            Some(_) => return Err(Error::Interrupted),
         }
     }
 }
 
+/// For the first calls. Nobody has anything to look at before they succeed.
+fn persist_first<T>(
+    http: &mut Http,
+    mut run: impl FnMut(&mut Http) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let interrupt = http.interrupt.clone();
+    persist(Instant::now() + PATIENCE, interrupt.as_ref(), || run(http))
+}
+
 impl Talk {
     /// The display's side, and the locator for its digits.
-    fn open(relay: &str, join: [u8; 16]) -> Result<(Talk, Option<String>), Error> {
+    fn open(dial: &Dial, relay: &str, join: [u8; 16]) -> Result<(Talk, Option<String>), Error> {
         let token = random();
         let digits = true;
         let open = Open {
@@ -122,32 +148,32 @@ impl Talk {
             token,
             digits,
         };
-        Talk::enter(relay, "display", "", token, &open.encode()?)
+        Talk::enter(dial, relay, "display", "", token, &open.encode()?)
     }
 
-    fn join(relay: &str, join: Place) -> Result<Talk, Error> {
+    fn join(dial: &Dial, relay: &str, join: Place) -> Result<Talk, Error> {
         let token = random();
         let body = Join { join, token }.encode()?;
-        Ok(Talk::enter(relay, "reader", "/join", token, &body)?.0)
+        Ok(Talk::enter(dial, relay, "reader", "/join", token, &body)?.0)
     }
 
     fn enter(
+        dial: &Dial,
         relay: &str,
         side: &'static str,
         path: &str,
         token: [u8; 16],
         body: &[u8],
     ) -> Result<(Talk, Option<String>), Error> {
-        let mut http = Http::new(relay)?;
-        let soon = Instant::now() + PATIENCE;
-        let answer = persist(soon, || http.relay(&Method::POST, path, None, Some(body)));
+        let mut http = dial.http(relay)?;
+        let answer = persist_first(&mut http, |http| {
+            http.relay(&Method::POST, path, None, Some(body))
+        });
         let exchange = match answer {
             Ok(answer) => Exchange::decode(&answer)?,
             Err(Error::Refused(f)) if f.code == Code::NotFound => return Err(expired()),
             Err(Error::Refused(f)) if f.code == Code::Conflict => {
-                return Err(Error::Invalid(
-                    "another device has used this code; show a new one".to_owned(),
-                ));
+                return Err(Error::Connecting(Reason::Used));
             }
             Err(other) => return Err(other),
         };
@@ -170,7 +196,10 @@ impl Talk {
     fn call(&mut self, method: &Method, rest: &str, body: Option<&[u8]>) -> Result<Vec<u8>, Error> {
         let path = self.path(rest);
         let Talk { http, token, .. } = self;
-        let answer = persist(self.until, || http.relay(method, &path, Some(token), body));
+        let interrupt = http.interrupt.clone();
+        let answer = persist(self.until, interrupt.as_ref(), || {
+            http.relay(method, &path, Some(token), body)
+        });
         match answer {
             // The other side ended it, or the time is up.
             Err(Error::Refused(f)) if f.code == Code::NotFound => Err(expired()),
@@ -187,6 +216,8 @@ impl Talk {
 
     /// Lets the other side know at once that nothing more will come.
     fn end(&mut self) {
+        // Also if everything else was stopped.
+        self.http.interrupt = None;
         let path = self.path("");
         let token = Some(&self.token);
         let _ = self.http.relay(&Method::DELETE, &path, token, None);
@@ -206,7 +237,7 @@ impl Talk {
 }
 
 fn expired() -> Error {
-    Error::Invalid("the code has expired, or the other device stopped; show a new one".to_owned())
+    Error::Connecting(Reason::Expired)
 }
 
 /// A code on this device's screen.
@@ -219,10 +250,10 @@ pub struct Display {
 
 impl Display {
     /// Gets a place at the relay for a new code.
-    pub fn new(relay: &str, own: Introduction) -> Result<Display, Error> {
-        let own = at(relay, own)?;
+    pub fn new(dial: &Dial, relay: &str, own: Introduction) -> Result<Display, Error> {
+        let own = at(dial, relay, own)?;
         let invitation = Invitation::new(random(), random());
-        let (talk, locator) = Talk::open(relay, invitation.code().join())?;
+        let (talk, locator) = Talk::open(dial, relay, invitation.code().join())?;
         let digits = locator.and_then(|locator| Digits::new(&locator, random()));
         Ok(Display {
             talk,
@@ -239,6 +270,11 @@ impl Display {
     pub fn digits(&self) -> Option<String> {
         let digits = self.invitation.digits()?;
         Some(digits.grouped().to_string())
+    }
+
+    /// The relay forgets the code after this.
+    pub fn until(&self) -> Instant {
+        self.talk.until
     }
 
     pub fn relay(&self) -> &str {
@@ -285,28 +321,33 @@ fn respond(talk: &mut Talk, shown: Invitation, own: Introduction) -> Result<Meet
 }
 
 /// Connects to the device that shows `link`.
-pub fn read(link: &str, own: Introduction) -> Result<Met, Error> {
-    let bad = || Error::Invalid("this is not a link to connect a device".to_owned());
+pub fn read(dial: &Dial, link: &str, own: Introduction) -> Result<Met, Error> {
+    let bad = || Error::Connecting(Reason::NotACode);
     let (relay, code) = link.trim().split_once("/c#connect=").ok_or_else(bad)?;
     let bytes = bytes_from_text(code).ok_or_else(bad)?;
     let code = ConnectCode::new(bytes.try_into().map_err(|_| bad())?);
-    let own = at(relay, own)?;
+    let own = at(dial, relay, own)?;
     let (reader, first) = Reader::new(&code, own, random(), random())?;
-    let talk = Talk::join(relay, Place::Code(code.join()))?;
+    let talk = Talk::join(dial, relay, Place::Code(code.join()))?;
     greet(talk, reader, &first)
 }
 
 /// Connects to the device that shows `digits` and uses the same relay.
-pub fn read_digits(relay: &str, digits: &Digits, own: Introduction) -> Result<Met, Error> {
-    let own = at(relay, own)?;
+pub fn read_digits(
+    dial: &Dial,
+    relay: &str,
+    digits: &Digits,
+    own: Introduction,
+) -> Result<Met, Error> {
+    let own = at(dial, relay, own)?;
     let (reader, point) = DigitReader::new(digits, &random());
-    let mut talk = Talk::join(relay, Place::Locator(digits.locator().to_owned()))?;
+    let mut talk = Talk::join(dial, relay, Place::Locator(digits.locator().to_owned()))?;
     talk.send(&point)?;
     let (proving, proof) = reader.prove(&talk.receive()?)?;
     talk.send(&proof)?;
     let answer = talk.receive().map_err(|error| match error {
         // The display ends the exchange if the proof is wrong.
-        Error::Invalid(_) => Broken::WrongDigits.into(),
+        Error::Connecting(Reason::Expired) => Broken::WrongDigits.into(),
         other => other,
     })?;
     let channel = proving.check(&answer).inspect_err(|_| talk.end())?;
@@ -347,6 +388,16 @@ impl Met {
         talk.send(&meeting.decline()?)
     }
 
+    /// Tries that for a few seconds only. Then the other device has to wait.
+    pub(crate) fn decline_soon(mut self) -> Result<(), Error> {
+        self.talk.until = self.talk.until.min(Instant::now() + PATIENCE);
+        self.decline()
+    }
+
+    pub(crate) fn relay(&self) -> &str {
+        self.talk.http.origin()
+    }
+
     fn confirm(&mut self) -> Result<(), Error> {
         let yes = self.meeting.confirm()?;
         self.talk.send(&yes)?;
@@ -361,63 +412,84 @@ impl Met {
         Ok(self.meeting.receive(&message)?)
     }
 
+    fn persist<T>(&self, run: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
+        persist(self.talk.until, self.talk.http.interrupt.as_ref(), run)
+    }
+
     /// The user agrees: adds the other device to this one's vault. Returns false if it is on the
     /// list and did not say in time that it has stored its access.
     pub fn give(mut self, session: &mut Session) -> Result<bool, Error> {
-        let Plan::Give(is_admin) = self.plan() else {
-            return Err(Error::Invalid("there is nothing to give".to_owned()));
-        };
-        self.confirm()?;
-        self.hand_over(session, is_admin)
+        self.give_by(
+            || Err(Error::Invalid("both devices are new".to_owned())),
+            |other, is_admin| session.admit(&other.name, other.delivery_pub, is_admin),
+        )
     }
 
     /// The user agrees, and both devices are new: makes a vault where they met, and adds the other
     /// device to it. The second value is what [`Met::give`] returns.
-    pub fn found(mut self, path: &Path, device: NewDevice) -> Result<(Session, bool), Error> {
+    pub fn found(
+        mut self,
+        dial: &Dial,
+        path: &Path,
+        device: NewDevice,
+    ) -> Result<(Session, bool), Error> {
         if path.exists() {
             return Err(Error::Local("there is a device already".to_owned()));
         }
-        if self.plan() != Plan::Found {
-            return Err(Error::Invalid("one of the devices has a vault".to_owned()));
-        }
+        let relay = self.relay().to_owned();
+        let session = RefCell::new(None);
+        let done = self.give_by(
+            || {
+                let made = if path.exists() {
+                    // An earlier attempt got lost, or its answer did.
+                    Session::open_by(dial, path)?.settled(path)?
+                } else {
+                    let key = device.key();
+                    Session::found(dial, path, &relay, &device.app, &device.name, key, None)?
+                };
+                session.replace(Some(made));
+                Ok(())
+            },
+            |other, is_admin| {
+                let mut session = session.borrow_mut();
+                let session = session.as_mut().expect("it was made before");
+                session.admit(&other.name, other.delivery_pub, is_admin)
+            },
+        )?;
+        let made = "it was made before";
+        Ok((session.into_inner().expect(made), done))
+    }
+
+    /// The user agrees, and this device lets the other one in. `make` makes a vault, if there is
+    /// none, and `admit` adds the other device to it. Both can be called several times.
+    pub(crate) fn give_by(
+        &mut self,
+        mut make: impl FnMut() -> Result<(), Error>,
+        mut admit: impl FnMut(&Introduction, bool) -> Result<Granted, Error>,
+    ) -> Result<bool, Error> {
+        let (makes, is_admin) = match self.plan() {
+            Plan::Give(is_admin) => (false, is_admin),
+            Plan::Found => (true, false),
+            _ => return Err(Error::Invalid("there is nothing to give".to_owned())),
+        };
         self.confirm()?;
-        let relay = self.talk.http.origin().to_owned();
-        let NewDevice {
-            app,
-            name,
-            delivery,
-            ..
-        } = device;
-        let made = persist(self.talk.until, || {
-            let attempt = if path.exists() {
-                // An earlier attempt got lost, or its answer did.
-                Session::open(path).and_then(|session| session.settle(path))
-            } else {
-                let delivery = DeliveryKey::new(*delivery.expose());
-                Session::found(path, &relay, &app, &name, delivery, None)
-            };
-            match attempt {
+        if makes {
+            let made = self.persist(|| match make() {
                 // The next turn can be ten minutes away. Nobody waits that long.
                 Err(Error::Refused(f)) if f.code == Code::RateLimited => Ok(Err(Error::Refused(f))),
                 other => other.map(Ok),
-            }
-        });
-        let mut session = match made.and_then(|made| made) {
-            Ok(session) => session,
-            Err(error) => {
+            });
+            if let Err(error) = made.and_then(|made| made) {
                 // The other side need not wait for something that will not come.
-                let _ = self.decline();
+                let no = self.meeting.refuse()?;
+                let _ = self.talk.send(&no);
                 return Err(error);
             }
-        };
-        let done = self.hand_over(&mut session, false)?;
-        Ok((session, done))
-    }
-
-    fn hand_over(mut self, session: &mut Session, is_admin: bool) -> Result<bool, Error> {
+        }
         let other = self.other().clone();
-        let admit = || session.admit(&other.name, other.delivery_pub, is_admin);
-        let granted = persist(self.talk.until, admit).inspect_err(|_| self.talk.end())?;
+        let granted = self
+            .persist(|| admit(&other, is_admin))
+            .inspect_err(|_| self.talk.end())?;
         // It is on the list now, whatever happens from here on.
         let grant = self.meeting.grant(&granted)?;
         let done = self.talk.send(&grant).is_ok() && matches!(self.receive(), Ok(Message::Done));
@@ -427,7 +499,16 @@ impl Met {
     }
 
     /// The user agrees: connects this device to the other one's vault.
-    pub fn take(mut self, path: &Path, device: NewDevice) -> Result<Session, Error> {
+    pub fn take(mut self, dial: &Dial, path: &Path, device: NewDevice) -> Result<Session, Error> {
+        let NewDevice { app, delivery, .. } = device;
+        self.take_by(|granted| Session::join(dial, path, &app, delivery, granted))
+    }
+
+    /// The user agrees, and this device is let in. `join` stores the access.
+    pub(crate) fn take_by<T>(
+        &mut self,
+        join: impl FnOnce(&Granted) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let Plan::Take(_) = self.plan() else {
             return Err(Error::Invalid("there is nothing to receive".to_owned()));
         };
@@ -435,11 +516,10 @@ impl Met {
         let Message::Grant(granted) = self.receive()? else {
             return Err(Broken::Unexpected.into());
         };
-        let session = Session::join(path, &device.app, device.delivery, &granted)
-            .inspect_err(|_| self.talk.end())?;
+        let joined = join(&granted).inspect_err(|_| self.talk.end())?;
         let done = self.meeting.done()?;
         // It is connected either way. The other side can see that in its list.
         let _ = self.talk.send(&done);
-        Ok(session)
+        Ok(joined)
     }
 }

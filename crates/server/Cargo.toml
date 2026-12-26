@@ -37,6 +37,7 @@ aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sy
 
 [dev-dependencies]
 kybisis-client = { path = "../client" }
+cc = "1"
 kybisis-sim = { path = "../../sim" }
 tempfile = "3"
 ureq = { version = "3.6", default-features = false }

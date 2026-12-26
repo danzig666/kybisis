@@ -4,7 +4,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{Proxy, Server, field, fill, free_port, text};
+use common::{Proxy, Server, dial, field, fill, free_port, text};
 use kybisis_client::{Error, Outcome, Session};
 use kybisis_core::cbor::Value;
 use kybisis_core::keys::AdminSecret;
@@ -230,7 +230,7 @@ fn a_lost_answer_does_not_lose_a_new_vault() {
     proxy.allow(600);
     let path = server.path("a.db");
     assert!(matches!(
-        Session::create(&path, link, "test", "a"),
+        Session::create(&dial(), &path, link, "test", "a"),
         Err(Error::Offline(_))
     ));
     proxy.allow(i64::MAX);
@@ -239,7 +239,7 @@ fn a_lost_answer_does_not_lose_a_new_vault() {
     assert_eq!(a.sync().unwrap(), Outcome::Current);
     // The link is used up, and a refused creation leaves nothing behind.
     let other = server.path("other.db");
-    let refused = Session::create(&other, link, "test", "other");
+    let refused = Session::create(&dial(), &other, link, "test", "other");
     assert!(matches!(refused, Err(Error::Refused(f)) if f.code == Code::NotAllowed));
     assert!(!other.exists());
 }

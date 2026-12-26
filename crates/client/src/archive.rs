@@ -112,7 +112,7 @@ impl Session {
             created_ms: self.http.time().wall_ms,
         };
         let view = View {
-            records: self.client.replica.view(),
+            records: self.data.client.replica.view(),
             // Writes from a clock that is far ahead are not visible yet. In a file without a clock
             // they would replace what the user sees now.
             held: Vec::new(),
@@ -157,7 +157,7 @@ impl Session {
                 import.deleted_there += 1;
                 continue;
             };
-            match self.client.replica.get(key) {
+            match self.data.client.replica.get(key) {
                 None => {
                     import.added.push(key.clone());
                     import.added_bytes += Change {
@@ -181,13 +181,13 @@ impl Session {
     /// nothing. Doing it again changes nothing.
     pub fn import(&mut self, archive: &Archive, overwrite: bool) -> Result<Import, Error> {
         let import = self.preview(archive)?;
-        let before = self.client.replica.clone();
+        let before = self.data.client.replica.clone();
         let time = self.http.time();
         let mut keys: Vec<_> = import.added.iter().collect();
         if overwrite {
             keys.extend(import.different.iter().chain(&import.deleted_here));
         }
-        let replica = &mut self.client.replica;
+        let replica = &mut self.data.client.replica;
         let edited = keys.into_iter().try_for_each(|key| {
             let there = archive.records[key].values().unwrap_or_default();
             let here = replica.get(key).and_then(|state| state.values());
@@ -200,9 +200,9 @@ impl Session {
         });
         let saved = edited
             .map_err(Error::from)
-            .and_then(|()| self.save(&Touched::Keys(BTreeSet::new())));
+            .and_then(|()| self.save(Touched::Keys(BTreeSet::new())));
         if let Err(error) = saved {
-            self.client.replica = before;
+            self.data.client.replica = before;
             return Err(error);
         }
         Ok(import)

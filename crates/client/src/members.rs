@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use http::Method;
 use kybisis_core::cbor::{self, Value};
 use kybisis_core::connect::Granted;
 use kybisis_core::control::{
@@ -18,12 +19,11 @@ use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::Role;
 use kybisis_core::sync::{Closure, Cursor, PAGE, paginate};
 use kybisis_core::wire::{Code, Create, Page, to_text};
-use ureq::http::Method;
 
 use crate::http::{Error, random};
 use crate::local::Touched;
 use crate::place::{Place, not_admin};
-use crate::session::{Outcome, Session};
+use crate::session::{Outcome, Session, sealed_list};
 
 /// Attempts at a change while other devices keep changing things too.
 pub(crate) const ATTEMPTS: usize = 10;
@@ -104,12 +104,8 @@ impl Session {
     }
 
     pub(crate) fn keep_roster(&mut self, roster: Roster) -> Result<(), Error> {
-        let stored = StoredRoster {
-            revision: roster.revision,
-            roster: self.place.seal_roster(&roster)?,
-            recovery: None,
-        };
-        self.local.set("roster", &stored.encode()?)?;
+        let stored = sealed_list(&self.place, &roster)?;
+        self.data.local.set("roster", &stored)?;
         self.roster = roster;
         Ok(())
     }
@@ -121,7 +117,7 @@ impl Session {
         let stored = StoredRoster::decode(&answer)?;
         if stored.revision > self.roster.revision {
             self.roster = self.place.open_roster(&stored)?;
-            self.local.set("roster", &answer)?;
+            self.data.local.set("roster", &answer)?;
         }
         Ok(stored.revision)
     }
@@ -130,14 +126,18 @@ impl Session {
         let mut stored = self.place.store_roster(&self.identity.app, &roster)?;
         self.admin(&Method::PUT, "/roster", &stored.encode()?)?;
         stored.recovery = None;
-        self.local.set("roster", &stored.encode()?)?;
+        self.data.local.set("roster", &stored.encode()?)?;
         self.roster = roster;
         Ok(())
     }
 
-    fn admin(&mut self, method: &Method, rest: &str, body: &[u8]) -> Result<Vec<u8>, Error> {
-        self.place
-            .call(&mut self.http, Role::Admin, method, rest, body)
+    pub(crate) fn admin(
+        &mut self,
+        method: &Method,
+        rest: &str,
+        body: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        self.away(|http, place, _| place.call(http, Role::Admin, method, rest, body))
     }
 
     /// Adds a device to the list and returns what it needs to connect. Repeating it for the same
@@ -214,7 +214,7 @@ impl Session {
         earlier.append(&mut self.identity.chain);
         self.identity.chain = earlier;
         let identity = self.identity.encode(&self.place)?;
-        self.local.set("identity", &identity)
+        self.data.local.set("identity", &identity)
     }
 
     /// Removes a device. It keeps what it has, and gets nothing that is written from now on.
@@ -260,7 +260,7 @@ impl Session {
                 Outcome::Unknown => {
                     let notes = encode_notes(&self.identity.chain)?;
                     if !self.identity.chain.is_empty() {
-                        self.http.hand_over(&notes)?;
+                        self.away(|http, _, _| http.hand_over(&notes))?;
                     }
                     self.replace(BTreeSet::new(), true)?;
                 }
@@ -280,17 +280,17 @@ impl Session {
     /// If something changed in the meantime, nothing happens, and the caller looks again.
     pub(crate) fn replace(&mut self, remove: BTreeSet<[u8; 32]>, lost: bool) -> Result<(), Error> {
         let source = self.place.vault;
-        let stored = self.local.get("decision")?;
+        let stored = self.data.local.get("decision")?;
         let stored = stored.map(|d| Decision::decode(&d)).transpose()?;
         let decision = match stored.filter(|d| d.source == source) {
             Some(decision) => decision,
             None => {
                 let decision = self.decide(remove)?;
-                self.local.set("decision", &decision.encode()?)?;
+                self.data.local.set("decision", &decision.encode()?)?;
                 decision
             }
         };
-        let head = match (lost, self.client.cursor()) {
+        let head = match (lost, self.data.client.cursor()) {
             (true, _) => None,
             (false, Some(cursor)) => Some(cursor),
             (false, None) => return Ok(()),
@@ -335,23 +335,16 @@ impl Session {
 
         let start = decision.create.cursor;
         let snapshot = SnapshotId(random());
-        let answer = next.call(
-            &mut self.http,
-            Role::Member,
-            &Method::GET,
-            &format!("?after={}", to_text(&start.0)),
-            &[],
-        )?;
+        let after = format!("?after={}", to_text(&start.0));
+        let answer =
+            self.away(|http, _, _| next.call(http, Role::Member, &Method::GET, &after, &[]))?;
         // An earlier attempt may have left its snapshot.
         let previous = Page::decode(&answer)?.snapshot;
-        let view = self.client.replica.confirmed().clone();
-        next.publish(
-            &mut self.http,
-            &self.identity.app,
-            (previous, snapshot),
-            start,
-            &paginate(&view, PAGE),
-        )?;
+        let view = self.data.client.replica.confirmed().clone();
+        let pages = paginate(&view, PAGE);
+        self.away(|http, _, identity| {
+            next.publish(http, &identity.app, (previous, snapshot), start, &pages)
+        })?;
 
         let mut roster = self.roster.clone();
         roster.devices.retain(|d| !decision.remove.contains(&d.key));
@@ -393,12 +386,13 @@ impl Session {
 
         // From here on this is the same as for every other device, except that the content is here
         // already.
-        self.enter(&transition, note)?;
+        self.follow(&transition, note)?;
         self.keep_roster(roster)?;
         let time = self.http.time();
-        self.client
+        self.data
+            .client
             .adopt(self.place.vault, view, start, snapshot, time, &mut random);
-        self.save(&Touched::All)
+        self.save(Touched::All)
     }
 
     /// Finds out from a closed vault's note where this device belongs now.
@@ -413,12 +407,12 @@ impl Session {
         if !transition.grants.contains_key(&self.device()) {
             return Ok(Closure::Revoked);
         }
-        self.enter(&transition, note)?;
+        self.follow(&transition, note)?;
         Ok(Closure::Successor(self.place.vault))
     }
 
     /// Takes the keys to the successor out of a verified transition and stores them.
-    fn enter(&mut self, transition: &Transition, note: Note) -> Result<(), Error> {
+    fn follow(&mut self, transition: &Transition, note: Note) -> Result<(), Error> {
         let damaged = || Error::Damaged("the access to the new vault");
         let sealed = transition.grants.get(&self.device()).ok_or_else(damaged)?;
         let access = Access::open(
@@ -443,7 +437,7 @@ impl Session {
         }
         // If the program stops before the rest is stored, opening the file again starts from the
         // new vault with the old content and reads the difference.
-        self.local.enter(&identity.encode(&place)?)?;
+        self.data.local.enter(&identity.encode(&place)?)?;
         self.identity = identity;
         self.place = place;
         self.roster = Roster::default();

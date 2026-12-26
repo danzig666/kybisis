@@ -786,6 +786,11 @@ impl Meeting {
     }
 
     pub fn decline(mut self) -> Result<Vec<u8>, Broken> {
+        self.refuse()
+    }
+
+    /// This device cannot do what the users agreed to.
+    pub fn refuse(&mut self) -> Result<Vec<u8>, Broken> {
         self.outgoing.seal(vec![Value::text("no")])
     }
 

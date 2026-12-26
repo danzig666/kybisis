@@ -6,18 +6,18 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{Proxy, Server, field, free_port, text};
-use kybisis_client::{Display, Error, Met, NewDevice, Outcome, Session, read, read_digits};
+use common::{Proxy, Server, dial, field, free_port, text};
+use kybisis_client::{Display, Error, Met, NewDevice, Outcome, Reason, Session, read, read_digits};
 use kybisis_core::cbor::Value;
 use kybisis_core::connect::{Digits, Introduction, PERSONAL, Plan, SHARED};
 use kybisis_core::wire::{Code, Exchange, Failure, Join, Open, Place, to_text};
 
 /// Lets the owner of `display` show a code at `relay` and the owner of `reader` read it.
 fn meet(relay: &str, display: Introduction, reader: Introduction) -> (Met, Met) {
-    let display = Display::new(relay, display).unwrap();
+    let display = Display::new(&dial(), relay, display).unwrap();
     let link = display.link();
     let waiting = thread::spawn(move || display.wait().unwrap());
-    let reader = read(&link, reader).unwrap();
+    let reader = read(&dial(), &link, reader).unwrap();
     (waiting.join().unwrap(), reader)
 }
 
@@ -43,7 +43,7 @@ fn agree(
         assert!(giving.give(&mut by).unwrap());
         by
     });
-    let taken = taking.take(&server.path(name), new).unwrap();
+    let taken = taking.take(&dial(), &server.path(name), new).unwrap();
     [giver.join().unwrap(), taken]
 }
 
@@ -98,7 +98,7 @@ fn nothing_is_shared_unless_both_agree() {
     let new = NewDevice::new("test", "Phone", PERSONAL);
     let (giver, taker) = meet(&server.origin, a.introduce(false), new.introduce());
     let path = server.path("phone");
-    let taking = thread::spawn(move || taker.take(&path, new).map(|_| ()));
+    let taking = thread::spawn(move || taker.take(&dial(), &path, new).map(|_| ()));
     giver.decline().unwrap();
     assert!(taking.join().unwrap().is_err());
     assert_eq!(names(&mut a), ["a"]);
@@ -115,11 +115,17 @@ fn nothing_is_shared_unless_both_agree() {
 fn a_code_works_once() {
     let server = Server::new();
     let a = server.create("a");
-    let display = Display::new(&server.origin, a.introduce(false)).unwrap();
+    let display = Display::new(&dial(), &server.origin, a.introduce(false)).unwrap();
     let link = display.link();
     let waiting = thread::spawn(move || display.wait().map(|_| ()));
-    let first = read(&link, NewDevice::new("test", "first", PERSONAL).introduce()).unwrap();
+    let first = read(
+        &dial(),
+        &link,
+        NewDevice::new("test", "first", PERSONAL).introduce(),
+    )
+    .unwrap();
     let second = read(
+        &dial(),
         &link,
         NewDevice::new("test", "second", PERSONAL).introduce(),
     );
@@ -133,6 +139,7 @@ fn a_code_works_once() {
     other.replace_range(at..=at, last);
     assert!(
         read(
+            &dial(),
             &other,
             NewDevice::new("test", "third", PERSONAL).introduce()
         )
@@ -150,7 +157,7 @@ fn a_bad_connection_does_not_stop_it() {
     // The phone's answers get lost again and again. The other device has a good connection.
     let direct = format!("http://127.0.0.1:{port}");
     let new = NewDevice::new("test", "Phone", PERSONAL);
-    let display = Display::new(&direct, a.introduce(false)).unwrap();
+    let display = Display::new(&dial(), &direct, a.introduce(false)).unwrap();
     let link = display.link().replace(&direct, &proxy.origin);
     let waiting = thread::spawn(move || display.wait().unwrap());
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -162,7 +169,7 @@ fn a_bad_connection_does_not_stop_it() {
         }
         budget.store(i64::MAX, std::sync::atomic::Ordering::Relaxed);
     });
-    let phone = read(&link, new.introduce()).unwrap();
+    let phone = read(&dial(), &link, new.introduce()).unwrap();
     let tv = waiting.join().unwrap();
     assert_eq!(tv.value(), phone.value());
     done.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -275,11 +282,15 @@ fn links_that_are_something_else_are_refused() {
         "https://sync.example.org/c#setup=AAAA",
         "https://sync.example.org/c#connect=AAAA",
     ] {
-        assert!(matches!(read(link, new()), Err(Error::Invalid(_))));
+        let refused = read(&dial(), link, new());
+        assert!(matches!(refused, Err(Error::Connecting(Reason::NotACode))));
     }
     let code = to_text(&[9; 64]);
     let insecure = format!("http://sync.example.org/c#connect={code}");
-    assert!(matches!(read(&insecure, new()), Err(Error::Invalid(_))));
+    assert!(matches!(
+        read(&dial(), &insecure, new()),
+        Err(Error::Invalid(_))
+    ));
 }
 
 #[test]
@@ -334,7 +345,7 @@ fn a_device_that_got_no_answer_is_on_the_list() {
     let (giver, taker) = meet(&server.origin, a.introduce(false), new.introduce());
     // It agrees and is never heard of again, because it cannot store the vault.
     let nowhere = server.path("missing").join("phone");
-    let taking = thread::spawn(move || taker.take(&nowhere, new).map(|_| ()));
+    let taking = thread::spawn(move || taker.take(&dial(), &nowhere, new).map(|_| ()));
     let giving = thread::spawn(move || {
         let done = giver.give(&mut a);
         (a, done)
@@ -380,12 +391,12 @@ fn digits_connect_without_a_camera() {
             sides.reverse();
         }
         let [shows, types] = sides;
-        let display = Display::new(&server.origin, shows).unwrap();
+        let display = Display::new(&dial(), &server.origin, shows).unwrap();
         let digits = display.digits().unwrap();
         assert_eq!(digits.len(), 11, "{digits}");
         let typed = Digits::parse(&digits.replace('-', " ")).unwrap();
         let waiting = thread::spawn(move || display.wait().unwrap());
-        let reader = read_digits(&server.origin, &typed, types).unwrap();
+        let reader = read_digits(&dial(), &server.origin, &typed, types).unwrap();
         let display = waiting.join().unwrap();
         assert_eq!(display.value(), reader.value());
         let sides = if vault_shows {
@@ -398,8 +409,8 @@ fn digits_connect_without_a_camera() {
         taken.sync().unwrap();
         assert_eq!(text(&taken, "1").unwrap(), "hello");
         // They work once.
-        let again = read_digits(&server.origin, &typed, a.introduce(false));
-        assert!(matches!(again, Err(Error::Invalid(_))));
+        let again = read_digits(&dial(), &server.origin, &typed, a.introduce(false));
+        assert!(matches!(again, Err(Error::Connecting(Reason::Expired))));
     }
     assert_eq!(names(&mut a), ["a", "Phone", "TV"]);
 }
@@ -410,22 +421,35 @@ fn wrong_digits_end_the_invitation() {
     let mut a = server.create("a");
     a.sync().unwrap();
     let new = || NewDevice::new("test", "Phone", PERSONAL).introduce();
-    let display = Display::new(&server.origin, a.introduce(false)).unwrap();
+    let display = Display::new(&dial(), &server.origin, a.introduce(false)).unwrap();
     let (digits, link) = (display.digits().unwrap(), display.link());
     let waiting = thread::spawn(move || display.wait().map(|_| ()));
     // The last one is wrong, as after a slip of the finger.
     let (start, last) = digits.split_at(10);
     let wrong = format!("{start}{}", if last == "0" { "1" } else { "0" });
     let begun = Instant::now();
-    let refused = read_digits(&server.origin, &Digits::parse(&wrong).unwrap(), new());
+    let refused = read_digits(
+        &dial(),
+        &server.origin,
+        &Digits::parse(&wrong).unwrap(),
+        new(),
+    );
     let message = refused.unwrap_err().to_string();
     assert!(message.contains("digits were not the same"), "{message}");
     let message = waiting.join().unwrap().unwrap_err().to_string();
     assert!(message.contains("digits were not the same"), "{message}");
     // Nobody waits for the relay to forget it, and nobody gets another guess.
     assert!(begun.elapsed() < Duration::from_secs(10));
-    assert!(read_digits(&server.origin, &Digits::parse(&digits).unwrap(), new()).is_err());
-    assert!(read(&link, new()).is_err());
+    assert!(
+        read_digits(
+            &dial(),
+            &server.origin,
+            &Digits::parse(&digits).unwrap(),
+            new()
+        )
+        .is_err()
+    );
+    assert!(read(&dial(), &link, new()).is_err());
     assert_eq!(names(&mut a), ["a"]);
 }
 
@@ -444,7 +468,7 @@ fn a_stranger_in_the_readers_place_gets_nothing() {
         "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
     ));
     for first in [vec![4; 65], good[..64].to_vec(), good] {
-        let display = Display::new(&server.origin, owner.introduce()).unwrap();
+        let display = Display::new(&dial(), &server.origin, owner.introduce()).unwrap();
         let digits = Digits::parse(&display.digits().unwrap()).unwrap();
         let waiting = thread::spawn(move || display.wait().map(|_| ()));
         let token = [9; 16];
@@ -458,7 +482,7 @@ fn a_stranger_in_the_readers_place_gets_nothing() {
         let exchange = Exchange::decode(&answer.body_mut().read_to_vec().unwrap()).unwrap();
         assert_eq!(exchange.locator, None);
         let own = NewDevice::new("test", "Phone", PERSONAL).introduce();
-        let taken = read_digits(&server.origin, &digits, own).unwrap_err();
+        let taken = read_digits(&dial(), &server.origin, &digits, own).unwrap_err();
         assert!(taken.to_string().contains("another device has used"));
         let side = format!("{connect}/{}/reader", to_text(&exchange.session));
         let token = to_text(&token);
@@ -512,10 +536,10 @@ fn two_new_devices_make_a_vault_while_they_connect() {
             NewDevice::new("test", "shown", shown),
             NewDevice::new("test", "typed", typed),
         ];
-        let display = Display::new(&server.origin, new[0].introduce()).unwrap();
+        let display = Display::new(&dial(), &server.origin, new[0].introduce()).unwrap();
         let digits = Digits::parse(&display.digits().unwrap()).unwrap();
         let waiting = thread::spawn(move || display.wait().unwrap());
-        let reader = read_digits(&server.origin, &digits, new[1].introduce()).unwrap();
+        let reader = read_digits(&dial(), &server.origin, &digits, new[1].introduce()).unwrap();
         let display = waiting.join().unwrap();
         assert_eq!(display.value(), reader.value());
         let [shown, typed] = new;
@@ -527,8 +551,8 @@ fn two_new_devices_make_a_vault_while_they_connect() {
         assert_eq!(makes.plan(), Plan::Found);
         assert_eq!(takes.plan(), Plan::Take(false));
         let (made, taken) = (server.path(&made), server.path(&taken));
-        let making = thread::spawn(move || makes.found(&made, maker).unwrap());
-        let mut b = takes.take(&taken, taker).unwrap();
+        let making = thread::spawn(move || makes.found(&dial(), &made, maker).unwrap());
+        let mut b = takes.take(&dial(), &taken, taker).unwrap();
         let (mut a, done) = making.join().unwrap();
         assert!(done && a.is_admin() && !b.is_admin());
         assert_eq!(a.vault(), b.vault());
@@ -552,8 +576,8 @@ fn an_open_service_has_a_limit_and_others_ask_for_a_link() {
     let ((display, reader), shown, typed) = both();
     let late = both();
     let (first, second) = (server.path("1"), server.path("2"));
-    let making = thread::spawn(move || reader.found(&first, typed).unwrap());
-    display.take(&second, shown).unwrap();
+    let making = thread::spawn(move || reader.found(&dial(), &first, typed).unwrap());
+    display.take(&dial(), &second, shown).unwrap();
     let (mut a, _) = making.join().unwrap();
 
     // Now it is full. New devices learn that at once, and those that met before when they go on.
@@ -567,9 +591,9 @@ fn an_open_service_has_a_limit_and_others_ask_for_a_link() {
     let (third, fourth) = (server.path("3"), server.path("4"));
     let refused = thread::spawn({
         let third = third.clone();
-        move || reader.found(&third, typed).unwrap_err()
+        move || reader.found(&dial(), &third, typed).unwrap_err()
     });
-    let told = display.take(&fourth, shown).unwrap_err();
+    let told = display.take(&dial(), &fourth, shown).unwrap_err();
     assert!(told.to_string().contains("declined"), "{told}");
     assert!(matches!(refused.join().unwrap(), Error::Refused(f) if f.code == Code::NotAllowed));
     assert!(!third.exists() && !fourth.exists());
@@ -606,9 +630,9 @@ fn a_vault_refused_at_the_second_attempt_leaves_no_file() {
     });
     let making = thread::spawn({
         let first = first.clone();
-        move || reader.found(&first, typed).unwrap_err()
+        move || reader.found(&dial(), &first, typed).unwrap_err()
     });
-    let taking = thread::spawn(move || display.take(&second, shown).unwrap_err());
+    let taking = thread::spawn(move || display.take(&dial(), &second, shown).unwrap_err());
     let refused = making.join().unwrap();
     assert!(
         matches!(&refused, Error::Refused(f) if f.code == Code::NotAllowed),

@@ -49,7 +49,9 @@ reproduce every value of all four examples. These were the alternatives:
 | HTTP | `hyper` 1, `hyper-util` | HTTP/1.1 and HTTP/2 without a framework. There are only a dozen routes. |
 | TLS | `rustls` with `aws-lc-rs` | Has post-quantum key exchange. The `ring` variant is deprecated upstream. |
 | Certificates | `instant-acme`, `rcgen`, and about 200 lines here | TLS-ALPN-01 needs only port 443 |
-| Client HTTP | `ureq` 3 with `rustls-platform-verifier` | Blocking and small. Trusts what the operating system trusts. |
+| Client HTTP | `ureq` 3 with `rustls-platform-verifier` | Blocking and small. Trusts what the operating system trusts. An app that brings its own network stack can omit it, and `aws-lc-rs` with it. |
+| Requests and answers between the client and a network stack | `http` 1 | The common types of Rust's HTTP libraries |
+| Calling the C compiler, in tests only | `cc` 1 | Finds the compiler on every system |
 | Command line, configuration | `clap`, `toml`, `serde` | |
 | QR code in the terminal | `qrcodegen` 1.8 | Small, without dependencies |
 | Exported files | `age` 0.13 | An established format with several implementations, so a file can be opened without Kybisis |

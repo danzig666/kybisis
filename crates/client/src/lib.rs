@@ -2,22 +2,31 @@
 //!
 //! The rules are in `kybisis_core::sync`. This crate adds storage, encryption and HTTP.
 
+mod app;
 #[cfg(feature = "archive")]
 mod archive;
 mod connect;
+mod connecting;
+mod data;
 mod http;
 mod local;
 mod members;
 mod place;
 mod recovery;
 mod session;
+mod transport;
 
+pub use crate::http::{Dial, Error, Http, Interrupt, Reason};
+pub use app::{App, Batch, DeviceInfo, Options, State, Status};
 #[cfg(feature = "archive")]
 pub use archive::{Import, read_archive};
 pub use connect::{Display, Met, NewDevice, read, read_digits};
-pub use http::{Error, Http};
+pub use connecting::{Connecting, Matrix, Shown, Step, Trouble};
+pub use data::{Content, Item, Items};
+pub use kybisis_core::cbor::Value;
 pub use recovery::{Lost, NewSheet, read_sheet};
 pub use session::{Outcome, Session};
+pub use transport::{Transport, default_transport};
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "ureq"))]
 use aws_lc_rs as _;

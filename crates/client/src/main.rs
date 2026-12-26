@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use kybisis_client::{Display, Error, Lost, NewDevice, Outcome, Session};
+use kybisis_client::{Dial, Display, Error, Lost, NewDevice, Outcome, Session};
 use kybisis_core::cbor::Value;
 use kybisis_core::connect::{Digits, PERSONAL, Plan};
 use kybisis_core::wire::to_text;
@@ -145,7 +145,7 @@ fn run(cli: Cli) -> Result<(), Error> {
     let data = &cli.data;
     match cli.command {
         Command::Create { link, app, name } => {
-            let session = Session::create(data, &link, &app, &name)?;
+            let session = Session::create(&Dial::system()?, data, &link, &app, &name)?;
             println!("Created vault {}", to_text(&session.vault().0));
         }
         Command::Connect {
@@ -254,7 +254,14 @@ fn run(cli: Cli) -> Result<(), Error> {
             accept_restored,
         } => {
             let (origin, code) = kybisis_client::read_sheet(&sheet, origin.as_deref())?;
-            let recovered = Session::recover(data, &origin, &code, &name, accept_restored);
+            let recovered = Session::recover(
+                &Dial::system()?,
+                data,
+                &origin,
+                &code,
+                &name,
+                accept_restored,
+            );
             let mut session = recovered.map_err(|lost| match lost {
                 Lost::Failed(error) => error,
                 Lost::Restored => Error::Invalid(
@@ -400,19 +407,20 @@ fn connect(
         (None, Some(device)) => device.introduce(),
         (None, None) => unreachable!("one of them was made above"),
     };
+    let dial = Dial::system()?;
     let named = relay.is_some();
     let relay = relay
         .or_else(|| session.as_ref().map(|s| s.origin().to_owned()))
         .ok_or_else(|| invalid("name a service where the devices can meet with --relay"));
     let typed = code.as_deref().and_then(Digits::parse);
     let met = match (code, typed) {
-        (_, Some(digits)) => kybisis_client::read_digits(&relay?, &digits, own)?,
+        (_, Some(digits)) => kybisis_client::read_digits(&dial, &relay?, &digits, own)?,
         (Some(_), None) if named => {
             return Err(invalid("a link has the service in it; leave out --relay"));
         }
-        (Some(link), None) => kybisis_client::read(&link, own)?,
+        (Some(link), None) => kybisis_client::read(&dial, &link, own)?,
         (None, None) => {
-            let display = Display::new(&relay?, own)?;
+            let display = Display::new(&dial, &relay?, own)?;
             println!(
                 "{}\nOn the other device: scan this, or run",
                 qr(&display.link())
@@ -485,12 +493,12 @@ fn connect(
     match (&mut session, device) {
         (Some(session), _) => given(met.give(session)?),
         (None, Some(device)) if met.plan() == Plan::Found => {
-            let (mut session, done) = met.found(data, device)?;
+            let (mut session, done) = met.found(&dial, data, device)?;
             given(done);
             report(session.sync()?, &session);
         }
         (None, Some(device)) => {
-            let mut session = met.take(data, device)?;
+            let mut session = met.take(&dial, data, device)?;
             report(session.sync()?, &session);
         }
         (None, None) => unreachable!("one of them was made above"),

@@ -1,0 +1,150 @@
+# Using Kybisis in a native app
+
+> Experimental. Nothing is published yet, and stored data may become unreadable with any change of the
+> protocol. There are no bindings for Kotlin or Swift yet.
+
+| From | Use |
+|---|---|
+| Rust | [`crates/client`](../crates/client), with `App` as the entrance |
+| C, C++ and languages that can call C | [`kybisis.h`](../crates/ffi/include/kybisis.h) and the library that `cargo build --release -p kybisis-ffi` makes, shared or static |
+
+Both do the same. An app opens a file, reads and edits records at once, and tells the user what is going
+on. A thread of the library sends and receives. [What to know](apps.md#what-to-know) about records is the
+same as in TypeScript.
+
+## Rust
+
+```toml
+[dependencies]
+kybisis-client = { git = "https://github.com/danzig666/kybisis", rev = "<a commit>", default-features = false, features = ["ureq"] }
+```
+
+```rust
+use std::collections::BTreeMap;
+use kybisis_client::{App, Options, Step, Value};
+
+let mut options = Options::new(data_dir.join("sync.db"), "org.example.films");
+options.device_name = "Living room TV".into();
+options.relay = Some("https://sync.example.org".into()); // the server that helps with codes
+options.is_shared = true;                                // anyone in the room can use it
+let app = App::open(options, move || wake_up_the_screen())?;
+
+let fields = BTreeMap::from([("title".to_owned(), Value::text("Ran"))]);
+app.put("films", "tt0089881", fields)?;                  // stored on this device when this returns
+for (id, film) in app.list("films").iter() {
+    draw(id, film.fields.get("title"));
+}
+```
+
+| Feature | What it adds |
+|---|---|
+| `ureq` | The built-in network stack. Without it, the app sets `Options::transport`. |
+| `archive` | Exported files. Brings about 70 crates. |
+| `cli` | The command line program |
+
+## C
+
+```c
+KybApp *app;
+KybOptions options = {0};
+options.size = sizeof options;
+options.path = text("/data/films/sync.db");
+options.app = text("org.example.films");
+options.device_name = text("Living room TV");
+options.relay = text("https://sync.example.org");
+options.is_shared = true;
+options.changed = wake_up_the_screen;
+if (kyb_open(&options, &app) != KYB_OK) { /* kyb_message() tells why */ }
+
+KybFields *fields = kyb_fields_new();
+KybBatch *batch = kyb_batch_new();
+kyb_fields_text(fields, text("title"), text("Ran"));
+kyb_batch_put(batch, text("films"), text("tt0089881"), fields);
+KybCode stored = kyb_commit(app, batch);
+kyb_batch_free(batch);
+kyb_fields_free(fields);
+
+KybList *films = kyb_list(app, text("films"));
+for (size_t n = 0; n < kyb_list_count(films); n++) {
+  KybText title;
+  if (kyb_list_text(films, n, text("title"), &title)) draw(title.data, title.length);
+}
+kyb_list_free(films);
+```
+
+`text` makes a `KybText` from a string, see [the example](../crates/ffi/tests/app.c), which connects two
+apps with digits. The rules for memory and threads are at the top of the header.
+
+## Drawing
+
+`changed` is called from any thread, also in the middle of an app's own call. It should do nothing but
+wake up whoever draws. That one then reads the content and the status. A program with a loop of its own can
+leave `changed` out and compare `version` instead.
+
+What an app has read stays as it is while it draws. Changes are in the next list.
+
+## Connecting
+
+There is no finished interface for native apps. An app draws the steps itself:
+
+| Step | Show |
+|---|---|
+| Code | The QR code and the digits, and a field for the digits or link of the other device. Why the last attempt ended, if it did. |
+| Confirm | `value` in large type, the other device's name, and whether both values are the same. If this device is let in and has records of its own: add them or replace them. |
+| Waiting | `value` still, because the other user may not have compared it yet |
+| Copying | The progress from the status |
+| Done | How many records there are |
+| Restored | That the service was restored from a backup, and whether to use it |
+| Failed | What went wrong, and a way to try again |
+
+The user has to compare the values. An app must not confirm by itself.
+
+An app on a television needs no keyboard: it shows the code, and the phone or computer enters it. Between two
+televisions, one shows digits and the other one enters them with the remote control.
+
+On a server without [`create = "open"`](server.md), one device first needs a setup link. It can be entered like
+any other code.
+
+## What waits
+
+Reading, editing and every step of connecting return at once, also while the library waits for an answer
+from the server. An edit waits for the disk.
+
+`sync`, `remove_device`, `new_recovery_sheet`, `remove_recovery_sheet`, `confirm_restored` and `usage`
+wait for the network. Call them from a thread that does not draw. `disconnect` may wait for a request that is on its way.
+Closing the app does not wait for the network, and ends these calls. In C, a program whose other
+threads may be in such a call uses `kyb_close`, waits for the threads, and then `kyb_app_free`.
+
+Call `set_visible(false)` when the app goes to the background, and `true` when it is back. No request
+then stays open to wait for news.
+
+## The app's own network stack
+
+Give the library a transport if the app has one already, needs a proxy, or cannot use ureq. It sends
+one request and returns the answer. It has to check certificates, must not follow redirects, must send the
+address exactly as given, and must not give up before 60 seconds.
+
+In C, `send` gets a request and may answer it later from any thread, exactly once. `release` tells when
+no more will come. That can be a little after `kyb_app_free`, because requests that are open then still
+have to be answered.
+
+## Televisions and other small Linux devices
+
+With `cargo-zigbuild`, the library for a television can be built on any computer. The number is the glibc
+of the oldest device:
+
+```sh
+cargo zigbuild --release -p kybisis-ffi --target armv7-unknown-linux-gnueabi.2.24
+```
+
+Without debug information it has 5.7 MB, 2.9 MB compressed, with SQLite, TLS and the network stack in it.
+It has not run on a television yet.
+
+The file belongs into the app's own data folder, and with it the files next to it that end in `-wal` and
+`-shm`. It contains the vault's keys. On devices where every app can read every file, other apps can read
+the content.
+
+## Not there yet
+
+These are only in the [TypeScript library](apps.md): Undo, the list of recent changes, and
+export and import. The Rust client can export and import, but `App` does not offer it.

@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use http::Method;
 use kybisis_core::cbor::{self, Value};
 use kybisis_core::control::{Note, StoredRoster};
 use kybisis_core::delivery::{Access, DeliveryKey};
@@ -15,7 +16,6 @@ use kybisis_core::roster::Roster;
 use kybisis_core::sign::Role;
 use kybisis_core::sync::Cursor;
 use kybisis_core::wire::{Commit, Create, Manifest, Upload, encode_changes, to_text};
-use ureq::http::Method;
 
 use crate::http::{Error, Http, Keys, random};
 

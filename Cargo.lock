@@ -1315,6 +1315,7 @@ dependencies = [
  "aws-lc-rs",
  "clap",
  "getrandom 0.4.4",
+ "http",
  "kybisis-core",
  "qrcodegen",
  "rusqlite",
@@ -1335,6 +1336,16 @@ dependencies = [
  "serde_json",
  "sha2",
  "zeroize",
+]
+
+[[package]]
+name = "kybisis-ffi"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "kybisis-client",
+ "kybisis-core",
+ "tempfile",
 ]
 
 [[package]]
@@ -1361,6 +1372,7 @@ name = "kybisis-server"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "cc",
  "clap",
  "fs4",
  "getrandom 0.4.4",

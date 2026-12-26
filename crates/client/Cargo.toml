@@ -9,22 +9,31 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["archive"]
+default = ["archive", "cli", "ureq"]
 archive = ["dep:age"]
+cli = ["dep:clap", "ureq"]
+# Requests with ureq. A program that brings its own network stack can omit it, see `Transport`.
+ureq = ["dep:ureq", "dep:aws-lc-rs"]
+
+[[bin]]
+name = "kybisis-client"
+path = "src/main.rs"
+required-features = ["cli"]
 
 [dependencies]
 kybisis-core = { path = "../core" }
 rusqlite = { version = "0.44", features = ["bundled"] }
-ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls"] }
+http = "1"
+ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls"], optional = true }
 getrandom = "0.4"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive"], optional = true }
 qrcodegen = "1.8.0"
 # The format of exported files. It brings many crates, so programs that do not export can omit it.
 age = { version = "0.13.0", default-features = false, optional = true }
 
 # Only for its feature: without it, building on Windows needs an assembler.
 [target.'cfg(windows)'.dependencies]
-aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"

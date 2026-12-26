@@ -12,12 +12,12 @@ There are two implementations of the client. Everything else is a thin layer ove
 | Userscript | TypeScript | Userscript manager's storage | No, only while a matching page is open | [Done](apps.md#userscripts), not yet tried in a real manager |
 | Android | Rust through UniFFI (Kotlin) | App files, Keystore | Scheduled work | Planned, 0.7 |
 | iOS and iPadOS | Rust through UniFFI (Swift) | App files, Keychain | When the system allows it | Not in the plan yet |
-| Windows, macOS, Linux | Rust | App files, credential store | Yes | Core done |
+| Windows, macOS, Linux | Rust, or C | App files | While the app runs | [Done](native.md), without a finished interface |
 | Command line | Rust | App files | On request | [Done](../crates/client) |
 | TV app, web based | TypeScript | IndexedDB | No, only while open | Done, not yet tried on a TV |
-| TV app, native | Rust through a C interface | App files | Yes, if the app may | Core done, probe run on a TV |
+| TV app, native | Rust, or C | App files | While the app runs | [Done](native.md), only a probe has run on a TV |
 
-CI builds the core for iOS, Android, WebAssembly and 32-bit ARM Linux. That shows it compiles there,
+CI builds the core for iOS, Android, WebAssembly and 32-bit ARM Linux, and the whole native client for the last. That shows it compiles there,
 not that a client works there.
 
 ## What every platform has to provide

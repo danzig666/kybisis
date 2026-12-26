@@ -49,7 +49,19 @@ impl Local {
             .open(path)
             .map_err(|e| Error::Local(format!("{}: {e}", path.display())))?;
         let local = Local::connect(path)?;
-        local.db.execute_batch(&format!(
+        local.lay_out()?;
+        Ok(local)
+    }
+
+    /// Nothing is kept when the program ends.
+    pub fn in_memory() -> Result<Local, Error> {
+        let local = Local::with(Connection::open_in_memory()?);
+        local.lay_out()?;
+        Ok(local)
+    }
+
+    fn lay_out(&self) -> Result<(), Error> {
+        self.db.execute_batch(&format!(
             "BEGIN;
              CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) STRICT, WITHOUT ROWID;
              CREATE TABLE records (collection TEXT NOT NULL, id TEXT NOT NULL,
@@ -61,7 +73,7 @@ impl Local {
              PRAGMA user_version = {SCHEMA};
              COMMIT;"
         ))?;
-        Ok(local)
+        Ok(())
     }
 
     pub fn open(path: &Path) -> Result<Local, Error> {
@@ -93,11 +105,15 @@ impl Local {
             }
             _ => e.into(),
         })?;
-        Ok(Local {
+        Ok(Local::with(db))
+    }
+
+    fn with(db: Connection) -> Local {
+        Local {
             db,
             outbox: HashMap::new(),
             held: Vec::new(),
-        })
+        }
     }
 
     pub fn get(&self, key: &str) -> Result<Option<Vec<u8>>, Error> {
@@ -134,9 +150,24 @@ impl Local {
         Ok(tx.commit()?)
     }
 
-    /// Stores what a step changed, all of it or none.
-    pub fn save(&mut self, client: &Client, touched: &Touched) -> Result<(), Error> {
+    /// Stores what a step changed, all of it or none. `meta` has other entries to write, or to
+    /// remove.
+    pub fn save(
+        &mut self,
+        client: &Client,
+        touched: &Touched,
+        meta: &[(&str, Option<&[u8]>)],
+    ) -> Result<(), Error> {
         let tx = self.db.unchecked_transaction()?;
+        for (key, value) in meta {
+            match value {
+                Some(value) => tx.execute(
+                    "INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                    params![key, value],
+                )?,
+                None => tx.execute("DELETE FROM meta WHERE key = ?", [key])?,
+            };
+        }
         let confirmed = client.replica.confirmed();
         {
             let mut put = tx.prepare_cached("INSERT OR REPLACE INTO records VALUES (?, ?, ?)")?;
