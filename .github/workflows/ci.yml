@@ -138,6 +138,7 @@ jobs:
           mkdir dist
           cp target/${{ matrix.target }}/release/kybisis target/${{ matrix.target }}/release/kybisis-client dist/
           cp LICENSE LICENSE-AGPL docs/server.md dist/
+          node tools/parts.mjs cargo kybisis-server ${{ matrix.target }} > dist/parts.cdx.json
           file dist/kybisis | grep -E 'static(ally|-pie) linked'
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS && ls -l)
       - name: In a container, alone and as an app of Home Assistant
@@ -213,6 +214,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci
       - run: node tools/docs.mjs
+      # For a release. It fails if something has no checksum.
+      - run: node tools/parts.mjs npm js > /dev/null
       - run: npm run check -w js
       - run: npm run check -w extension
       - run: npm run build -w extension
