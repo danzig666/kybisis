@@ -116,6 +116,24 @@ devices show protect against someone who saw the code or replaced it.
 They do not fit through the relay, which passes on 4 KiB at a time. *Built:* a signed call returns one
 note at a time. Only administrators keep them.
 
+### 22. The recovery note travels with the device list
+
+The plan has calls of its own to set, change and delete the recovery note. Then the list and the note
+could disagree after a crash. *Built:* the note is a part of the two requests that write the list, and is
+stored in the same transaction. There is only one call for recovery, to read the note.
+
+### 23. A new recovery sheet also changes the vault's keys
+
+The plan ends an old sheet by deleting its note. That does not stop someone who read the note earlier, or
+finds it in a backup. *Built:* the vault is replaced as well, with the same devices. This costs one upload
+of the content.
+
+### 24. What the recovery sheet needed and the plan left open
+
+The alphabet is Crockford's, the check is a part of SHA-256, and the secret comes first. The note is sealed in
+HPKE's mode PSK. With base mode, a service that learned the public key could make up a note that leads to a
+vault of its own.
+
 ### 15. Smaller differences from the plan's HTTP interface
 
 - A wait that ends without news answers 200 with an empty page, not 204, so clients have one form.
@@ -123,7 +141,6 @@ note at a time. Only administrators keep them.
 - An upload is addressed by the ID of the snapshot it becomes, not by a second one.
 - A pin is a time on the snapshot, not a row for each device. The service does not learn who reads.
 - `decoded_page_kib` is not a setting. The service cannot decode pages.
-- The table for recovery waits for the milestone that uses it.
 
 ### 16. Operator commands use a loopback port
 

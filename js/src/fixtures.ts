@@ -8,6 +8,7 @@ import { fromHex, toHex, type Bytes } from "./bytes.ts";
 import { decode, encode, type Value } from "./cbor.ts";
 import * as connect from "./connect.ts";
 import * as control from "./control.ts";
+import * as recovery from "./recovery.ts";
 import * as env from "./envelope.ts";
 import { acceptPsk, openFrom, publicKey, sealTo, startPsk } from "./hpke.ts";
 import { signRequest, toText } from "./http.ts";
@@ -20,6 +21,7 @@ export interface Fixtures {
   http: any;
   control: any;
   connect: any;
+  recovery: any;
 }
 
 type Typed = [string, any?];
@@ -161,6 +163,7 @@ export function runFixtures(fixtures: Fixtures): { passed: number; failed: strin
   attempt("HPKE", () => hpkeExample(equal));
   attempt("replacement", () => replacement(fixtures.control, equal));
   attempt("connecting", () => exchange(fixtures.connect, equal));
+  attempt("recovery", () => recover(fixtures.recovery, equal));
   return { passed, failed };
 }
 
@@ -287,6 +290,36 @@ function exchange(f: any, equal: Equal) {
   equal("join answer", map({ session, expires_s: 600 }), f.join_answer);
 }
 
+/** A recovery code, how people type it, and what it opens. */
+function recover(f: any, equal: Equal) {
+  const code = { secret: fromHex(f.secret), cell: f.cell };
+  equal("code", recovery.codeText(code), f.code);
+  for (const typed of f.typed) {
+    const read = recovery.readCode(typed);
+    equal(`typed ${typed}`, `${toHex(read.secret)} ${read.cell}`, `${f.secret} ${f.cell}`);
+  }
+  for (const wrong of f.mistyped) {
+    equal(`mistyped ${wrong}`, throws(() => recovery.readCode(wrong)), true);
+  }
+  const sheet = recovery.sheetOf(code);
+  equal("lookup", toHex(sheet.lookup), f.lookup);
+  equal("recipient", toHex(sheet.recipient), f.recipient);
+  equal("psk", toHex(sheet.psk), f.psk);
+  const entry = {
+    app: f.entry.app,
+    vault: fromHex(f.entry.vault),
+    generation: f.entry.generation,
+    secret: fromHex(f.entry.secret),
+  };
+  const note = recovery.sealEntry(sheet, entry, fromHex(f.random));
+  equal("note", toHex(note), f.note);
+  const opened = recovery.openEntry(code, note);
+  equal("opened", toHex(opened.secret) + opened.app + opened.generation, f.entry.secret + f.entry.app + f.entry.generation);
+  // Made by someone who knows where it goes, but not the shared key.
+  const forged = recovery.sealEntry({ ...sheet, psk: new Uint8Array(32) }, entry, fromHex(f.random));
+  equal("forged note", throws(() => recovery.openEntry(code, forged)), true);
+}
+
 /** One replacement of a vault: the administrator's side is repeated, the device's side is read. */
 function replacement(f: any, equal: Equal) {
   const [source, successor] = [fromHex(f.source), fromHex(f.successor)];
@@ -332,20 +365,31 @@ function replacement(f: any, equal: Equal) {
     isAdmin: d.is_admin,
   }));
   const nonce = fromHex(f.roster.nonce);
-  const roster = control.sealRoster(devices, place, member.dataKey, next.adminSeed, nonce);
+  const code = recovery.readCode(f.roster.recovery_code);
+  const list = { devices, sheet: recovery.sheetOf(code) };
+  const roster = control.sealRoster(list, place, member.dataKey, next.adminSeed, nonce);
   equal("roster", toHex(roster), f.roster.sealed);
   const opened = control.openRoster(roster, place, member.dataKey, next.adminPub);
-  equal("roster names", opened.map((d) => d.name).join(), devices.map((d: any) => d.name).join());
+  equal("roster sheet", opened.sheet && toHex(opened.sheet.psk), toHex(list.sheet.psk));
+  equal("roster names", opened.devices.map((d) => d.name).join(), devices.map((d: any) => d.name).join());
   const later = { ...place, revision: place.revision + 1 };
   const openLater = () => control.openRoster(roster, later, member.dataKey, next.adminPub);
   equal("roster of another revision", throws(openLater), true);
-  const forged = control.sealRoster(devices, place, member.dataKey, member.memberSeed, nonce);
+  const forged = control.sealRoster(list, place, member.dataKey, member.memberSeed, nonce);
   const openForged = () => control.openRoster(forged, place, member.dataKey, next.adminPub);
   equal("roster by a member", throws(openForged), true);
 
   const map = (entries: Record<string, Value>) => toHex(encode(new Map(Object.entries(entries))));
   equal("notes", toHex(encode([[body, signature]])), f.notes);
-  equal("stored roster", map({ revision: place.revision, roster }), f.roster.stored);
+  const entry = {
+    app: "org.example.notes",
+    vault: successor,
+    generation: f.generation,
+    secret: nextSecret,
+  };
+  const kept = recovery.sealEntry(list.sheet, entry, fromHex(f.roster.recovery_random));
+  const stored = { revision: place.revision, roster, recovery: [list.sheet.lookup, kept] };
+  equal("stored roster", map(stored), f.roster.stored);
   const create = fromHex(
     map({
       admin_pub: next.adminPub,
@@ -366,6 +410,7 @@ function replacement(f: any, equal: Equal) {
       roster,
       snapshot: new Uint8Array(16).fill(0x5a),
       note: [body, signature],
+      recovery: [list.sheet.lookup, kept],
     }),
     f.replace_request,
   );

@@ -20,6 +20,8 @@ use crate::wire::{Create, Reader, map};
 pub const MAX_NOTE: usize = 128 * 1024;
 /// Largest device list a service accepts.
 pub const MAX_ROSTER: usize = 64 * 1024;
+/// Largest recovery note a service accepts.
+pub const MAX_ESCROW: usize = 1024;
 
 /// What a signature is for. Part of the signed bytes, so none can stand in for another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +254,33 @@ impl Successor {
     }
 }
 
+/// Access that only the user's recovery sheet opens, kept by the service. See `recovery`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Escrow {
+    /// Names it to someone who has the sheet and nothing else.
+    pub lookup: [u8; 16],
+    pub note: Vec<u8>,
+}
+
+impl Escrow {
+    fn to_value(&self) -> Value {
+        Value::Array(vec![
+            Value::bytes(self.lookup),
+            Value::bytes(self.note.clone()),
+        ])
+    }
+
+    fn from_value(value: &Value) -> Result<Escrow, Error> {
+        let [lookup, Value::Bytes(note)] = value.as_array()? else {
+            return Err(Error::Shape("a recovery note has two parts"));
+        };
+        Ok(Escrow {
+            lookup: lookup.as_fixed()?,
+            note: note.clone(),
+        })
+    }
+}
+
 /// `POST /v1/vaults/{V}/replace`: closes `V` and opens its prepared successor, in one step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replace {
@@ -265,6 +294,8 @@ pub struct Replace {
     /// The successor's snapshot with that content.
     pub snapshot: SnapshotId,
     pub note: Note,
+    /// Access to the successor for the recovery sheet. Absent if there is none.
+    pub recovery: Option<Escrow>,
 }
 
 impl Replace {
@@ -276,6 +307,7 @@ impl Replace {
             ("note", self.note.to_value()),
         ];
         entries.extend(self.head.map(|c| ("head", Value::bytes(c.0))));
+        entries.extend(self.recovery.as_ref().map(|e| ("recovery", e.to_value())));
         map(entries)
     }
 
@@ -290,6 +322,10 @@ impl Replace {
             roster: r.bytes("roster")?,
             snapshot: SnapshotId(r.fixed("snapshot")?),
             note: Note::from_value(&r.take("note")?)?,
+            recovery: r
+                .optional("recovery")
+                .map(|v| Escrow::from_value(&v))
+                .transpose()?,
         };
         r.end()?;
         Ok(replace)
@@ -303,14 +339,19 @@ pub struct StoredRoster {
     pub revision: u64,
     /// Signature and envelope, see [`crate::roster`].
     pub roster: Vec<u8>,
+    /// When writing, access for the recovery sheet the list names. Absent if it names none, and the
+    /// service then deletes what it has. Never in an answer.
+    pub recovery: Option<Escrow>,
 }
 
 impl StoredRoster {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
-        map(vec![
+        let mut entries = vec![
             ("revision", Value::uint(self.revision)?),
             ("roster", Value::bytes(self.roster.clone())),
-        ])
+        ];
+        entries.extend(self.recovery.as_ref().map(|e| ("recovery", e.to_value())));
+        map(entries)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<StoredRoster, Error> {
@@ -318,6 +359,10 @@ impl StoredRoster {
         let stored = StoredRoster {
             revision: r.uint("revision")?,
             roster: r.bytes("roster")?,
+            recovery: r
+                .optional("recovery")
+                .map(|v| Escrow::from_value(&v))
+                .transpose()?,
         };
         r.end()?;
         Ok(stored)
@@ -407,6 +452,10 @@ mod tests {
             roster: vec![1; 90],
             snapshot: SnapshotId([2; 16]),
             note: Note::new(&key, &transition()).unwrap(),
+            recovery: Some(Escrow {
+                lookup: [3; 16],
+                note: vec![4; 90],
+            }),
         };
         assert_eq!(Replace::decode(&replace.encode().unwrap()), Ok(replace));
     }

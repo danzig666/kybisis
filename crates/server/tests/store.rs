@@ -703,6 +703,7 @@ mod replacing {
             roster: vec![n; 9],
             snapshot: read(n).snapshot,
             note: note(source, n, generation),
+            recovery: None,
         }
     }
 
@@ -767,6 +768,7 @@ mod replacing {
         let list = |revision| StoredRoster {
             revision,
             roster: vec![7],
+            recovery: None,
         };
         store::set_roster(&bench.db, one, &list(2)).unwrap();
         assert_eq!(code(replace(&bench, 1, &old)), Code::Conflict, "a device");
@@ -921,6 +923,7 @@ mod replacing {
             roster: vec![1],
             snapshot: bench.page(vault_id(4)).snapshot,
             note: note(3, 4, 3),
+            recovery: None,
         };
         replace(&bench, 3, &repair).unwrap();
         assert_eq!(store::vaults(&bench.db).unwrap(), [vault_id(4)]);

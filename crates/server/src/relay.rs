@@ -5,7 +5,6 @@
 //! a stranger can neither read, nor add messages, nor end an exchange.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -19,12 +18,6 @@ const MESSAGES: usize = 8;
 const SESSIONS: usize = 4096;
 /// All messages together.
 const MEMORY: usize = 16 << 20;
-/// New exchanges and attempts to join one, from one address: this many at once,
-const BURST: u32 = 20;
-/// and then one in this time.
-const REFILL: Duration = Duration::from_secs(3);
-const ADDRESSES: usize = 1 << 16;
-
 type Id = [u8; 16];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,15 +51,11 @@ impl Session {
     }
 }
 
-/// How many more calls an address may make, as the time at which it has all of them again.
-type Budget = HashMap<IpAddr, Instant>;
-
 #[derive(Debug, Default)]
 struct State {
     sessions: HashMap<Id, Session>,
     joins: HashMap<Id, Id>,
     memory: usize,
-    budget: Budget,
 }
 
 impl State {
@@ -86,24 +75,6 @@ impl State {
             .map(|(id, _)| *id)
             .collect();
         over.into_iter().for_each(|id| self.end(id));
-        self.budget.retain(|_, full| *full > now);
-    }
-
-    fn spend(&mut self, from: IpAddr, now: Instant) -> Result<(), Code> {
-        let from = subscriber(from);
-        if self.budget.len() >= ADDRESSES && !self.budget.contains_key(&from) {
-            self.sweep(now);
-            if self.budget.len() >= ADDRESSES {
-                return Err(Code::Busy);
-            }
-        }
-        let full = self.budget.entry(from).or_insert(now);
-        let next = (*full).max(now) + REFILL;
-        if next > now + REFILL * BURST {
-            return Err(Code::RateLimited);
-        }
-        *full = next;
-        Ok(())
     }
 
     /// The session, if it exists and `token` belongs to that side of it.
@@ -119,14 +90,6 @@ impl State {
             .get_mut(&id)
             .filter(|s| s.expires > now && s.tokens[side as usize] == digest)
             .ok_or(Code::NotFound)
-    }
-}
-
-/// An IPv6 subscriber usually has a whole /64 to choose addresses from.
-fn subscriber(from: IpAddr) -> IpAddr {
-    match from.to_canonical() {
-        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) >> 64 << 64).into()),
-        v4 => v4,
     }
 }
 
@@ -150,16 +113,8 @@ impl Relay {
     }
 
     /// Opens an exchange. `fresh` becomes its ID.
-    pub fn open(
-        &self,
-        join: Id,
-        token: Id,
-        fresh: Id,
-        from: IpAddr,
-        now: Instant,
-    ) -> Result<Seat, Code> {
+    pub fn open(&self, join: Id, token: Id, fresh: Id, now: Instant) -> Result<Seat, Code> {
         let mut state = self.state();
-        state.spend(from, now)?;
         if let Some(id) = state.joins.get(&join).copied() {
             let session = state.authorized(id, Side::Display, token, now);
             return match session {
@@ -188,9 +143,8 @@ impl Relay {
     }
 
     /// Takes the reader's place.
-    pub fn join(&self, join: Id, token: Id, from: IpAddr, now: Instant) -> Result<Seat, Code> {
+    pub fn join(&self, join: Id, token: Id, now: Instant) -> Result<Seat, Code> {
         let mut state = self.state();
-        state.spend(from, now)?;
         let id = *state.joins.get(&join).ok_or(Code::NotFound)?;
         let session = state
             .sessions
@@ -267,13 +221,11 @@ impl Relay {
 mod tests {
     use super::*;
 
-    const HOME: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
-
     fn connected() -> (Relay, Id, Instant) {
         let (relay, now) = (Relay::default(), Instant::now());
-        let (id, left) = relay.open([1; 16], [2; 16], [3; 16], HOME, now).unwrap();
+        let (id, left) = relay.open([1; 16], [2; 16], [3; 16], now).unwrap();
         assert_eq!(left, 600);
-        assert_eq!(relay.join([1; 16], [4; 16], HOME, now).unwrap().0, id);
+        assert_eq!(relay.join([1; 16], [4; 16], now).unwrap().0, id);
         (relay, id, now)
     }
 
@@ -297,12 +249,12 @@ mod tests {
             assert_eq!(relay.end(id, side, token, now), Err(Code::NotFound));
         }
         assert_eq!(
-            relay.join([1; 16], [5; 16], HOME, now),
+            relay.join([1; 16], [5; 16], now),
             Err(Code::Conflict),
             "there is one reader"
         );
         assert_eq!(
-            relay.open([1; 16], [5; 16], [6; 16], HOME, now),
+            relay.open([1; 16], [5; 16], [6; 16], now),
             Err(Code::Conflict)
         );
         let read = relay.receive(id, Side::Reader, [4; 16], 0, now).unwrap();
@@ -312,9 +264,9 @@ mod tests {
     #[test]
     fn repeating_a_call_changes_nothing() {
         let (relay, id, now) = connected();
-        let again = relay.open([1; 16], [2; 16], [7; 16], HOME, now).unwrap();
+        let again = relay.open([1; 16], [2; 16], [7; 16], now).unwrap();
         assert_eq!(again.0, id);
-        assert_eq!(relay.join([1; 16], [4; 16], HOME, now).unwrap().0, id);
+        assert_eq!(relay.join([1; 16], [4; 16], now).unwrap().0, id);
         let send =
             |n, message: &[u8]| relay.send(id, Side::Reader, [4; 16], n, message.to_vec(), now);
         assert_eq!(send(1, b"early"), Err(Code::BadRequest));
@@ -340,32 +292,9 @@ mod tests {
         let later = now + LIFETIME;
         let read = relay.receive(id, Side::Reader, [4; 16], 0, later);
         assert_eq!(read.unwrap_err(), Code::NotFound);
-        assert_eq!(
-            relay.join([1; 16], [4; 16], HOME, later),
-            Err(Code::NotFound)
-        );
-        relay.sweep(later + REFILL);
+        assert_eq!(relay.join([1; 16], [4; 16], later), Err(Code::NotFound));
+        relay.sweep(later);
         assert_eq!(relay.count(), 0);
-        assert!(relay.state().budget.is_empty());
-    }
-
-    #[test]
-    fn an_address_gets_a_limited_number_of_attempts() {
-        let (relay, now) = (Relay::default(), Instant::now());
-        let attempt = |from: &str, now| relay.join([0; 16], [0; 16], from.parse().unwrap(), now);
-        for _ in 0..BURST {
-            assert_eq!(attempt("2001:db8::1", now), Err(Code::NotFound));
-        }
-        assert_eq!(attempt("2001:db8::1", now), Err(Code::RateLimited));
-        assert_eq!(attempt("2001:db8::ffff:2", now), Err(Code::RateLimited));
-        assert_eq!(attempt("2001:db8:0:1::1", now), Err(Code::NotFound));
-        assert_eq!(attempt("2001:db8::1", now + REFILL), Err(Code::NotFound));
-        assert_eq!(attempt("2001:db8::1", now + REFILL), Err(Code::RateLimited));
-        // The same IPv4 address in both of its forms.
-        for _ in 0..BURST {
-            assert_eq!(attempt("192.0.2.7", now), Err(Code::NotFound));
-        }
-        assert_eq!(attempt("::ffff:192.0.2.7", now), Err(Code::RateLimited));
     }
 
     #[test]
@@ -374,7 +303,7 @@ mod tests {
         for n in 0..=SESSIONS as u32 {
             let mut id = [0; 16];
             id[..4].copy_from_slice(&n.to_be_bytes());
-            let result = relay.open(id, id, id, IpAddr::V4(n.into()), now);
+            let result = relay.open(id, id, id, now);
             let expected = if n < SESSIONS as u32 {
                 Ok((id, 600))
             } else {
@@ -382,7 +311,7 @@ mod tests {
             };
             assert_eq!(result, expected);
         }
-        let new = relay.open([9; 16], [9; 16], [9; 16], HOME, now + LIFETIME);
+        let new = relay.open([9; 16], [9; 16], [9; 16], now + LIFETIME);
         assert!(new.is_ok(), "the old ones are over");
     }
 }

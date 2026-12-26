@@ -17,6 +17,7 @@ test("the shared fixtures agree with the Rust implementation", () => {
     http: load("http"),
     control: load("control"),
     connect: load("connect"),
+    recovery: load("recovery"),
   });
   assert.deepEqual(failed, []);
   assert.ok(passed > 740, `only ${passed} checks ran`);
@@ -25,7 +26,7 @@ test("the shared fixtures agree with the Rust implementation", () => {
 test("a wrong expectation is reported", () => {
   const crypto = load("crypto");
   crypto.keys.data_key = crypto.keys.data_key.replace(/^../, "00");
-  const { failed } = runFixtures({ cbor: load("cbor"), merge: load("merge"), crypto, http: load("http"), control: load("control"), connect: load("connect") });
+  const { failed } = runFixtures({ cbor: load("cbor"), merge: load("merge"), crypto, http: load("http"), control: load("control"), connect: load("connect"), recovery: load("recovery") });
   assert.equal(failed.length, 1);
 });
 

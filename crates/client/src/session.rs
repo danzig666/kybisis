@@ -95,6 +95,7 @@ impl Session {
                 name: name.to_owned(),
                 is_admin: true,
             }],
+            sheet: None,
         };
         let mut first = [0; 16];
         first[8..].copy_from_slice(&random::<8>());
@@ -144,7 +145,12 @@ impl Session {
         Session::start(path, identity, place, http)
     }
 
-    fn start(path: &Path, identity: Identity, place: Place, http: Http) -> Result<Session, Error> {
+    pub(crate) fn start(
+        path: &Path,
+        identity: Identity,
+        place: Place,
+        http: Http,
+    ) -> Result<Session, Error> {
         let mut local = Local::create(path)?;
         local.set("identity", &identity.encode(&place)?)?;
         let client = Client::new(Replica::new(ReplicaId(random())), place.vault);
@@ -223,6 +229,10 @@ impl Session {
         );
         self.save(&Touched::All)?;
         self.local.remove("create")
+    }
+
+    pub fn app(&self) -> &str {
+        &self.identity.app
     }
 
     /// The service that has the vault.

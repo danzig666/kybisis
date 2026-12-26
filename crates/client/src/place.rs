@@ -9,6 +9,7 @@ use kybisis_core::envelope::{Context, Kind, open, seal};
 use kybisis_core::ids::{SnapshotId, VaultId};
 use kybisis_core::keys::{AdminSecret, DataKey, MemberSecret};
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
+use kybisis_core::recovery::Entry;
 use kybisis_core::replica::Change;
 use kybisis_core::roster::Roster;
 use kybisis_core::sign::Role;
@@ -133,6 +134,27 @@ impl Place {
         let admin = self.keys.admin.as_ref().ok_or_else(not_admin)?;
         let key = admin.signing_key();
         Ok(roster.seal(self.vault, self.generation, &self.data_key, &key, random())?)
+    }
+
+    /// Everything the service stores about the list. That includes access for the recovery sheet the
+    /// list names, so the two can never disagree.
+    pub fn store_roster(&self, app: &str, roster: &Roster) -> Result<StoredRoster, Error> {
+        Ok(StoredRoster {
+            revision: roster.revision,
+            roster: self.seal_roster(roster)?,
+            recovery: match &roster.sheet {
+                None => None,
+                Some(sheet) => {
+                    let entry = Entry {
+                        app: app.to_owned(),
+                        vault: self.vault,
+                        generation: self.generation,
+                        secret: self.access(true).ok_or_else(not_admin)?.secret,
+                    };
+                    Some(sheet.seal(&entry, random())?)
+                }
+            },
+        })
     }
 
     pub fn open_roster(&self, stored: &StoredRoster) -> Result<Roster, Error> {

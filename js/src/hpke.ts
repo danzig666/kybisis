@@ -1,5 +1,5 @@
-// HPKE from RFC 9180: one message in base mode, and exported keys in mode PSK, with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and
-// ChaCha20-Poly1305. The libraries for it use WebCrypto, which is missing on pages that are not
+// HPKE from RFC 9180: one message in base mode or mode PSK, and exported keys in mode PSK, with
+// DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. The libraries for it use WebCrypto, which is missing on pages that are not
 // served securely and in some of the engines this runs in.
 
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
@@ -67,19 +67,28 @@ export function sealTo(
   plaintext: Bytes,
   random: Bytes,
   aad: Bytes = EMPTY,
+  psk?: Psk,
 ): Bytes {
   if (random.length !== 32) throw new Error("32 random bytes are needed");
   const ephemeral = deriveSecret(random);
   const enc = x25519.getPublicKey(ephemeral);
-  const { key, nonce } = schedule(x25519.getSharedSecret(ephemeral, recipient), enc, recipient, info);
+  const dh = x25519.getSharedSecret(ephemeral, recipient);
+  const { key, nonce } = schedule(dh, enc, recipient, info, psk);
   return concat(enc, chacha20poly1305(key, nonce, aad).encrypt(plaintext));
 }
 
 /** Throws if the message was not sealed for this key with this `info`. */
-export function openFrom(secret: Bytes, info: Bytes, sealed: Bytes, aad: Bytes = EMPTY): Bytes {
+export function openFrom(
+  secret: Bytes,
+  info: Bytes,
+  sealed: Bytes,
+  aad: Bytes = EMPTY,
+  psk?: Psk,
+): Bytes {
   if (sealed.length < 32 + 16) throw new Error("the sealed message is too short");
   const enc = sealed.slice(0, 32);
-  const { key, nonce } = schedule(x25519.getSharedSecret(secret, enc), enc, publicKey(secret), info);
+  const dh = x25519.getSharedSecret(secret, enc);
+  const { key, nonce } = schedule(dh, enc, publicKey(secret), info, psk);
   return chacha20poly1305(key, nonce, aad).decrypt(sealed.slice(32));
 }
 

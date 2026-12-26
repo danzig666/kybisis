@@ -7,10 +7,12 @@ mod http;
 mod local;
 mod members;
 mod place;
+mod recovery;
 mod session;
 
 pub use connect::{Display, Met, NewDevice, read};
 pub use http::{Error, Http};
+pub use recovery::{Lost, NewSheet, read_sheet};
 pub use session::{Outcome, Session};
 
 #[cfg(windows)]

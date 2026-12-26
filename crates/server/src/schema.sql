@@ -50,6 +50,13 @@ CREATE TABLE transitions (
     signature BLOB NOT NULL CHECK(length(signature) = 64)
 ) STRICT;
 
+-- Access to a vault that only the user's recovery sheet opens. Written together with the device list.
+CREATE TABLE recovery (
+    vid INTEGER PRIMARY KEY REFERENCES vaults(vid) ON DELETE CASCADE,
+    lookup BLOB NOT NULL UNIQUE CHECK(length(lookup) = 16),
+    note BLOB NOT NULL
+) STRICT;
+
 CREATE TABLE images (
     iid INTEGER PRIMARY KEY,
     vid INTEGER NOT NULL REFERENCES vaults(vid) ON DELETE CASCADE,

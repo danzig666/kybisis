@@ -26,7 +26,7 @@ use crate::place::{Place, not_admin};
 use crate::session::{Outcome, Session};
 
 /// Attempts at a change while other devices keep changing things too.
-const ATTEMPTS: usize = 10;
+pub(crate) const ATTEMPTS: usize = 10;
 
 /// What this administrator decided about one generation, kept until that generation is replaced.
 ///
@@ -107,6 +107,7 @@ impl Session {
         let stored = StoredRoster {
             revision: roster.revision,
             roster: self.place.seal_roster(&roster)?,
+            recovery: None,
         };
         self.local.set("roster", &stored.encode()?)?;
         self.roster = roster;
@@ -125,14 +126,11 @@ impl Session {
         Ok(stored.revision)
     }
 
-    fn write_roster(&mut self, roster: Roster) -> Result<(), Error> {
-        let request = StoredRoster {
-            revision: roster.revision,
-            roster: self.place.seal_roster(&roster)?,
-        };
-        let body = request.encode()?;
-        self.admin(&Method::PUT, "/roster", &body)?;
-        self.local.set("roster", &body)?;
+    pub(crate) fn write_roster(&mut self, roster: Roster) -> Result<(), Error> {
+        let mut stored = self.place.store_roster(&self.identity.app, &roster)?;
+        self.admin(&Method::PUT, "/roster", &stored.encode()?)?;
+        stored.recovery = None;
+        self.local.set("roster", &stored.encode()?)?;
         self.roster = roster;
         Ok(())
     }
@@ -239,7 +237,7 @@ impl Session {
                 return Ok(());
             }
             // This may complete an earlier removal instead. Then the next round does this one.
-            self.replace(Some(*device))?;
+            self.replace(BTreeSet::from([*device]), false)?;
         }
         Err(too_busy())
     }
@@ -264,7 +262,7 @@ impl Session {
                     if !self.identity.chain.is_empty() {
                         self.http.hand_over(&notes)?;
                     }
-                    self.replace(None)?;
+                    self.replace(BTreeSet::new(), true)?;
                 }
                 outcome => return Ok(outcome),
             }
@@ -272,32 +270,30 @@ impl Session {
         Err(too_busy())
     }
 
-    /// One attempt to replace the vault by one without `remove`. Without a device to remove, the
-    /// service has lost the vault.
+    /// One attempt to replace the vault by one without `remove`. `lost` says that the service does
+    /// not have the vault any longer.
     ///
     /// An unfinished decision is carried out as it is. An earlier attempt may have reached the
     /// other devices before a restore, so every device it kept may already have the successor's
     /// keys. Leaving one more device out of the same successor would not keep it out.
     ///
     /// If something changed in the meantime, nothing happens, and the caller looks again.
-    fn replace(&mut self, remove: Option<[u8; 32]>) -> Result<(), Error> {
+    pub(crate) fn replace(&mut self, remove: BTreeSet<[u8; 32]>, lost: bool) -> Result<(), Error> {
         let source = self.place.vault;
         let stored = self.local.get("decision")?;
         let stored = stored.map(|d| Decision::decode(&d)).transpose()?;
         let decision = match stored.filter(|d| d.source == source) {
             Some(decision) => decision,
             None => {
-                let decision = self.decide(remove.into_iter().collect())?;
+                let decision = self.decide(remove)?;
                 self.local.set("decision", &decision.encode()?)?;
                 decision
             }
         };
-        let head = match remove {
-            Some(_) => match self.client.cursor() {
-                Some(cursor) => Some(cursor),
-                None => return Ok(()),
-            },
-            None => None,
+        let head = match (lost, self.client.cursor()) {
+            (true, _) => None,
+            (false, Some(cursor)) => Some(cursor),
+            (false, None) => return Ok(()),
         };
         match self.attempt(&decision, head) {
             // The last means that the prepared successor is gone: another administrator was faster,
@@ -384,10 +380,12 @@ impl Session {
         let note = Note::new(&own.signing_key(), &transition)?;
         let roster_rev = roster.revision;
         roster.revision += 1;
+        let stored = next.store_roster(&self.identity.app, &roster)?;
         let request = Replace {
             head,
             roster_rev,
-            roster: next.seal_roster(&roster)?,
+            roster: stored.roster,
+            recovery: stored.recovery,
             snapshot,
             note: note.clone(),
         };
@@ -455,7 +453,7 @@ impl Session {
     }
 }
 
-fn blocked(outcome: Outcome) -> Error {
+pub(crate) fn blocked(outcome: Outcome) -> Error {
     Error::Refused(
         match outcome {
             Outcome::ReadOnly => Code::ReadOnly,
@@ -466,6 +464,6 @@ fn blocked(outcome: Outcome) -> Error {
     )
 }
 
-fn too_busy() -> Error {
+pub(crate) fn too_busy() -> Error {
     Error::Offline("other devices keep changing the vault; try again".to_owned())
 }

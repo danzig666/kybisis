@@ -1,6 +1,7 @@
 // What an administrator signs, and what a device reads when its vault is replaced:
 // spec/PROTOCOL.md section 8.
 
+import type { Sheet } from "./recovery.ts";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 
@@ -139,16 +140,26 @@ export interface Device {
   isAdmin: boolean;
 }
 
+export interface Roster {
+  devices: Device[];
+  /** The recovery sheet in force. */
+  sheet: Sheet | null;
+}
+
 /** `signature || envelope` */
 export function sealRoster(
-  devices: Device[],
+  { devices, sheet }: Roster,
   place: { vault: Bytes; generation: number; revision: number },
   dataKey: Bytes,
   adminSeed: Bytes,
   nonce: Bytes,
 ): Bytes {
   const context = aad(place.vault, place.generation, { roster: place.revision });
-  const payload = encode([1, devices.map((d) => [d.key, d.name, d.isAdmin])]);
+  const payload = encode([
+    1,
+    devices.map((d) => [d.key, d.name, d.isAdmin]),
+    sheet && [sheet.lookup, sheet.recipient, sheet.psk],
+  ]);
   const envelope = seal(dataKey, context, nonce, payload, MAX_ROSTER - 64);
   return concat(sign(adminSeed, "roster", concat(context, envelope)), envelope);
 }
@@ -158,17 +169,17 @@ export function openRoster(
   place: { vault: Bytes; generation: number; revision: number },
   dataKey: Bytes,
   adminPub: Bytes,
-): Device[] {
+): Roster {
   const context = aad(place.vault, place.generation, { roster: place.revision });
   const signature = sealed.slice(0, 64);
   const envelope = sealed.slice(64);
   if (!verify(adminPub, "roster", concat(context, envelope), signature)) {
     throw new Error("the administrator did not sign this device list");
   }
-  const [version, entries] = list(decode(open(dataKey, context, envelope)), 2);
+  const [version, entries, third] = list(decode(open(dataKey, context, envelope)), 3);
   if (version !== 1) throw new Error("unknown kind of device list");
   const seen = new Set<string>();
-  return list(entries).map((entry) => {
+  const devices = list(entries).map((entry) => {
     const [key, name, isAdmin] = list(entry, 3);
     const id = toHex(bytes(key, 32));
     if (typeof name !== "string" || typeof isAdmin !== "boolean" || seen.has(id)) {
@@ -177,4 +188,8 @@ export function openRoster(
     seen.add(id);
     return { key: bytes(key, 32), name, isAdmin };
   });
+  if (third === null) return { devices, sheet: null };
+  const [lookup, recipient, psk] = list(third, 3);
+  const sheet = { lookup: bytes(lookup, 16), recipient: bytes(recipient, 32), psk: bytes(psk, 32) };
+  return { devices, sheet };
 }

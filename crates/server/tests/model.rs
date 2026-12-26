@@ -138,6 +138,7 @@ impl Real {
             roster: vec![1],
             snapshot: plan.snapshot,
             note: note.clone(),
+            recovery: None,
         };
         let create = Create {
             admin_pub: transition.admin_pub,

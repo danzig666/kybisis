@@ -10,6 +10,7 @@ use crate::control::{MAX_ROSTER, Purpose, sign, verify};
 use crate::envelope::{Context, Kind, open, seal};
 use crate::ids::VaultId;
 use crate::keys::DataKey;
+use crate::recovery::Sheet;
 use crate::sign::SigningKey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub struct Device {
 pub struct Roster {
     pub revision: u64,
     pub devices: Vec<Device>,
+    /// The recovery sheet in force, if the user has one.
+    pub sheet: Option<Sheet>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,7 +88,11 @@ impl Roster {
                 ])
             })
             .collect();
-        let payload = cbor::encode(&Value::Array(vec![Value::Int(1), Value::Array(devices)]))?;
+        let payload = cbor::encode(&Value::Array(vec![
+            Value::Int(1),
+            Value::Array(devices),
+            self.sheet.as_ref().map_or(Value::Null, Sheet::to_value),
+        ]))?;
         let context = Roster::context(vault, generation, self.revision);
         let envelope = seal(data_key, &context, nonce, &payload, MAX_ROSTER - 64)
             .map_err(|_| RosterError::TooLarge)?;
@@ -112,12 +119,16 @@ impl Roster {
         }
         let (_, payload) = open(data_key, &context, envelope).map_err(|_| RosterError::Rejected)?;
         let value = cbor::decode(&payload)?;
-        let [Value::Int(1), list] = value.as_array()? else {
+        let [Value::Int(1), list, sheet] = value.as_array()? else {
             return Err(RosterError::Malformed);
         };
         let mut roster = Roster {
             revision,
             devices: Vec::new(),
+            sheet: match sheet {
+                Value::Null => None,
+                sheet => Some(Sheet::from_value(sheet)?),
+            },
         };
         for device in list.as_array()? {
             let [key, name, Value::Bool(is_admin)] = device.as_array()? else {
@@ -141,6 +152,7 @@ impl Roster {
 mod tests {
     use super::*;
     use crate::keys::AdminSecret;
+    use crate::recovery::RecoveryCode;
 
     #[test]
     fn members_read_it_and_administrators_write_it() {
@@ -162,6 +174,7 @@ mod tests {
                     is_admin: true,
                 },
             ],
+            sheet: Some(RecoveryCode::new([7; 16], 0).unwrap().sheet()),
         };
         let write = |key: &SigningKey| roster.seal(vault, 1, &data_key, key, [6; 24]).unwrap();
         let read = |vault, generation, revision, bytes: &[u8]| {

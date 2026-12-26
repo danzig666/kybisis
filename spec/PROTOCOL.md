@@ -27,6 +27,7 @@ significant byte first.
 12. [Requests](#12-requests)
 13. [Compatibility](#13-compatibility)
 14. [Connecting devices](#14-connecting-devices)
+15. [Recovery sheet](#15-recovery-sheet)
 
 ## 1. Vocabulary
 
@@ -308,7 +309,8 @@ over the transition does.
 ### Device list
 
 `signature || envelope`. The envelope is of the kind `roster` (section 5), and its payload is
-`[1, [[delivery_pub, name, is_administrator], ...]]`. The signature covers the envelope's associated data,
+`[1, [[delivery_pub, name, is_administrator], ...], sheet]`. `sheet` is null, or the recovery sheet of
+section 15. The signature covers the envelope's associated data,
 then the envelope. The whole is at most 64 KiB. The service sees its revision and its size, and nothing
 else.
 
@@ -471,6 +473,7 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 | `POST /successors` (administrator) | *successor* | Empty |
 | `POST /replace` (administrator) | *replace* | Empty |
 | `GET /history/{n}` | | An array with the note `n` steps back, 0 being the one that led to this vault. Empty if there is none. |
+| `GET /v1/recovery/{cell}/{lookup}`, not signed | | The recovery note (section 15), or `not_found` |
 | `POST /v1/transitions`, not signed | An array of notes | Empty |
 
 - Reading without `after` gets `full_required` and so the ID of the active snapshot.
@@ -494,9 +497,9 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 | *snapshot* | `through`, `data_pages`, `index_pages` (integers), `bytes`, `manifest`, `pinned_until`? (ms) |
 | *upload* | `snapshot`, `previous`, `through`, `bytes` (all envelopes with the manifest) |
 | *commit* | `data_pages`, `index_pages`, `pages_root` (section 6), `manifest` |
-| *roster* | `revision` (integer), `roster` (section 8) |
+| *roster* | `revision` (integer), `roster` (section 8), `recovery`? (section 15, only when writing) |
 | *successor* | `vault`, `create` (*create* as bytes), `proof` |
-| *replace* | `head`?, `roster_rev` (integer, the source's), `roster`, `snapshot` (the successor's), `note` |
+| *replace* | `head`?, `roster_rev` (integer, the source's), `roster`, `snapshot` (the successor's), `note`, `recovery`? (section 15) |
 | *usage* | `limit_bytes`, `used_bytes`, `remaining_bytes`, `over_quota`, `inherited`, `policy_revision` |
 
 ### Encrypted content
@@ -510,8 +513,7 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 
 ### Recovery
 
-*Open. There is no code for it, and nobody should write any from this section.* The plan has a recovery
-sheet of 160 bits in 32 characters. The alphabet, checksum and bit order are missing.
+See section 15.
 
 ## 13. Compatibility
 
@@ -632,3 +634,83 @@ so nobody learns which it was. A message is at most 4 KiB, and a side sends at m
 message under a number already used is `conflict`. Too many calls from one address get `rate_limited`.
 
 The relay keeps this in memory for ten minutes. If it restarts, the user starts over with a new code.
+
+## 15. Recovery sheet
+
+*Tested by the implementer. **Not reviewed by anyone else.** Do not rely on it before that. The
+fixtures are in [`recovery.json`](fixtures/recovery.json).*
+
+With a recovery sheet, the user gets back into a vault when every device is lost. The sheet has a code,
+the service's address and the name of the app. The service keeps a sealed **recovery note** that only the
+code opens. A vault has at most one sheet.
+
+### What it protects against
+
+| Attacker | Outcome |
+|---|---|
+| Someone who sees the sheet | Can read and manage the vault. A new sheet ends that. |
+| Someone with an earlier sheet, who also kept a copy of its note | Nothing after the new sheet, because the vault got new keys. |
+| The service | Cannot open the note, and cannot make one up. It can withhold the note, or return one that is out of date. |
+| A device, or a device that was removed, together with the service | Could make up a note that leads to another vault, if the sheet was made while the device was connected. It gets no access to this one. |
+| A removed administrator who saw the sheet | Can use it. The app must say so when a device is removed, and offer a new sheet. |
+
+A sheet does not replace a backup. If the service has lost the vault, the sheet opens nothing.
+
+### Code
+
+160 bits, in this order: a random **secret** of 128 bits, the **cell** of the vault as 20 bits, and a check
+of 12 bits. Each number has its highest bit first. The check is the first 12 bits of
+`SHA-256("ky1/recovery-code" || 0x00 || secret || cell as 4 bytes, big-endian)`.
+
+Five bits at a time make 32 characters of the alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`. The sheet shows
+them in groups of four with hyphens. Whoever reads a code ignores case, spaces and hyphens, takes O as 0
+and I and L as 1, and refuses everything else, also a wrong check.
+
+The QR code on the sheet has `{service origin}/c#recover={32 characters}`.
+
+### Keys
+
+With `HKDF-SHA256(secret, no salt, info, length)`:
+
+| `info` | Length | Name | |
+|---|---|---|---|
+| `ky1/recovery-lookup` | 16 | `lookup` | Finds the note |
+| `ky1/recovery-key` | 32 | | X25519 secret key of `recipient` |
+| `ky1/recovery-psk` | 32 | `psk` | Shows that the note was made by a device of the vault |
+
+The device list (section 8) has `sheet = [lookup, recipient, psk]`, so every administrator can renew the
+note, and nobody can derive the code. `psk` must not reach the service. No device stores the code. It is
+shown once.
+
+### Note
+
+`enc || ciphertext` by HPKE with the algorithms of section 8, in mode PSK, to `recipient`. `psk_id` is
+`ky1/recovery`, `info` is the encoded array `["ky1", "recovery", lookup]`, and `aad` is empty. The plaintext
+is the encoded array `[1, app, vault, generation, administrator secret]`. RFC 9180 asks for a `psk` with 32 bytes
+of entropy. This one has 16, like the code it comes from.
+
+`recovery` in *roster* and *replace* is `[lookup, note]`. It has to be there exactly when the list in the
+same message names a sheet, and the note leads to the vault the list belongs to. The service replaces
+what it had for the vault in the same transaction, or deletes it if `recovery` is missing. So the note
+always leads to the present vault. A note is at most 1 KiB. A `lookup` that another vault uses is
+`conflict`.
+
+### Making a sheet
+
+The administrator writes a new list with the new `sheet`, reads the note back with the new code, and only
+then shows the sheet. If there was one before, it also replaces the vault by one with new keys and the
+same devices (section 8). Removing a sheet works the same way.
+
+### Using it
+
+1. Get the note with `GET /v1/recovery/{cell}/{lookup}`, the cell in decimal. The service limits the calls
+   from each address.
+2. Open it. The administrator secret in it gives all keys (section 5).
+3. Read the vault. If it is closed, somebody replaced it just now: start again. If the service was
+   restored, ask the user before confirming it. Other devices may have newer content.
+4. Add the new device to the list as an administrator, with a delivery key of its own.
+
+The code remains valid. The app should list the devices, so the user can remove the lost ones.
+
+After a restore, the service has the note from the time of the backup. An administrator's device puts
+the present one back when it confirms or repairs the vault (section 9).
