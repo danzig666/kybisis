@@ -1,7 +1,16 @@
 package io.github.danzig666.kybisis.panel
 
 import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -9,7 +18,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.core.app.ActivityOptionsCompat
 import io.github.danzig666.kybisis.Connecting
 import io.github.danzig666.kybisis.Edit
 import io.github.danzig666.kybisis.Options
@@ -18,6 +29,8 @@ import io.github.danzig666.kybisis.Sync
 import io.github.danzig666.kybisis.Value
 import io.github.danzig666.kybisis.testing.RealServer
 import io.github.danzig666.kybisis.testing.until
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -147,6 +160,64 @@ class SyncPanelTest {
         for (sync in listOf(tv, phone)) {
             until("both films") { sync.kybisis.list("films").map { it.id }.sorted() == listOf("Heat", "Ran") }
         }
+    }
+
+    /** Always chooses the same place. */
+    private class Chooser(private val place: Uri) : ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                dispatchResult(requestCode, place)
+            }
+        }
+    }
+
+    @Test
+    fun `everything goes to a file and comes back`() {
+        val phone = open("Phone")
+        phone.kybisis.edit(film("Ran"))
+        val place = Uri.parse("content://files/copy.age")
+        val saved = ByteArrayOutputStream()
+        val context = RuntimeEnvironment.getApplication()
+        val resolver = shadowOf(context.contentResolver)
+        resolver.registerOutputStream(place, saved)
+        val chooser = Chooser(place)
+        screen.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides chooser) {
+                MaterialTheme { SyncPanel(phone) }
+            }
+        }
+        press("Export and import")
+        press("Export to a file")
+        see("It can only be opened with this passphrase")
+        val looksLikeOne = Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{4}")
+        val isPassphrase = SemanticsMatcher("a passphrase") { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { looksLikeOne.matches(it.text) }
+        }
+        val passphrase = screen.onNode(isPassphrase).fetchSemanticsNode().config[SemanticsProperties.Text].first().text
+        press("Done")
+
+        phone.kybisis.edit(listOf(Edit.Delete("films", "Ran")) + film("Heat"))
+        resolver.registerInputStream(place, ByteArrayInputStream(saved.toByteArray()))
+        press("Export and import")
+        press("Import a file")
+        see("Passphrase of the file")
+        screen.onNodeWithText("Passphrase of the file").performTextInput("wrong")
+        press("Open")
+        see("the passphrase does not open this file")
+        screen.onNodeWithText("Passphrase of the file").performTextClearance()
+        screen.onNodeWithText("Passphrase of the file").performTextInput(passphrase)
+        press("Open")
+        see("1 item is different here or was deleted.")
+        press("Add, and replace what is different")
+        see("Imported.")
+        assertEquals(listOf("Heat", "Ran"), phone.kybisis.list("films").map { it.id })
+        press("Back")
+        assertEquals(emptyList<String>(), context.cacheDir.list().orEmpty().filter { it.endsWith(".age") })
     }
 
     @Test
