@@ -532,13 +532,15 @@ impl Session {
 
     /// The batch in its envelope. A repeated batch has to be the same to the byte, so the envelope
     /// is stored before it is sent for the first time.
-    fn sealed_batch(&self, batch: &Batch) -> Result<Vec<u8>, Error> {
+    fn sealed_batch(&mut self, batch: &Batch) -> Result<Vec<u8>, Error> {
         if let Some(stored) = self.local.get("batch")?
             && let Some((op_id, envelope)) = stored.split_first_chunk::<16>()
             && *op_id == batch.op_id.0
         {
             return Ok(envelope.to_vec());
         }
+        // The operation ID and the stamps are final from here on, also for the next process.
+        self.save(&Touched::Keys(BTreeSet::new()))?;
         let envelope = self.seal(Kind::Batch(batch.op_id), &encode_changes(&batch.changes)?)?;
         let mut stored = batch.op_id.0.to_vec();
         stored.extend(&envelope);

@@ -376,7 +376,9 @@ fn an_answer_that_gets_lost_does_not_repeat_the_edit() {
         a = Session::open(&server.path("a.db")).unwrap();
         assert_eq!(a.waiting(), 1);
         proxy.allow(i64::MAX);
+        let stored = a.usage().unwrap().used_bytes;
         assert_eq!(a.sync().unwrap(), Outcome::Current);
+        assert_eq!(a.usage().unwrap().used_bytes, stored, "it was stored twice");
         assert_eq!(a.waiting(), 0);
         b.sync().unwrap();
         assert_eq!(text(&b, "1").unwrap(), value);
