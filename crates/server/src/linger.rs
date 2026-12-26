@@ -15,8 +15,9 @@ use tokio::time::Sleep;
 
 /// How long it listens after its last word,
 const TIME: Duration = Duration::from_secs(2);
-/// and to how much. More than any body the service accepts.
-const BYTES: usize = 2 << 20;
+/// and to how much. More than any body the service accepts: a batch or page of at most 8 MiB and
+/// what goes with it.
+const BYTES: usize = 9 << 20;
 
 pub struct Lingering<S> {
     stream: S,
