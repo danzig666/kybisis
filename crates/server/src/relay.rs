@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use kybisis_core::wire::Code;
+use kybisis_core::wire::{Code, Place};
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
@@ -16,6 +16,8 @@ pub const LIFETIME: Duration = Duration::from_secs(600);
 pub const MAX_MESSAGE: usize = 4096;
 const MESSAGES: usize = 8;
 const SESSIONS: usize = 4096;
+/// More than there can be exchanges, so there is always a free one, and a guess rarely hits.
+const LOCATORS: u32 = 10_000;
 /// All messages together.
 const MEMORY: usize = 16 << 20;
 type Id = [u8; 16];
@@ -38,6 +40,7 @@ impl Side {
 #[derive(Debug)]
 struct Session {
     join: Id,
+    locator: Option<u32>,
     /// Digests of the tokens. Comparing those takes a time that tells nothing about the tokens.
     tokens: [Option<[u8; 32]>; 2],
     messages: [Vec<Vec<u8>>; 2],
@@ -55,6 +58,7 @@ impl Session {
 struct State {
     sessions: HashMap<Id, Session>,
     joins: HashMap<Id, Id>,
+    locators: HashMap<u32, Id>,
     memory: usize,
 }
 
@@ -62,6 +66,9 @@ impl State {
     fn end(&mut self, id: Id) {
         if let Some(session) = self.sessions.remove(&id) {
             self.joins.remove(&session.join);
+            if let Some(locator) = session.locator {
+                self.locators.remove(&locator);
+            }
             self.memory -= session.size();
             session.news.notify_waiters();
         }
@@ -75,6 +82,16 @@ impl State {
             .map(|(id, _)| *id)
             .collect();
         over.into_iter().for_each(|id| self.end(id));
+    }
+
+    /// A free locator, starting from a random one.
+    fn locator(&self, fresh: Id) -> u32 {
+        let digest: [u8; 32] = Sha256::digest(fresh).into();
+        let start = u32::from_be_bytes(digest[..4].try_into().expect("4 bytes")) % LOCATORS;
+        (0..LOCATORS)
+            .map(|n| (start + n) % LOCATORS)
+            .find(|locator| !self.locators.contains_key(locator))
+            .expect("fewer exchanges than locators")
     }
 
     /// The session, if it exists and `token` belongs to that side of it.
@@ -112,13 +129,25 @@ impl Relay {
         self.state().sessions.len()
     }
 
-    /// Opens an exchange. `fresh` becomes its ID.
-    pub fn open(&self, join: Id, token: Id, fresh: Id, now: Instant) -> Result<Seat, Code> {
+    /// Opens an exchange. `fresh` becomes its ID. With `digits`, it can also be found by the
+    /// locator that comes back.
+    pub fn open(
+        &self,
+        join: Id,
+        token: Id,
+        digits: bool,
+        fresh: Id,
+        now: Instant,
+    ) -> Result<(Seat, Option<String>), Code> {
+        let shown = |locator: Option<u32>| locator.map(|n| format!("{n:04}"));
         let mut state = self.state();
         if let Some(id) = state.joins.get(&join).copied() {
             let session = state.authorized(id, Side::Display, token, now);
             return match session {
-                Ok(session) => Ok((id, (session.expires - now).as_secs())),
+                Ok(session) => {
+                    let left = (session.expires - now).as_secs();
+                    Ok(((id, left), shown(session.locator)))
+                }
                 Err(_) => Err(Code::Conflict),
             };
         }
@@ -128,24 +157,37 @@ impl Relay {
                 return Err(Code::Busy);
             }
         }
+        let locator = digits.then(|| state.locator(fresh));
+        if let Some(locator) = locator {
+            state.locators.insert(locator, fresh);
+        }
         state.joins.insert(join, fresh);
         state.sessions.insert(
             fresh,
             Session {
                 join,
+                locator,
                 tokens: [Some(Sha256::digest(token).into()), None],
                 messages: Default::default(),
                 expires: now + LIFETIME,
                 news: Arc::default(),
             },
         );
-        Ok((fresh, LIFETIME.as_secs()))
+        Ok(((fresh, LIFETIME.as_secs()), shown(locator)))
     }
 
     /// Takes the reader's place.
-    pub fn join(&self, join: Id, token: Id, now: Instant) -> Result<Seat, Code> {
+    pub fn join(&self, place: &Place, token: Id, now: Instant) -> Result<Seat, Code> {
         let mut state = self.state();
-        let id = *state.joins.get(&join).ok_or(Code::NotFound)?;
+        let id = match place {
+            Place::Code(join) => state.joins.get(join),
+            Place::Locator(digits) if digits.len() == 4 => digits
+                .parse()
+                .ok()
+                .and_then(|n: u32| state.locators.get(&n)),
+            Place::Locator(_) => None,
+        };
+        let id = *id.ok_or(Code::NotFound)?;
         let session = state
             .sessions
             .get_mut(&id)
@@ -223,9 +265,12 @@ mod tests {
 
     fn connected() -> (Relay, Id, Instant) {
         let (relay, now) = (Relay::default(), Instant::now());
-        let (id, left) = relay.open([1; 16], [2; 16], [3; 16], now).unwrap();
+        let (id, left) = relay.open([1; 16], [2; 16], false, [3; 16], now).unwrap().0;
         assert_eq!(left, 600);
-        assert_eq!(relay.join([1; 16], [4; 16], now).unwrap().0, id);
+        assert_eq!(
+            relay.join(&Place::Code([1; 16]), [4; 16], now).unwrap().0,
+            id
+        );
         (relay, id, now)
     }
 
@@ -249,12 +294,12 @@ mod tests {
             assert_eq!(relay.end(id, side, token, now), Err(Code::NotFound));
         }
         assert_eq!(
-            relay.join([1; 16], [5; 16], now),
+            relay.join(&Place::Code([1; 16]), [5; 16], now),
             Err(Code::Conflict),
             "there is one reader"
         );
         assert_eq!(
-            relay.open([1; 16], [5; 16], [6; 16], now),
+            relay.open([1; 16], [5; 16], false, [6; 16], now),
             Err(Code::Conflict)
         );
         let read = relay.receive(id, Side::Reader, [4; 16], 0, now).unwrap();
@@ -264,9 +309,12 @@ mod tests {
     #[test]
     fn repeating_a_call_changes_nothing() {
         let (relay, id, now) = connected();
-        let again = relay.open([1; 16], [2; 16], [7; 16], now).unwrap();
+        let again = relay.open([1; 16], [2; 16], false, [7; 16], now).unwrap().0;
         assert_eq!(again.0, id);
-        assert_eq!(relay.join([1; 16], [4; 16], now).unwrap().0, id);
+        assert_eq!(
+            relay.join(&Place::Code([1; 16]), [4; 16], now).unwrap().0,
+            id
+        );
         let send =
             |n, message: &[u8]| relay.send(id, Side::Reader, [4; 16], n, message.to_vec(), now);
         assert_eq!(send(1, b"early"), Err(Code::BadRequest));
@@ -292,7 +340,10 @@ mod tests {
         let later = now + LIFETIME;
         let read = relay.receive(id, Side::Reader, [4; 16], 0, later);
         assert_eq!(read.unwrap_err(), Code::NotFound);
-        assert_eq!(relay.join([1; 16], [4; 16], later), Err(Code::NotFound));
+        assert_eq!(
+            relay.join(&Place::Code([1; 16]), [4; 16], later),
+            Err(Code::NotFound)
+        );
         relay.sweep(later);
         assert_eq!(relay.count(), 0);
     }
@@ -303,7 +354,7 @@ mod tests {
         for n in 0..=SESSIONS as u32 {
             let mut id = [0; 16];
             id[..4].copy_from_slice(&n.to_be_bytes());
-            let result = relay.open(id, id, id, now);
+            let result = relay.open(id, id, true, id, now).map(|(seat, _)| seat);
             let expected = if n < SESSIONS as u32 {
                 Ok((id, 600))
             } else {
@@ -311,7 +362,47 @@ mod tests {
             };
             assert_eq!(result, expected);
         }
-        let new = relay.open([9; 16], [9; 16], [9; 16], now + LIFETIME);
+        let new = relay.open([9; 16], [9; 16], true, [9; 16], now + LIFETIME);
         assert!(new.is_ok(), "the old ones are over");
+    }
+
+    #[test]
+    fn a_locator_leads_to_one_exchange_while_it_lasts() {
+        let (relay, now) = (Relay::default(), Instant::now());
+        let mut seen = std::collections::HashSet::new();
+        let mut last = None;
+        for n in 0..2000_u32 {
+            let mut id = [0; 16];
+            id[..4].copy_from_slice(&n.to_be_bytes());
+            let ((session, _), locator) = relay.open(id, id, true, id, now).unwrap();
+            let locator = locator.unwrap();
+            assert_eq!(locator.len(), 4);
+            // A repeated call gets the same one.
+            let again = relay.open(id, id, true, [7; 16], now).unwrap();
+            assert_eq!(again.1.as_ref(), Some(&locator));
+            assert!(seen.insert(locator.clone()), "given out twice");
+            last = Some((session, id, locator));
+        }
+        let (session, id, locator) = last.unwrap();
+        let by = |text: &str| Place::Locator(text.to_owned());
+        let join = |text: &str, token| relay.join(&by(text), token, now);
+        assert_eq!(join(&locator, [4; 16]).unwrap().0, session);
+        // There is one reader, whichever way it came.
+        assert_eq!(join(&locator, [5; 16]), Err(Code::Conflict));
+        let code = Place::Code(id);
+        assert_eq!(relay.join(&code, [5; 16], now), Err(Code::Conflict));
+        for wrong in ["", "+123", "12345", "00012", " 123"] {
+            assert_eq!(join(wrong, [4; 16]), Err(Code::NotFound));
+        }
+        relay.end(session, Side::Display, id, now).unwrap();
+        assert_eq!(join(&locator, [4; 16]), Err(Code::NotFound));
+        assert_eq!(relay.state().locators.len(), 1999);
+        // Without asking for one there is none.
+        assert_eq!(
+            relay.open([9; 16], [9; 16], false, [9; 16], now).unwrap().1,
+            None
+        );
+        relay.sweep(now + LIFETIME);
+        assert!(relay.state().locators.is_empty());
     }
 }

@@ -454,18 +454,66 @@ impl Commit {
     }
 }
 
-/// `POST /v1/connect` and `POST /v1/connect/join`
+/// `POST /v1/connect`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Join {
+pub struct Open {
     pub join: [u8; 16],
     /// Chosen by this side at random. It proves with it later that it is the same side.
+    pub token: [u8; 16],
+    /// Whether the exchange also needs a locator, for someone who types.
+    pub digits: bool,
+}
+
+impl Open {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        map(vec![
+            ("join", Value::bytes(self.join)),
+            ("token", Value::bytes(self.token)),
+            ("digits", Value::Bool(self.digits)),
+        ])
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Open, Error> {
+        let mut r = Reader::new(bytes)?;
+        let open = Open {
+            join: r.fixed("join")?,
+            token: r.fixed("token")?,
+            digits: match r.take("digits")? {
+                Value::Bool(digits) => digits,
+                _ => return Err(Error::Shape("digits")),
+            },
+        };
+        r.end()?;
+        Ok(open)
+    }
+}
+
+/// How a reader names an exchange.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// From the QR code.
+    Code([u8; 16]),
+    /// The first of the digits.
+    Locator(String),
+}
+
+/// `POST /v1/connect/join`
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Join {
+    pub join: Place,
     pub token: [u8; 16],
 }
 
 impl Join {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         map(vec![
-            ("join", Value::bytes(self.join)),
+            (
+                "join",
+                match &self.join {
+                    Place::Code(id) => Value::bytes(*id),
+                    Place::Locator(digits) => Value::text(digits),
+                },
+            ),
             ("token", Value::bytes(self.token)),
         ])
     }
@@ -473,7 +521,10 @@ impl Join {
     pub fn decode(bytes: &[u8]) -> Result<Join, Error> {
         let mut r = Reader::new(bytes)?;
         let join = Join {
-            join: r.fixed("join")?,
+            join: match r.take("join")? {
+                Value::Text(digits) => Place::Locator(digits),
+                id => Place::Code(id.as_fixed()?),
+            },
             token: r.fixed("token")?,
         };
         r.end()?;
@@ -481,19 +532,25 @@ impl Join {
     }
 }
 
-/// The answer to [`Join`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The answer to [`Open`] and [`Join`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Exchange {
     pub session: [u8; 16],
     pub expires_s: u64,
+    /// Only for the display, if it asked for one.
+    pub locator: Option<String>,
 }
 
 impl Exchange {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
-        map(vec![
+        let mut fields = vec![
             ("session", Value::bytes(self.session)),
             ("expires_s", Value::uint(self.expires_s)?),
-        ])
+        ];
+        if let Some(locator) = &self.locator {
+            fields.push(("locator", Value::text(locator)));
+        }
+        map(fields)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Exchange, Error> {
@@ -501,6 +558,10 @@ impl Exchange {
         Ok(Exchange {
             session: r.fixed("session")?,
             expires_s: r.uint("expires_s")?,
+            locator: match r.optional("locator") {
+                Some(locator) => Some(locator.as_text()?.to_owned()),
+                None => None,
+            },
         })
     }
 }

@@ -9,6 +9,7 @@ import { compareBytes, concat, type Bytes } from "./bytes.ts";
 import { decode, encode, type Value } from "./cbor.ts";
 import type { Access } from "./control.ts";
 import { acceptPsk, publicKey, startPsk, type Export } from "./hpke.ts";
+import { exchange, scalar, type Keys } from "./spake2.ts";
 
 const ascii = (text: string) => new TextEncoder().encode(text);
 const MAX_MESSAGE = 4096;
@@ -143,6 +144,61 @@ const lines = (exported: Export) => ({
   compare: exported(ascii("ky1 compare"), 32),
 });
 
+/** What someone types: a locator of three to five digits for the relay, and five secret ones. */
+export function parseDigits(text: string): { locator: string; secret: string } | undefined {
+  const found = /^([0-9]{3,5})([0-9]{5})$/.exec(text.replace(/[ -]/g, ""));
+  return found ? { locator: found[1]!, secret: found[2]! } : undefined;
+}
+
+/** `random` is 48 fresh bytes. The reader is A of RFC 9382, the display B. */
+function typed(role: "a" | "b", shown: string, random: Bytes) {
+  const digits = parseDigits(shown);
+  if (!digits) throw new Error("these are not digits to connect a device");
+  const info = encode(["ky1", "connect-digits", digits.locator]);
+  const w = scalar(hkdf(sha256, ascii(digits.secret), undefined, info, 48));
+  const own = exchange(role, w, scalar(random));
+  return { point: own.point, finish: (p: Bytes) => own.finish(p, ascii("reader"), ascii("display")) };
+}
+
+function channel(keys: Keys, proof: Bytes) {
+  // Every byte is looked at, so the time does not tell where a wrong one is.
+  const wrong = keys.expected.reduce((sum, byte, n) => sum | (byte ^ (proof[n] ?? 256)), 0);
+  if (proof.length !== 32 || wrong !== 0) throw new Error("the digits were not the same; show new ones");
+  return lines((context, length) => hkdf(sha256, keys.key, undefined, context, length));
+}
+
+/** The reader's side for someone who types. Each step takes the display's next message. */
+export function digitReader(shown: string, random: Bytes, nonce: Bytes, own: Introduction) {
+  const { point, finish } = typed("a", shown, random);
+  return {
+    point,
+    prove(theirs: Bytes) {
+      const keys = finish(theirs);
+      return {
+        proof: keys.proof,
+        introduce: (proof: Bytes) => introduce(channel(keys, proof), new Uint8Array(0), nonce, own),
+      };
+    },
+  };
+}
+
+/** The display's side. It shows its own proof only to someone who has the digits. */
+export function digitDisplay(shown: string, random: Bytes, nonce: Bytes, own: Introduction) {
+  const { point, finish } = typed("b", shown, random);
+  return {
+    answer(theirs: Bytes) {
+      const keys = finish(theirs);
+      return {
+        point,
+        check(proof: Bytes) {
+          const open = channel(keys, proof);
+          return { proof: keys.proof, answer: (hello: Bytes) => respond(open, hello, 0, nonce, own) };
+        },
+      };
+    },
+  };
+}
+
 function digits(compare: Bytes, reader: Bytes, display: Bytes, hello: Bytes, reply: Bytes): string {
   const ikm = concat(compare, reader, display);
   const bytes = hkdf(sha256, ikm, sha256(concat(hello, reply)), ascii("ky1/connect-value"), 8);
@@ -166,20 +222,25 @@ export function display(secret: Bytes, key: Bytes, nonce: Bytes, own: Introducti
     /** Takes the reader's first message. Send `reply`, then give the next message to `meet`. */
     answer(hello: Bytes) {
       const { info, psk } = context(code);
-      const { reader, display, compare } = lines(acceptPsk(key, hello.slice(0, 32), info, psk));
-      const [commitment, other] = readHello(reader, hello.slice(32));
-      const reply = display.seal(["hello", 1, nonce, toValue(own)]);
-      return {
-        reply,
-        meet(open: Bytes): Meeting {
-          const theirs = fixed(reader.open(open, "open", 1)[0], 32);
-          if (compareBytes(sha256(theirs), commitment) !== 0) {
-            throw new Error("the connection to the other device cannot be trusted");
-          }
-          const value = digits(compare, theirs, nonce, hello, reply);
-          return new Meeting(own, other, value, display, reader);
-        },
-      };
+      return respond(lines(acceptPsk(key, hello.slice(0, 32), info, psk)), hello, 32, nonce, own);
+    },
+  };
+}
+
+/** The reader's *hello* starts at `at` in its message. */
+function respond(open: ReturnType<typeof lines>, hello: Bytes, at: number, nonce: Bytes, own: Introduction) {
+  const { reader, display, compare } = open;
+  const [commitment, other] = readHello(reader, hello.slice(at));
+  const reply = display.seal(["hello", 1, nonce, toValue(own)]);
+  return {
+    reply,
+    meet(open: Bytes): Meeting {
+      const theirs = fixed(reader.open(open, "open", 1)[0], 32);
+      if (compareBytes(sha256(theirs), commitment) !== 0) {
+        throw new Error("the connection to the other device cannot be trusted");
+      }
+      const value = digits(compare, theirs, nonce, hello, reply);
+      return new Meeting(own, other, value, display, reader);
     },
   };
 }
@@ -189,8 +250,13 @@ export function reader(code: Bytes, nonce: Bytes, random: Bytes, own: Introducti
   if (code.length !== 64) throw new Error("this is not a code to connect a device");
   const { info, psk } = context(code);
   const start = startPsk(code.slice(32), info, psk, random);
-  const { reader, display, compare } = lines(start.export);
-  const hello = concat(start.enc, reader.seal(["hello", 1, sha256(nonce), toValue(own)]));
+  return introduce(lines(start.export), start.enc, nonce, own);
+}
+
+/** `before` goes in front of the *hello*. */
+function introduce(open: ReturnType<typeof lines>, before: Bytes, nonce: Bytes, own: Introduction) {
+  const { reader, display, compare } = open;
+  const hello = concat(before, reader.seal(["hello", 1, sha256(nonce), toValue(own)]));
   return {
     hello,
     /** `open` has to be sent before anything else. */

@@ -9,6 +9,7 @@ import { decode, encode, type Value } from "./cbor.ts";
 import * as connect from "./connect.ts";
 import * as control from "./control.ts";
 import * as recovery from "./recovery.ts";
+import * as spake2 from "./spake2.ts";
 import * as env from "./envelope.ts";
 import { acceptPsk, openFrom, publicKey, sealTo, startPsk } from "./hpke.ts";
 import { signRequest, toText } from "./http.ts";
@@ -22,6 +23,7 @@ export interface Fixtures {
   control: any;
   connect: any;
   recovery: any;
+  spake2: any;
 }
 
 type Typed = [string, any?];
@@ -163,6 +165,7 @@ export function runFixtures(fixtures: Fixtures): { passed: number; failed: strin
   attempt("HPKE", () => hpkeExample(equal));
   attempt("replacement", () => replacement(fixtures.control, equal));
   attempt("connecting", () => exchange(fixtures.connect, equal));
+  attempt("the examples of RFC 9382", () => spake2Examples(fixtures.spake2, equal));
   attempt("recovery", () => recover(fixtures.recovery, equal));
   return { passed, failed };
 }
@@ -285,9 +288,62 @@ function exchange(f: any, equal: Equal) {
   equal("reader without the secret", throws(() => shown.answer(forged)), true);
   const map = (entries: Record<string, Value>) => toHex(encode(new Map(Object.entries(entries))));
   const token = new Uint8Array(16).fill(0x1a);
-  equal("join request", map({ join: connect.joinId(shown.code), token }), f.join_request);
+  const join = connect.joinId(shown.code);
+  equal("open request", map({ join, token, digits: true }), f.open_request);
+  equal("join request", map({ join, token }), f.join_request);
   const session = new Uint8Array(16).fill(0x1b);
   equal("join answer", map({ session, expires_s: 600 }), f.join_answer);
+
+  const d = f.digits;
+  const nonces = [fromHex(f.reader_nonce), fromHex(f.display_nonce)] as const;
+  const types = connect.digitReader(d.shown, fromHex(d.reader_random), nonces[0], laptop);
+  const shows = connect.digitDisplay(d.shown, fromHex(d.display_random), nonces[1], tv);
+  equal("reader's point", toHex(types.point), d.from_reader[0]);
+  const doubting = shows.answer(types.point);
+  equal("display's point", toHex(doubting.point), d.from_display[0]);
+  const proving = types.prove(doubting.point);
+  equal("reader's proof", toHex(proving.proof), d.from_reader[1]);
+  equal("a wrong proof", throws(() => doubting.check(doubting.point.slice(0, 32))), true);
+  const proved = doubting.check(proving.proof);
+  equal("display's proof", toHex(proved.proof), d.from_display[1]);
+  equal("a proof sent back", throws(() => proving.introduce(proving.proof)), true);
+  const second = proving.introduce(proved.proof);
+  equal("typed hello", toHex(second.hello), d.from_reader[2]);
+  const responded = proved.answer(second.hello);
+  equal("typed reply", toHex(responded.reply), d.from_display[2]);
+  const met = second.meet(responded.reply);
+  equal("typed open", toHex(met.open), d.from_reader[3]);
+  equal("typed values", `${met.meeting.value}, ${responded.meet(met.open).value}`, `${d.value}, ${d.value}`);
+  const other = d.shown.replace(/.$/, (last: string) => (last === "0" ? "1" : "0"));
+  const slip = connect.digitReader(other, fromHex(d.reader_random), nonces[0], laptop);
+  const doubts = shows.answer(slip.point);
+  equal("wrong digits", throws(() => doubts.check(slip.prove(doubts.point).proof)), true);
+  equal("locator", connect.parseDigits(d.shown)?.locator, d.locator);
+  equal("not digits", connect.parseDigits("123-456-78a") ?? connect.parseDigits("12-12345"), undefined);
+  equal("typed join request", map({ join: d.locator, token }), d.join_request);
+  equal("open answer", map({ session, expires_s: 600, locator: d.locator }), d.open_answer);
+}
+
+/** Copied from the RFC, so neither implementation made them. */
+function spake2Examples(f: any, equal: Equal) {
+  const ascii = (text: string) => new TextEncoder().encode(text);
+  for (const [n, e] of f.examples.entries()) {
+    const big = (hex: string) => BigInt("0x" + hex);
+    const a = spake2.exchange("a", big(e.w), big(e.x));
+    const b = spake2.exchange("b", big(e.w), big(e.y));
+    equal(`${n} pA`, toHex(a.point), e.pa);
+    equal(`${n} pB`, toHex(b.point), e.pb);
+    const names = [ascii(e.a), ascii(e.b)] as const;
+    const [left, right] = [a.finish(b.point, ...names), b.finish(a.point, ...names)];
+    equal(`${n} transcript`, toHex(left.transcript), e.tt);
+    equal(`${n} transcript of B`, toHex(right.transcript), e.tt);
+    equal(`${n} key`, toHex(left.key), e.ke);
+    equal(`${n} proofs`, toHex(left.proof) + toHex(right.proof), e.confirm_a + e.confirm_b);
+    equal(`${n} expected`, toHex(right.expected) + toHex(left.expected), e.confirm_a + e.confirm_b);
+    const bad = b.point.slice();
+    bad[64]! ^= 1;
+    equal(`${n} not on the curve`, throws(() => a.finish(bad, ...names)), true);
+  }
 }
 
 /** A recovery code, how people type it, and what it opens. */

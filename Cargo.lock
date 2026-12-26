@@ -1331,6 +1331,8 @@ dependencies = [
  "ed25519-dalek",
  "hkdf",
  "hpke",
+ "p256",
+ "serde_json",
  "sha2",
  "zeroize",
 ]

@@ -19,6 +19,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::cbor::{self, Error, Value};
 use crate::delivery::{Access, DeliveryKey, ENC, Encapped, Public, Supplied};
 use crate::ids::VaultId;
+use crate::spake2::{self, Exchange, Keys, POINT, Role};
 
 /// Largest message a relay passes on.
 pub const MAX_MESSAGE: usize = 4096;
@@ -30,6 +31,8 @@ const PSK_ID: &[u8] = b"ky1/connect";
 pub enum Broken {
     /// A message did not come from the device whose code was read, or not unchanged.
     Forged,
+    /// The other side does not know the digits. That was its only attempt.
+    WrongDigits,
     /// The other device sent something that does not belong here.
     Unexpected,
     /// The other user said no.
@@ -42,6 +45,7 @@ impl fmt::Display for Broken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Broken::Forged => "the connection to the other device cannot be trusted",
+            Broken::WrongDigits => "the digits were not the same; show new ones",
             Broken::Unexpected => "the other device answered in an unknown way",
             Broken::Declined => "the other device declined",
             Broken::NotConfirmed => "both devices have to confirm first",
@@ -231,6 +235,157 @@ impl ConnectCode {
     }
 }
 
+/// What someone types who cannot scan. The first digits, the **locator**, find the exchange at the
+/// relay, which gave them out. The last five are the secret, and never leave the two devices.
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct Digits(String);
+
+const SECRET_DIGITS: usize = 5;
+
+impl fmt::Debug for Digits {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Digits(..)")
+    }
+}
+
+/// Whether a relay may give this out as a locator.
+pub fn is_locator(text: &str) -> bool {
+    (3..=5).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+impl Digits {
+    /// `random` must be fresh from the host's cryptographic random generator.
+    pub fn new(locator: &str, random: [u8; 8]) -> Option<Digits> {
+        let secret = u64::from_be_bytes(random) % 100_000;
+        is_locator(locator).then(|| Digits(format!("{locator}{secret:05}")))
+    }
+
+    /// Reads what was typed, with any spaces and hyphens. Leading zeros count.
+    pub fn parse(text: &str) -> Option<Digits> {
+        let digits: String = text.chars().filter(|c| !matches!(c, ' ' | '-')).collect();
+        let digits = Digits(digits);
+        let locator = digits.0.len().checked_sub(SECRET_DIGITS)?;
+        let secret_is_fine = digits.0.bytes().skip(locator).all(|b| b.is_ascii_digit());
+        (secret_is_fine && is_locator(digits.0.get(..locator)?)).then_some(digits)
+    }
+
+    /// For the relay.
+    pub fn locator(&self) -> &str {
+        &self.0[..self.0.len() - SECRET_DIGITS]
+    }
+
+    /// In groups of three, as the screen shows them.
+    pub fn grouped(&self) -> Zeroizing<String> {
+        let groups: Vec<&str> = self
+            .0
+            .as_bytes()
+            .chunks(3)
+            .map(|g| std::str::from_utf8(g).expect("digits"))
+            .collect();
+        Zeroizing::new(groups.join("-"))
+    }
+
+    /// Slow hashing would add nothing. Nobody but the other device gets anything to test a guess
+    /// with, and that only once.
+    fn exchange(&self, role: Role, random: &[u8; 48]) -> Exchange {
+        let info = cbor::encode(&Value::Array(vec![
+            Value::text("ky1"),
+            Value::text("connect-digits"),
+            Value::text(self.locator()),
+        ]))
+        .expect("text");
+        let secret = &self.0.as_bytes()[self.locator().len()..];
+        let w = Zeroizing::new(derive::<48>(secret, None, &info));
+        Exchange::new(role, spake2::scalar(&w), spake2::scalar(random))
+    }
+}
+
+/// The reader is A of RFC 9382, the display B.
+const NAMES: [&[u8]; 2] = [b"reader", b"display"];
+
+/// The reader's side of digits, waiting for the display's point.
+#[derive(Debug)]
+pub struct DigitReader(Exchange);
+
+/// The reader has sent its proof that it knows the digits, and waits for the display's.
+#[derive(Debug)]
+pub struct Proving(Keys);
+
+/// The display waits for the reader's proof, and has none of its own to show before that.
+#[derive(Debug)]
+pub struct Doubting(Keys);
+
+fn channel(keys: &Keys, proof: &[u8]) -> Result<Channel, Broken> {
+    if !keys.accepts(proof) {
+        return Err(Broken::WrongDigits);
+    }
+    let lines = Lines::new(|context, out| {
+        out.copy_from_slice(&derive::<32>(&keys.key, None, context));
+        Ok(())
+    })?;
+    Ok(Channel(lines))
+}
+
+/// Both sides have proved that they know the digits. From here on it goes on like with a QR code.
+pub struct Channel(Lines);
+
+impl fmt::Debug for Channel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Channel(..)")
+    }
+}
+
+impl DigitReader {
+    /// Returns the first message to send. `random` must be fresh from the host's cryptographic
+    /// random generator.
+    pub fn new(digits: &Digits, random: &[u8; 48]) -> (DigitReader, Vec<u8>) {
+        let exchange = digits.exchange(Role::A, random);
+        let point = exchange.point().to_vec();
+        (DigitReader(exchange), point)
+    }
+
+    /// Takes the display's point and returns this side's proof.
+    pub fn prove(self, message: &[u8]) -> Result<(Proving, Vec<u8>), Broken> {
+        let keys = self.0.finish(message, NAMES).ok_or(Broken::Unexpected)?;
+        let proof = keys.proof.to_vec();
+        Ok((Proving(keys), proof))
+    }
+}
+
+impl Proving {
+    pub fn check(self, proof: &[u8]) -> Result<Channel, Broken> {
+        channel(&self.0, proof)
+    }
+}
+
+impl Doubting {
+    /// Takes the reader's proof and returns this side's.
+    pub fn check(self, proof: &[u8]) -> Result<(Channel, Vec<u8>), Broken> {
+        Ok((channel(&self.0, proof)?, self.0.proof.to_vec()))
+    }
+}
+
+impl Channel {
+    /// The reader's side goes on. `nonce` must be fresh and random.
+    pub fn introduce(
+        self,
+        own: Introduction,
+        nonce: [u8; 32],
+    ) -> Result<(Reader, Vec<u8>), Broken> {
+        Reader::over(self.0, &[], own, nonce)
+    }
+
+    /// The display's side goes on, with the reader's introduction.
+    pub fn answer(
+        self,
+        message: &[u8],
+        own: Introduction,
+        nonce: [u8; 32],
+    ) -> Result<(Answered, Vec<u8>), Broken> {
+        Answered::over(self.0, message, 0, own, nonce)
+    }
+}
+
 /// One direction of the channel.
 #[derive(Zeroize, ZeroizeOnDrop)]
 struct Line {
@@ -331,9 +486,12 @@ fn read_hello(line: &mut Line, sealed: &[u8]) -> Result<([u8; 32], Introduction)
 }
 
 /// The display's side, from showing the code until a reader appears.
+///
+/// It is good for one attempt, by either way: whatever takes the first message also takes this.
 pub struct Invitation {
     code: ConnectCode,
     key: DeliveryKey,
+    digits: Option<Digits>,
 }
 
 impl fmt::Debug for Invitation {
@@ -352,7 +510,41 @@ impl Invitation {
         Invitation {
             code: ConnectCode(code),
             key,
+            digits: None,
         }
+    }
+
+    /// The same invitation, also for someone who types.
+    pub fn with_digits(self, digits: Digits) -> Invitation {
+        Invitation {
+            digits: Some(digits),
+            ..self
+        }
+    }
+
+    pub fn digits(&self) -> Option<&Digits> {
+        self.digits.as_ref()
+    }
+
+    /// Whether the reader's first message comes from someone who typed the digits. That from a QR
+    /// code is always longer.
+    pub fn was_typed(&self, message: &[u8]) -> bool {
+        self.digits.is_some() && message.len() == POINT
+    }
+
+    /// Takes the first message of a reader that has the digits, and returns this side's point. Its
+    /// proof has to wait for the reader's. `random` must be fresh from the host's cryptographic
+    /// random generator.
+    pub fn exchange(
+        self,
+        message: &[u8],
+        random: &[u8; 48],
+    ) -> Result<(Doubting, Vec<u8>), Broken> {
+        let digits = self.digits.ok_or(Broken::Unexpected)?;
+        let exchange = digits.exchange(Role::B, random);
+        let point = exchange.point().to_vec();
+        let keys = exchange.finish(message, NAMES).ok_or(Broken::Unexpected)?;
+        Ok((Doubting(keys), point))
     }
 
     pub fn code(&self) -> &ConnectCode {
@@ -366,25 +558,15 @@ impl Invitation {
         own: Introduction,
         nonce: [u8; 32],
     ) -> Result<(Answered, Vec<u8>), Broken> {
-        let (enc, sealed) = message.split_at_checked(ENC).ok_or(Broken::Forged)?;
+        let (enc, _) = message.split_at_checked(ENC).ok_or(Broken::Forged)?;
         let context = hpke::setup_receiver::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
             &OpModeR::Psk(self.code.psk()),
             &self.key.private(),
             &Encapped::from_bytes(enc)?,
             &self.code.info(),
         )?;
-        let mut lines = Lines::new(|info, out| context.export(info, out))?;
-        let (commitment, other) = read_hello(&mut lines.reader, sealed)?;
-        let reply = lines.display.seal(hello(Value::bytes(nonce), &own)?)?;
-        let answered = Answered {
-            commitment,
-            nonce,
-            messages: [message.to_vec(), reply.clone()],
-            lines,
-            own,
-            other,
-        };
-        Ok((answered, reply))
+        let lines = Lines::new(|info, out| context.export(info, out))?;
+        Answered::over(lines, message, ENC, own, nonce)
     }
 }
 
@@ -405,6 +587,27 @@ impl fmt::Debug for Answered {
 }
 
 impl Answered {
+    /// The reader's *hello* starts at `at` in its message.
+    fn over(
+        mut lines: Lines,
+        message: &[u8],
+        at: usize,
+        own: Introduction,
+        nonce: [u8; 32],
+    ) -> Result<(Answered, Vec<u8>), Broken> {
+        let (commitment, other) = read_hello(&mut lines.reader, &message[at..])?;
+        let reply = lines.display.seal(hello(Value::bytes(nonce), &own)?)?;
+        let answered = Answered {
+            commitment,
+            nonce,
+            messages: [message.to_vec(), reply.clone()],
+            lines,
+            own,
+            other,
+        };
+        Ok((answered, reply))
+    }
+
     pub fn meet(mut self, message: &[u8]) -> Result<Meeting, Broken> {
         let (name, parts) = self.lines.reader.open(message)?;
         let ("open", [nonce]) = (name.as_str(), &parts[..]) else {
@@ -456,10 +659,20 @@ impl Reader {
                 &code.info(),
                 &mut Supplied::new(random),
             )?;
-        let mut lines = Lines::new(|info, out| context.export(info, out))?;
+        let lines = Lines::new(|info, out| context.export(info, out))?;
+        Reader::over(lines, enc.to_bytes().as_slice(), own, nonce)
+    }
+
+    /// `before` goes in front of the *hello* in the first message.
+    fn over(
+        mut lines: Lines,
+        before: &[u8],
+        own: Introduction,
+        nonce: [u8; 32],
+    ) -> Result<(Reader, Vec<u8>), Broken> {
         let commitment = Value::bytes(Sha256::digest(nonce).to_vec());
         let sealed = lines.reader.seal(hello(commitment, &own)?)?;
-        let message = [enc.to_bytes().as_slice(), &sealed].concat();
+        let message = [before, &sealed].concat();
         let reader = Reader {
             lines,
             nonce,
@@ -805,6 +1018,112 @@ mod tests {
             ..a
         };
         assert_eq!(a.receive(&no), Err(Broken::Declined));
+    }
+
+    fn typed(shown: &Digits, typed: &Digits) -> Result<(Meeting, Meeting), Broken> {
+        let invitation = Invitation::new([1; 32], [2; 32]).with_digits(shown.clone());
+        let (reader, point) = DigitReader::new(typed, &[3; 48]);
+        assert!(invitation.was_typed(&point));
+        let (display, answer) = invitation.exchange(&point, &[4; 48])?;
+        let (reader, proof) = reader.prove(&answer)?;
+        let (display, proof) = display.check(&proof)?;
+        let reader = reader.check(&proof)?;
+        let (reader, hello) = reader.introduce(device("Laptop", None), [5; 32])?;
+        let own = device("TV", held(Some(false)));
+        let (display, reply) = display.answer(&hello, own, [6; 32])?;
+        let (reader, open) = reader.meet(&reply)?;
+        Ok((display.meet(&open)?, reader))
+    }
+
+    #[test]
+    fn digits_connect_like_a_code() {
+        let digits = Digits::new("0007", 42_u64.to_be_bytes()).unwrap();
+        assert_eq!(*digits.grouped(), "000-700-042");
+        assert_eq!(digits.locator(), "0007");
+        for text in ["000-700-042", "000700042", " 0007 00042 "] {
+            assert_eq!(Digits::parse(text), Some(digits.clone()));
+        }
+        let (display, reader) = typed(&digits, &digits).unwrap();
+        assert_eq!(display.value(), reader.value());
+        assert_eq!(
+            (display.plan(), reader.plan()),
+            (Plan::Give(false), Plan::Take(false))
+        );
+        assert_eq!(reader.other().name, "TV");
+    }
+
+    #[test]
+    fn wrong_digits_are_noticed_at_once() {
+        let shown = Digits::parse("000-000-000").unwrap();
+        for wrong in [
+            "000-000-001",
+            "000-010-000",
+            "0000-0000",
+            "00000-00000",
+            "100-000-000",
+        ] {
+            let result = typed(&shown, &Digits::parse(wrong).unwrap());
+            assert!(matches!(result, Err(Broken::WrongDigits)), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn text_that_is_not_digits_is_refused() {
+        for text in [
+            "",
+            "12345",
+            "12-12345",
+            "123456-12345",
+            "123-456-78a",
+            "123-456-78\u{0665}",
+            "+23456789",
+            "123.456.789",
+        ] {
+            assert_eq!(Digits::parse(text), None, "{text}");
+        }
+        assert!(Digits::new("12", [0; 8]).is_none());
+        assert!(Digits::new("12a", [0; 8]).is_none());
+    }
+
+    /// Someone in the middle guessed the digits, which one in 100,000 does. The value still tells.
+    #[test]
+    fn someone_who_guessed_the_digits_still_shows_another_value() {
+        let digits = Digits::parse("123-456-789").unwrap();
+        let run = |random: [u8; 48], nonce: [u8; 32]| {
+            let invitation = Invitation::new([1; 32], [2; 32]).with_digits(digits.clone());
+            let (reader, point) = DigitReader::new(&digits, &random);
+            let (display, answer) = invitation.exchange(&point, &[4; 48]).unwrap();
+            let (reader, proof) = reader.prove(&answer).unwrap();
+            let (display, proof) = display.check(&proof).unwrap();
+            let reader = reader.check(&proof).unwrap();
+            let (reader, hello) = reader.introduce(device("a", None), nonce).unwrap();
+            let (display, reply) = display.answer(&hello, device("b", None), [6; 32]).unwrap();
+            let (reader, open) = reader.meet(&reply).unwrap();
+            assert_eq!(display.meet(&open).unwrap().value(), reader.value());
+            reader.value()
+        };
+        assert_ne!(run([7; 48], [5; 32]), run([8; 48], [5; 32]));
+    }
+
+    #[test]
+    fn a_message_of_the_other_way_is_refused() {
+        let digits = Digits::parse("123-456-789").unwrap();
+        let (_, point) = DigitReader::new(&digits, &[3; 48]);
+        let plain = Invitation::new([1; 32], [2; 32]);
+        assert!(!plain.was_typed(&point), "it shows no digits");
+        assert!(plain.exchange(&point, &[4; 48]).is_err());
+        let both = || Invitation::new([1; 32], [2; 32]).with_digits(digits.clone());
+        let own = || device("a", None);
+        assert!(both().answer(&point, own(), [5; 32]).is_err());
+        let shortest = Introduction {
+            app: String::new(),
+            name: String::new(),
+            ..own()
+        };
+        let code = both().code().clone();
+        let (_, hello) = Reader::new(&code, shortest, [3; 32], [4; 32]).unwrap();
+        assert!(hello.len() > POINT && !both().was_typed(&hello));
+        assert!(both().answer(&hello, own(), [5; 32]).is_ok());
     }
 
     /// RFC 9180, appendix A.2.2.

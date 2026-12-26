@@ -29,5 +29,7 @@ pub mod replica;
 pub mod roster;
 #[cfg(feature = "sign")]
 pub mod sign;
+#[cfg(feature = "content")]
+pub mod spake2;
 pub mod sync;
 pub mod wire;
