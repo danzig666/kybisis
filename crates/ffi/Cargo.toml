@@ -11,7 +11,9 @@ publish.workspace = true
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [features]
-default = ["ureq"]
+default = ["archive", "ureq"]
+# Exported files, which bring about 70 crates. Without them, those functions say that they are missing.
+archive = ["kybisis-client/archive"]
 # The built-in network stack. Without it, an app has to pass its own.
 ureq = ["kybisis-client/ureq"]
 

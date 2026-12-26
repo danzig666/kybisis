@@ -316,6 +316,32 @@ KybCode kyb_restore(const KybApp *app, const KybDifferences *differences, const 
 /* Forgets all restore points of this device, and with them what was deleted. */
 KybCode kyb_forget_points(const KybApp *app);
 
+/* Writes everything to a new encrypted file, and gives its passphrase. Show it once and keep it nowhere.
+ * This needs no network. `path` is in UTF-8. A library that was built without exported files gives
+ * KYB_INVALID here and below. */
+KybCode kyb_export(const KybApp *app, KybText path, KybBuffer **passphrase);
+
+/* What importing a file would do, or did, in numbers of records. */
+typedef struct KybImport {
+  /* Set this to `sizeof(KybImport)`. */
+  size_t size;
+  /* Not here yet. */
+  size_t added;
+  /* Here with other values. */
+  size_t different;
+  size_t deleted_here;
+  size_t same;
+  /* When the file was made, by the clock of the device that made it. */
+  uint64_t created_ms;
+} KybImport;
+
+/* Opens an exported file and says what importing it would do. */
+KybCode kyb_preview_import(const KybApp *app, KybText path, KybText passphrase, KybImport *import);
+/* Adds the records that are missing here. With `overwrite`, those that differ or were deleted here also
+ * get the file's values. All or nothing. It makes a restore point first. `import` can be NULL. */
+KybCode kyb_import(const KybApp *app, KybText path, KybText passphrase, bool overwrite,
+                   KybImport *import);
+
 /* Connecting ---------------------------------------------------------------------------------- */
 
 /* The steps of connecting this device with others. No call here waits for the network. The app hears

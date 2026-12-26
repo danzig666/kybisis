@@ -242,11 +242,11 @@ pub(crate) struct Inner {
     pub options: Options,
     /// Without anything that ends its requests.
     pub dial: Dial,
-    shared: Arc<Shared>,
+    pub shared: Arc<Shared>,
     front: Mutex<Front>,
     queue: Queue,
     /// Ends what the worker waits for.
-    interrupt: Interrupt,
+    pub interrupt: Interrupt,
     visible: AtomicBool,
     online: AtomicBool,
     news: Arc<News>,
@@ -711,7 +711,16 @@ impl Inner {
         })
     }
 
-    fn time(&self) -> TimeSource {
+    /// The vault and its generation, as an exported file names them.
+    #[cfg(feature = "archive")]
+    pub fn origin_of_exports(&self) -> (kybisis_core::ids::VaultId, u64) {
+        let vault = self
+            .connection()
+            .map(|c| (c.vault.vault, c.vault.generation));
+        vault.unwrap_or((NOWHERE, 0))
+    }
+
+    pub fn time(&self) -> TimeSource {
         match &self.front().connection {
             Some(connection) => time(&connection.offset),
             None => time(&Offset::default()),

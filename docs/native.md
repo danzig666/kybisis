@@ -76,6 +76,8 @@ kyb_list_free(films);
 `text` makes a `KybText` from a string, see [the example](../crates/ffi/tests/app.c), which connects two
 apps with digits. The rules for memory and threads are at the top of the header.
 
+The library has all of it by default. `--no-default-features` leaves out the network stack and exported files.
+
 ## Kotlin, on Android
 
 Needs Android 8 or newer. Nothing is published, so an app takes [`android`](../android) into its own build.
@@ -176,6 +178,26 @@ In C these are `kyb_points`, `kyb_differences` and `kyb_restore`.
   takes space.
 - They hold what was deleted, also passwords and the like. `forget_points` deletes them.
 
+## Exported files
+
+An app can write everything to an encrypted file, for example before a phone is given away. That needs no server
+and no other device, also not to read it again.
+
+```rust
+let passphrase = app.export(&path)?;                     // show it once, it is kept nowhere
+let archive = kybisis_client::read_archive(&path, &typed)?;
+let import = app.preview_import(&archive)?;              // what is missing here, and what is different
+app.import(&archive, false)?;                            // true: the file's values replace those here
+```
+
+In C these are `kyb_export`, `kyb_preview_import` and `kyb_import`, in Kotlin `exportFile`, `previewImport` and
+`importFile`. They take a path. To let the user choose the
+place on Android, write to the app's cache directory, copy the file to where the user wants it, and delete the first
+one.
+
+- An import never deletes anything. It makes a restore point first.
+- The file is in the [age](https://age-encryption.org) format, so that program can open it too.
+
 ## What waits
 
 Reading, editing and every step of connecting return at once, also while the library waits for an answer
@@ -226,5 +248,5 @@ the content.
 
 ## Not there yet
 
-These are only in the [TypeScript library](apps.md): Undo, the list of recent changes, and
-export and import. The Rust client can export and import, but `App` does not offer it.
+These are only in the [TypeScript library](apps.md): Undo and the list of recent changes. The
+Android panel does not offer exporting yet.

@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -433,6 +434,31 @@ pub struct Record {
     pub id: String,
 }
 
+/// What importing a file would do, or did, in numbers of records.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Import {
+    /// Not here yet.
+    pub added: u32,
+    /// Here with other values.
+    pub different: u32,
+    pub deleted_here: u32,
+    pub same: u32,
+    /// When the file was made, by the clock of the device that made it.
+    pub created_ms: u64,
+}
+
+impl Import {
+    fn of(import: &client::Import, created_ms: u64) -> Import {
+        Import {
+            added: small(import.added.len()),
+            different: small(import.different.len()),
+            deleted_here: small(import.deleted_here.len()),
+            same: small(import.same),
+            created_ms,
+        }
+    }
+}
+
 /// A record that was different then. Absent fields: there was or is no such record.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Difference {
@@ -678,6 +704,31 @@ impl Kybisis {
             .map(|r| RecordKey::new(&r.collection, &r.id))
             .collect();
         Ok(small(self.0.restore(point, &keys)?))
+    }
+
+    /// Writes everything to a new encrypted file and gives its passphrase, which is kept nowhere: show
+    /// it once. It needs no network. A large vault takes a moment.
+    pub fn export_file(&self, path: String) -> Result<String> {
+        Ok(self.0.export(Path::new(&path))?)
+    }
+
+    /// Opens an exported file and says what importing it would do. Nothing is changed yet.
+    pub fn preview_import(&self, path: String, passphrase: String) -> Result<Import> {
+        let archive = client::read_archive(Path::new(&path), &passphrase)?;
+        Ok(Import::of(
+            &self.0.preview_import(&archive)?,
+            archive.header.created_ms,
+        ))
+    }
+
+    /// Adds the records that are missing here. With `overwrite`, those that differ or were deleted here
+    /// also get the file's values. All or nothing, and it makes a restore point first.
+    pub fn import_file(&self, path: String, passphrase: String, overwrite: bool) -> Result<Import> {
+        let archive = client::read_archive(Path::new(&path), &passphrase)?;
+        Ok(Import::of(
+            &self.0.import(&archive, overwrite)?,
+            archive.header.created_ms,
+        ))
     }
 }
 

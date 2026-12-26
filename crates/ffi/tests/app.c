@@ -281,6 +281,40 @@ static KybStatus status_of(KybApp *app) {
   return status;
 }
 
+/* Both have the same two films. One exports them, deletes one and imports it again. */
+static void files(KybApp *one, KybApp *two, const char *directory) {
+  char path[1024];
+  char typed[200];
+  KybBuffer *buffer;
+  KybBytes passphrase;
+  KybImport import;
+  KybBatch *batch = kyb_batch_new();
+  memset(&import, 0, sizeof import);
+  snprintf(path, sizeof path, "%s/copy.age", directory);
+  CHECK(kyb_export(one, text(path), NULL) == KYB_INVALID);
+  CHECK(kyb_export(one, text(path), &buffer) == KYB_OK);
+  passphrase = kyb_buffer_bytes(buffer);
+  CHECK(passphrase.length > 20 && passphrase.length < sizeof typed);
+  memcpy(typed, passphrase.data, passphrase.length);
+  typed[passphrase.length] = 0;
+  kyb_buffer_free(buffer);
+  CHECK(kyb_export(one, text(path), &buffer) == KYB_LOCAL);
+
+  CHECK(kyb_preview_import(one, text(path), text(typed), &import) == KYB_INVALID);
+  import.size = sizeof import;
+  CHECK(kyb_preview_import(one, text(path), text("wrong"), &import) == KYB_INVALID);
+  kyb_batch_delete(batch, text("films"), text("2"));
+  CHECK(kyb_commit(one, batch) == KYB_OK && count(one) == 1);
+  kyb_batch_free(batch);
+  CHECK(kyb_preview_import(one, text(path), text(typed), &import) == KYB_OK);
+  CHECK(import.deleted_here == 1 && import.same == 1 && import.added == 0 && import.created_ms > 0);
+  CHECK(count(one) == 1);
+  CHECK(kyb_import(one, text(path), text(typed), false, NULL) == KYB_OK && count(one) == 1);
+  CHECK(kyb_import(one, text(path), text(typed), true, &import) == KYB_OK && count(one) == 2);
+  CHECK(kyb_import(one, text(path), text(typed), true, &import) == KYB_OK && import.same == 2);
+  until_count(two, 2);
+}
+
 /* `one` had one film before it connected, and then got `two`'s. Takes that back, and back again. */
 static void restore(KybApp *one, KybApp *two) {
   KybPoints *points;
@@ -444,6 +478,7 @@ int main(int argc, char **argv) {
   check_film(one, "2", "\xc3\x81lom");
   kyb_connecting_free(shows);
   restore(one, two);
+  files(one, two, argv[2]);
 
   CHECK(kyb_sync(two) == KYB_OK);
   status = status_of(two);

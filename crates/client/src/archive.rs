@@ -2,7 +2,6 @@
 //!
 //! The file is in the age format, so the `age` program can also open it.
 
-use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,12 +11,13 @@ use age::{Decryptor, Encryptor, scrypt};
 use kybisis_core::archive::{
     Archive, Header, MAX_FRAME, Reading, frames, passphrase, typed_passphrase,
 };
-use kybisis_core::ids::OpId;
+use kybisis_core::hlc::TimeSource;
 use kybisis_core::replica::{Change, RecordKey, View};
 
+use crate::app::App;
+use crate::data::Data;
 use crate::history::{Why, become_like};
 use crate::http::{Error, random};
-use crate::local::Touched;
 use crate::session::Session;
 
 /// The passphrase has 140 random bits, so making each guess slow adds nothing. This takes a
@@ -81,74 +81,70 @@ pub fn read_archive(path: &Path, passphrase: &str) -> Result<Archive, Error> {
     Ok(reading.finish()?)
 }
 
-impl Session {
-    /// Writes everything the application sees, also what was not sent yet, to a new file. Returns the
-    /// passphrase, which is kept nowhere.
-    pub fn export(&self, path: &Path) -> Result<String, Error> {
-        if path.exists() {
-            return Err(failed(&format!("{} exists already", path.display())));
-        }
-        let mut partial = path.as_os_str().to_owned();
-        partial.push(".kybisis-partial");
-        let partial = PathBuf::from(partial);
-        let result = self.write_archive(&partial).and_then(|secret| {
-            std::fs::rename(&partial, path).map_err(|e| failed(&e))?;
-            Ok(secret)
-        });
-        if result.is_err() {
-            let _ = std::fs::remove_file(&partial);
-        }
-        result
+/// Writes `view` to a new file, and gives the passphrase for it.
+fn write_new(path: &Path, header: &Header, view: &View) -> Result<String, Error> {
+    if path.exists() {
+        return Err(failed(&format!("{} exists already", path.display())));
     }
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".kybisis-partial");
+    let partial = PathBuf::from(partial);
+    let result = write_archive(&partial, header, view).and_then(|secret| {
+        std::fs::rename(&partial, path).map_err(|e| failed(&e))?;
+        Ok(secret)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    result
+}
 
-    fn write_archive(&self, path: &Path) -> Result<String, Error> {
-        let secret = passphrase(random());
-        let mut recipient = scrypt::Recipient::new(SecretString::from(secret.clone()));
-        recipient.set_work_factor(WORK);
-        let header = Header {
-            app: self.identity.app.clone(),
-            vault: self.place.vault,
-            generation: self.place.generation,
-            created_ms: self.http.time().wall_ms,
-        };
-        let view = View {
-            records: self.data.client.replica.view(),
+fn write_archive(path: &Path, header: &Header, view: &View) -> Result<String, Error> {
+    let secret = passphrase(random());
+    let mut recipient = scrypt::Recipient::new(SecretString::from(secret.clone()));
+    recipient.set_work_factor(WORK);
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|e| failed(&format!("{}: {e}", path.display())))?;
+    let write = |file: File| -> std::io::Result<()> {
+        let encryptor = Encryptor::with_recipients(std::iter::once(&recipient as _))
+            .map_err(std::io::Error::other)?;
+        let mut out = encryptor.wrap_output(BufWriter::new(file))?;
+        for frame in frames(header, view).map_err(|e| std::io::Error::other(e.to_string()))? {
+            out.write_all(&(frame.len() as u32).to_be_bytes())?;
+            out.write_all(&frame)?;
+        }
+        let file = out.finish()?.into_inner().map_err(|e| e.into_error())?;
+        file.sync_all()
+    };
+    write(file).map_err(|e| failed(&e))?;
+    // Reads it back before anyone relies on it.
+    let archive = read_archive(path, &secret)?;
+    if archive.header != *header || archive.records != view.records {
+        return Err(Error::Damaged("the export"));
+    }
+    Ok(secret)
+}
+
+impl Data {
+    /// What an export contains.
+    fn exported(&self) -> View {
+        View {
+            records: self.client.replica.view(),
             // Writes from a clock that is far ahead are not visible yet. In a file without a clock
             // they would replace what the user sees now.
             held: Vec::new(),
-        };
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(path)
-            .map_err(|e| failed(&format!("{}: {e}", path.display())))?;
-        let write = |file: File| -> std::io::Result<()> {
-            let encryptor = Encryptor::with_recipients(std::iter::once(&recipient as _))
-                .map_err(std::io::Error::other)?;
-            let mut out = encryptor.wrap_output(BufWriter::new(file))?;
-            for frame in frames(&header, &view).map_err(|e| std::io::Error::other(e.to_string()))? {
-                out.write_all(&(frame.len() as u32).to_be_bytes())?;
-                out.write_all(&frame)?;
-            }
-            let file = out.finish()?.into_inner().map_err(|e| e.into_error())?;
-            file.sync_all()
-        };
-        write(file).map_err(|e| failed(&e))?;
-        // Reads it back before anyone relies on it.
-        let archive = read_archive(path, &secret)?;
-        if archive.header != header || archive.records != view.records {
-            return Err(Error::Damaged("the export"));
         }
-        Ok(secret)
     }
 
-    /// Compares an archive with what is here.
-    pub fn preview(&self, archive: &Archive) -> Result<Import, Error> {
-        if archive.header.app != self.identity.app {
+    fn preview(&self, app: &str, archive: &Archive) -> Result<Import, Error> {
+        if archive.header.app != app {
             return Err(Error::Invalid(format!(
-                "the export is from {:?}, and this vault belongs to {:?}",
-                archive.header.app, self.identity.app
+                "the export is from {:?}, and this is {app:?}",
+                archive.header.app
             )));
         }
         let mut import = Import::default();
@@ -157,7 +153,7 @@ impl Session {
                 import.deleted_there += 1;
                 continue;
             };
-            match self.data.client.replica.get(key) {
+            match self.client.replica.get(key) {
                 None => {
                     import.added.push(key.clone());
                     import.added_bytes += Change {
@@ -176,32 +172,93 @@ impl Session {
         Ok(import)
     }
 
-    /// Adds the records that are missing here, as new edits by this device. With `overwrite`, those
-    /// that differ or were deleted here also get the archive's values. All of it is saved, or
-    /// nothing. Doing it again changes nothing.
-    pub fn import(&mut self, archive: &Archive, overwrite: bool) -> Result<Import, Error> {
-        let import = self.preview(archive)?;
-        let before = self.data.client.replica.clone();
-        let time = self.http.time();
+    fn import(
+        &mut self,
+        app: &str,
+        archive: &Archive,
+        overwrite: bool,
+        time: TimeSource,
+    ) -> Result<Import, Error> {
+        let import = self.preview(app, archive)?;
         let mut keys: Vec<_> = import.added.iter().collect();
         if overwrite {
             keys.extend(import.different.iter().chain(&import.deleted_here));
         }
-        let marked = (!keys.is_empty()).then_some(Why::Import);
-        let replica = &mut self.data.client.replica;
-        let edited = keys.into_iter().try_for_each(|key| {
-            let there = archive.records[key].values().unwrap_or_default();
-            become_like(replica, key, Some(there), &mut || OpId(random()), time)
-        });
-        self.data.local.mark(marked);
-        let saved = edited
-            .map_err(Error::from)
-            .and_then(|()| self.save(Touched::Keys(BTreeSet::new())));
-        self.data.local.mark(None);
-        if let Err(error) = saved {
-            self.data.client.replica = before;
-            return Err(error);
+        if keys.is_empty() {
+            return Ok(import);
         }
+        self.local.mark(Some(Why::Import));
+        let edited = self.edit(|replica, op| {
+            keys.into_iter().try_for_each(|key| {
+                let there = archive.records[key].values().unwrap_or_default();
+                become_like(replica, key, Some(there), op, time)
+            })
+        });
+        self.local.mark(None);
+        edited.map(|()| import)
+    }
+}
+
+impl Session {
+    /// Writes everything the application sees, also what was not sent yet, to a new file. Returns the
+    /// passphrase, which is kept nowhere.
+    pub fn export(&self, path: &Path) -> Result<String, Error> {
+        let header = Header {
+            app: self.identity.app.clone(),
+            vault: self.place.vault,
+            generation: self.place.generation,
+            created_ms: self.http.time().wall_ms,
+        };
+        write_new(path, &header, &self.data.exported())
+    }
+
+    /// Compares an archive with what is here.
+    pub fn preview(&self, archive: &Archive) -> Result<Import, Error> {
+        self.data.preview(&self.identity.app, archive)
+    }
+
+    /// Adds the records that are missing here, as new edits by this device. With `overwrite`, those
+    /// that differ or were deleted here also get the archive's values. All of it is saved, or
+    /// nothing. Doing it again changes nothing.
+    pub fn import(&mut self, archive: &Archive, overwrite: bool) -> Result<Import, Error> {
+        let time = self.http.time();
+        self.data
+            .import(&self.identity.app, archive, overwrite, time)
+    }
+}
+
+impl App {
+    /// Writes everything the app shows to a new encrypted file. Returns the passphrase, which is kept
+    /// nowhere: show it once. It needs no network and no other device. A large vault takes a moment.
+    pub fn export(&self, path: &Path) -> Result<String, Error> {
+        let (vault, generation) = self.inner.origin_of_exports();
+        let header = Header {
+            app: self.inner.options.app.clone(),
+            vault,
+            generation,
+            created_ms: self.inner.time().wall_ms,
+        };
+        let view = self.inner.shared.with(|data| data.exported())?;
+        write_new(path, &header, &view)
+    }
+
+    /// What importing a file would do, see [`read_archive`]. Nothing is changed yet.
+    pub fn preview_import(&self, archive: &Archive) -> Result<Import, Error> {
+        let app = &self.inner.options.app;
+        self.inner.shared.with(|data| data.preview(app, archive))?
+    }
+
+    /// Adds the records that are missing here. With `overwrite`, those that differ or were deleted
+    /// here also get the file's values. All of it is stored or nothing, and doing it again changes
+    /// nothing. Like any edit it reaches the other devices, and it makes a restore point first.
+    pub fn import(&self, archive: &Archive, overwrite: bool) -> Result<Import, Error> {
+        let app = &self.inner.options.app;
+        let time = self.inner.time();
+        let import = self
+            .inner
+            .shared
+            .with(|data| data.import(app, archive, overwrite, time))??;
+        self.inner.interrupt.interrupt();
         Ok(import)
     }
 }
