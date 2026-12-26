@@ -65,7 +65,7 @@ class SyncPanelTest {
     }
 
     private fun open(name: String) =
-        Sync.open(Options(File(server.dir, "$name.db").path, "org.example.test", name, server.origin, false))
+        Sync.open(Options(File(server.dir, "$name.db").path, "org.example.test", name, server.origin, isShared = false, isLive = true))
             .also { opened += it }
 
     private fun show(sync: Sync) = screen.setContent { MaterialTheme { SyncPanel(sync) } }

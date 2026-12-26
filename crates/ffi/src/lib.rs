@@ -382,6 +382,7 @@ pub struct KybOptions {
     device_name: KybText,
     relay: KybText,
     is_shared: bool,
+    is_live: bool,
     changed: Option<extern "C" fn(*mut c_void)>,
     changed_context: *mut c_void,
     transport: *const KybTransport,
@@ -463,6 +464,7 @@ pub unsafe extern "C" fn kyb_open(options: *const KybOptions, app: *mut *mut Kyb
         options.device_name = device_name.to_owned();
         options.relay = Some(relay.to_owned()).filter(|r| !r.is_empty());
         options.is_shared = given.is_shared;
+        options.is_live = given.is_live;
         let mut host = None;
         if let Some(transport) = transport {
             check_size::<KybTransport>(transport.size)?;
@@ -1910,6 +1912,7 @@ mod tests {
             device_name: "a".into(),
             relay: NO_TEXT,
             is_shared: false,
+            is_live: false,
             changed: None,
             changed_context: std::ptr::null_mut(),
             transport: &transport,

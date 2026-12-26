@@ -4,3 +4,5 @@ prototypes/**/dist/
 /js/dist/
 /extension/dist/
 /sim/failures/
+/cloudflare/.wrangler/
+/cloudflare/operator.json

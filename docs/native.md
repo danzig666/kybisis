@@ -227,8 +227,11 @@ from the server. An edit waits for the disk.
 Closing the app does not wait for the network, and ends these calls. In C, a program whose other
 threads may be in such a call uses `kyb_close`, waits for the threads, and then `kyb_app_free`.
 
-Call `set_visible(false)` when the app goes to the background, and `true` when it is back. No request
-then stays open to wait for news.
+Call `set_visible(false)` when the app goes to the background, and `true` when it is back: then it looks for
+changes at once. It also looks when it opens, whenever it changes something, and about once an hour.
+
+With `is_live` in the options, changes from other devices arrive within a second while the app is visible. For that,
+a request is open all the time. [When to use it](apps.md#live-or-not).
 
 ## Moving to another server
 

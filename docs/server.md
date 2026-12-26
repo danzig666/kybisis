@@ -6,6 +6,8 @@ is stored.
 One program, `kybisis`, is the service and its administration. It keeps everything in one SQLite file.
 It stores only encrypted content, but it does see IP addresses, sizes and times.
 
+Without a machine for it, there is [a version for Cloudflare](cloudflare.md).
+
 ## Get the program
 
 There is no release yet. Either build it with `cargo build --release -p kybisis-server`, which needs

@@ -98,6 +98,7 @@ impl Device {
         options.device_name = name.to_owned();
         options.relay = Some(server.origin.clone());
         options.is_shared = name.starts_with("TV");
+        options.is_live = true;
         options.transport = Some(wire.clone());
         let app = App::open(options.clone(), || {}).unwrap();
         Device { app, wire, options }
@@ -323,6 +324,36 @@ fn as_seen_by_another(server: &Server, device: &Device, name: &str) -> Vec<Strin
     let other = Device::new(server, name);
     pair(&other, device, true);
     other.notes().into_values().collect()
+}
+
+#[test]
+fn an_app_that_is_not_live_asks_only_when_there_is_a_reason() {
+    let server = Server::new();
+    let mut a = with_vault(&server, "a");
+    let b = Device::new(&server, "b");
+    pair(&a, &b, false);
+    a.options.is_live = false;
+    a.restart();
+    a.until_state(State::Current);
+    let pause = || std::thread::sleep(Duration::from_millis(400));
+    pause();
+    let before = a.wire.seen("").len();
+    b.put("1", "one");
+    b.until("sending", SOON, |d| d.app.status().pending == 0);
+    a.app.set_visible(false);
+    pause();
+    assert_eq!(a.wire.seen("").len(), before);
+    assert!(a.notes().is_empty());
+    a.app.set_visible(true);
+    a.until("coming back", SOON, |d| d.notes().len() == 1);
+    b.put("2", "two");
+    b.until("sending", SOON, |d| d.app.status().pending == 0);
+    a.put("3", "three");
+    a.until("its own change", SOON, |d| d.notes().len() == 3);
+    b.until("the change", SOON, |d| d.notes().len() == 3);
+    pause();
+    let sent = a.wire.seen("").len() - before;
+    assert!(sent <= 4, "{sent} requests");
 }
 
 #[test]

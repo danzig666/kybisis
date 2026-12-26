@@ -144,6 +144,13 @@ answers, also for the notes and repairs.
 | Compatibility suite | [Which test shows what](tests.md), for every situation in the plan, with what is open. CI checks that the tests exist. |
 | Operational runbooks | Done: [what to do when something is wrong](server.md#when-something-is-wrong). |
 
+## Beyond the plan
+
+| What | State |
+|---|---|
+| [The service on Cloudflare](cloudflare.md) | Written for the free plan. The tests of the JavaScript devices, with the command line among them, also run with it, and [random requests](../js/service/both.test.ts) get the same answers as from the other server. Copies go from one to the other and back. **Not tested:** Cloudflare itself. |
+| Looking once an hour | The default since the service on Cloudflare. Apps ask for [live changes](apps.md#live-or-not) if they need them. |
+
 ## 1.0
 
 Not reached. What is missing needs people, not only code.

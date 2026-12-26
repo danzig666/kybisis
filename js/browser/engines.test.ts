@@ -154,7 +154,7 @@ function script(library: typeof import("../src/index.ts"), { name, relay }: { na
   document.addEventListener("DOMContentLoaded", async () => {
     const host = library.userscriptHost(GM);
     const store = new library.UserscriptStore(GM, "test", host);
-    const sync = await library.Kybisis.open({ app: "test", relay, deviceName: name, store, host });
+    const sync = await library.Kybisis.open({ app: "test", relay, deviceName: name, store, host, isLive: true });
     const films = sync.collection<{ title: string }>("films");
     films.subscribe((items) => {
       const list = document.querySelector("ul")!;

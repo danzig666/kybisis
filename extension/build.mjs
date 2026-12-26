@@ -54,7 +54,7 @@ for (const browser of ["chrome", "firefox"]) {
     define: {
       TEST: String(isTest),
       // Minutes. Browsers do not keep to less than half a minute outside of tests.
-      LOOK_EVERY: isTest ? "0.05" : "5",
+      LOOK_EVERY: isTest ? "0.05" : "60",
       RETRY_AFTER: isTest ? "0.03" : "1",
       // Seconds.
       QUIET_FOR: isTest ? "0.1" : "2",

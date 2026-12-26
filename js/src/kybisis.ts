@@ -42,6 +42,12 @@ export interface Options {
    * manage them, unless both are shared. Default: on televisions.
    */
   isShared?: boolean;
+  /**
+   * Whether changes from other devices arrive within a second while the page is visible. A request then stays
+   * open all the time. Otherwise the app looks when it opens, becomes visible or changes something, and
+   * about once an hour. Default: no.
+   */
+  isLive?: boolean;
 }
 
 /** What to tell the user. `messages.ts` has a sentence for each. */
@@ -317,7 +323,7 @@ export class Kybisis {
     this.deviceName = options.deviceName ?? "";
     this.isShared = options.isShared ?? isTelevision();
     this.around = options.surroundings ?? page;
-    this.background = new Background(session, this.around, (result) => this.heard(result));
+    this.background = new Background(session, this.around, options.isLive ?? false, (result) => this.heard(result));
     this.vault = this.vaultNow();
     session.keeper.onChange = () => this.onChange();
   }

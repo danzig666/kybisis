@@ -1,0 +1,25 @@
+// What Cloudflare runs, and its settings. docs/cloudflare.md explains them.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "kybisis",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Addresses name vaults, so nothing is logged.
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "CELL", "class_name": "Cell" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Cell"] }],
+  "vars": {
+    // "key": a new vault needs a link. "open": anyone who has the address can make one. "closed": none.
+    "CREATE": "key",
+    // With "open": from this many vaults on, a new one needs a link.
+    "OPEN_VAULTS": 100,
+    // For every vault without an allowance of its own.
+    "DEFAULT_VAULT_MIB": 1,
+    // Web pages that may use the service, separated by spaces. "*" stands for all.
+    "BROWSER_ORIGINS": "",
+    // Whether devices can meet here to connect.
+    "RELAY": true
+  }
+}

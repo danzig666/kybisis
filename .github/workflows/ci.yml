@@ -192,6 +192,16 @@ jobs:
       - run: npm run test:service -w js
         env:
           KYBISIS_STORE: userscript
+      # The service for Cloudflare, in the program that Cloudflare runs it with, and against the other server.
+      - run: npm run check -w cloudflare
+      - run: npm test -w cloudflare
+      - run: npm run test:service -w js
+        env:
+          KYBISIS_SERVICE: cloudflare
+      - run: npx wrangler deploy --dry-run
+        working-directory: cloudflare
+        env:
+          WRANGLER_SEND_METRICS: "false"
       # The interface, in the Chrome that the machine has.
       - run: npm run test:browser -w js
       # The extension, in both browsers that the machine has.

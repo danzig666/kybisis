@@ -31,13 +31,16 @@ use crate::steps::Recent;
 use crate::transport::{Transport, default_transport};
 
 /// The service answers a wait after this many seconds at the latest.
-const WAIT_S: u64 = 25;
+const WAIT_S: u64 = 50;
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
-const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// After failures, also those that only a person can resolve.
+const LONGEST_PAUSE: Duration = Duration::from_secs(15 * 60);
 /// So many rounds may follow each other without a pause.
 const QUICK_ROUNDS: u32 = 10;
-/// Between looks while nobody watches, and after refusals that only a person can resolve.
-const REST: Duration = Duration::from_secs(5 * 60);
+/// Between looks at what others changed, unless the app is live and visible.
+const REST: Duration = Duration::from_secs(60 * 60);
+/// The same while the vault moves, which takes a moment.
+const MOVE_PAUSE: Duration = Duration::from_secs(60);
 /// How exactly "when this device last had everything" is known after a restart.
 const NOTE_MS: u64 = 10 * 60 * 1000;
 
@@ -56,6 +59,10 @@ pub struct Options {
     /// Whether anyone in the room can use this device, such as a television. If two new devices
     /// connect, the other one gets to manage them, unless both are shared.
     pub is_shared: bool,
+    /// Whether changes from other devices arrive within a second while the app is visible. A request then stays
+    /// open all the time. Otherwise the app looks when it opens, becomes visible or changes
+    /// something, and about once an hour.
+    pub is_live: bool,
     /// The program's own network stack.
     pub transport: Option<Arc<dyn Transport>>,
 }
@@ -68,6 +75,7 @@ impl Options {
             device_name: String::new(),
             relay: None,
             is_shared: false,
+            is_live: false,
             transport: None,
         }
     }
@@ -568,11 +576,13 @@ impl App {
             .collect()
     }
 
-    /// Whether someone may be looking. Only then a request stays open to wait for news. At first it
-    /// is so.
+    /// Whether someone may be looking. At first it is so. An app that becomes visible looks for
+    /// changes at once, and a live one waits for them only while it is visible.
     pub fn set_visible(&self, visible: bool) {
         self.inner.visible.store(visible, Ordering::Relaxed);
-        self.inner.interrupt.interrupt();
+        if visible || self.inner.options.is_live {
+            self.inner.interrupt.interrupt();
+        }
     }
 
     /// Whether there is a network, if the program knows that. At first it is so. A change ends the
@@ -857,12 +867,12 @@ impl Worker {
                 inner.interrupt.rest(since, None);
                 continue;
             }
-            let visible = inner.visible.load(Ordering::Relaxed);
+            let is_live = inner.options.is_live && inner.visible.load(Ordering::Relaxed);
             let started = Instant::now();
             if self.first || failures > 0 {
                 self.heard(Heard::Busy);
             }
-            let waits = visible && !self.first && failures == 0;
+            let waits = is_live && !self.first && failures == 0;
             let result = self.exchange(waits.then_some(since));
             if inner.interrupt.is_stopped() {
                 break;
@@ -876,16 +886,17 @@ impl Worker {
                     self.first = false;
                     match outcome {
                         Outcome::Removed | Outcome::Unknown => REST,
-                        _ if !visible => spread(REST),
-                        _ if quick > QUICK_ROUNDS => spread(FIRST_PAUSE),
-                        _ => continue,
+                        _ if is_live && quick > QUICK_ROUNDS => spread(FIRST_PAUSE),
+                        _ if is_live => continue,
+                        Outcome::Moving => spread(MOVE_PAUSE),
+                        _ => spread(REST),
                     }
                 }
                 Err(error) => {
                     let passes = matches!(error, Error::Offline(_));
-                    let pause = (FIRST_PAUSE * (1 << failures.min(6))).min(LONGEST_PAUSE);
+                    let pause = (FIRST_PAUSE * (1 << failures.min(10))).min(LONGEST_PAUSE);
                     failures += 1;
-                    spread(if passes { pause } else { REST })
+                    spread(if passes { pause } else { LONGEST_PAUSE })
                 }
             };
             inner.interrupt.rest(since, Some(pause));

@@ -38,6 +38,15 @@ server into one of them first. Of two new devices, a phone or computer gets to m
 A server lets in only the web pages it knows. Whoever runs it lists the app's address under
 [`browser_origins`](server.md). Userscripts do not need that.
 
+## Live or not
+
+An app looks for changes when it opens, when the user comes back to it, whenever it changes something itself, and
+about once an hour in between. That is enough for favourites and settings, and costs next to nothing.
+
+With `isLive: true` in the options, changes from other devices arrive within a second while the page is visible.
+For that, a request is open all the time, about 72 an hour. Use it where people watch the same list on two screens.
+Where it matters only at one moment, call `sync.sync()` instead.
+
 ## What to know
 
 - **An edit is done when it is stored here.** Sending it is another matter, and `sync.status` tells about

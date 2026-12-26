@@ -17,6 +17,7 @@ Android and iOS apps, desktop programs, command line tools and TV apps. See
 |---|---|
 | [`crates/core`](crates/core) | State transitions in Rust, without I/O: encoding, clocks, merge, sync, quotas, encryption |
 | [`crates/server`](crates/server) | The server: one program with SQLite, HTTPS, allowances and backups. [How to run it](docs/server.md) |
+| [`cloudflare`](cloudflare) | The same service for Cloudflare Workers, where it fits into the free plan. [How to run it](docs/cloudflare.md) |
 | [`crates/client`](crates/client) | A device for Windows, macOS and Linux, as a library and a command line |
 | [`crates/ffi`](crates/ffi) | The same for apps in C and languages that can call C. [How to use it](docs/native.md) |
 | [`crates/bindings`](crates/bindings), [`android`](android) | The same for Android, with a finished screen and a sample app |
@@ -42,6 +43,8 @@ npm test -w prototypes/probe
 cargo build -p kybisis-server -p kybisis-client
 npm run test:service -w js                   # with the real server
 npm run test:browser -w js                   # and in the Chrome that is installed
+npm run check -w cloudflare && npm test -w cloudflare
+KYBISIS_SERVICE=cloudflare npm run test:service -w js   # the service for Cloudflare, on this computer
 ```
 
 To try the server and two devices on one machine:

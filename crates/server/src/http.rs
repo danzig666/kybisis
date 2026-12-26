@@ -36,7 +36,7 @@ use crate::relay::{self, Relay, Side};
 use crate::store::{self, Identity, StoreError};
 use crate::writer::{Cell, Changed, Shared, Writer};
 
-pub const MAX_WAIT_S: u64 = 25;
+pub const MAX_WAIT_S: u64 = 50;
 /// A client has this long to deliver a body.
 const BODY_TIME: Duration = Duration::from_secs(60);
 /// Bodies held in memory at a time.

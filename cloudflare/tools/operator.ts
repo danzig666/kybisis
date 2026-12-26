@@ -1,0 +1,197 @@
+// The operator's commands for a service on Cloudflare. docs/cloudflare.md lists them.
+
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+
+import { concat } from "../../js/src/bytes.ts";
+import { decode, encode, type Value } from "../../js/src/cbor.ts";
+
+export interface Access {
+  origin: string;
+  key: string;
+}
+
+const FILE = fileURLToPath(new URL("../operator.json", import.meta.url));
+const DATABASE = "cell-0.db";
+/** The layout of the tables, as in crates/server/src/store.rs. */
+const LAYOUT = 3;
+
+const HELP = `node tools/operator.ts <command>
+
+  setup <address>          makes a new operator's key, gives it to Cloudflare and keeps it in operator.json
+  link                     a link that creates one vault
+  status                   what each vault uses
+  quota set <vault> <MiB>  a larger or smaller allowance for one vault
+  quota clear <vault>      back to the default
+  backup <directory>       a copy of everything, still encrypted
+  restore <backup>         puts a copy in place of everything that is there`;
+
+async function ask(access: Access, method: string, name: string, body?: Uint8Array | string): Promise<Response> {
+  const answer = await fetch(`${access.origin}/operator/${name}`, {
+    method,
+    headers: { authorization: `Bearer ${access.key}` },
+    ...(body !== undefined && { body: body as BodyInit }),
+    redirect: "error",
+  });
+  if (answer.status === 404) throw new Error("the service does not know this key");
+  if (!answer.ok) {
+    const failure = decode(new Uint8Array(await answer.arrayBuffer()));
+    throw new Error(`the service refused: ${failure instanceof Map ? String(failure.get("error")) : answer.status}`);
+  }
+  return answer;
+}
+
+async function told<T>(answer: Promise<Response>): Promise<T> {
+  const content = (await (await answer).json()) as T & { problem?: string };
+  if (content.problem) throw new Error(content.problem);
+  return content;
+}
+
+interface Status {
+  origin: string;
+  create: string;
+  databaseBytes: number;
+  waiting: number;
+  vaults: { vault: string; held: boolean; usedBytes: number; limitBytes: number; isDefault: boolean }[];
+}
+
+const mib = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MiB`;
+
+/** Runs a command and returns what to print. */
+export async function command(access: Access, words: readonly string[]): Promise<string> {
+  const [name, ...rest] = words;
+  if (name === "link" && rest.length === 0) {
+    const { link, minutes } = await told<{ link: string; minutes: number }>(ask(access, "POST", "link"));
+    return `${link}\nIt creates one vault and works for ${minutes} minutes.`;
+  }
+  if (name === "status" && rest.length === 0) {
+    const s = await told<Status>(ask(access, "GET", "status"));
+    const lines = [`origin       ${s.origin}`, `new vaults   ${s.create}`, `database     ${mib(s.databaseBytes)}`];
+    lines.push(`waiting      ${s.waiting}`, `vaults       ${s.vaults.length}`);
+    for (const v of s.vaults) {
+      const isOver = v.usedBytes > v.limitBytes ? ", over its allowance" : "";
+      const held = v.held ? ", waits for an administrator" : "";
+      lines.push(`${v.vault}  ${mib(v.usedBytes)} of ${mib(v.limitBytes)}${v.isDefault ? " (default)" : ""}${isOver}${held}`);
+    }
+    return lines.join("\n");
+  }
+  if (name === "quota" && ((rest[0] === "set" && rest.length === 3) || (rest[0] === "clear" && rest.length === 2))) {
+    const [action, vault, size] = rest;
+    await told(ask(access, "POST", "quota", JSON.stringify({ vault, mib: action === "set" ? Number(size) : null })));
+    return "Done.";
+  }
+  if (name === "backup" && rest.length === 1) return backup(access, rest[0]!);
+  if (name === "restore" && rest.length === 1) return restore(access, rest[0]!);
+  throw new Error(HELP);
+}
+
+// Copies -------------------------------------------------------------------------------------
+
+const schema = (name: string) => readFileSync(new URL(`../../crates/server/src/${name}`, import.meta.url), "utf8");
+
+/** Writes a copy that both services can restore, and returns where it is. */
+async function backup(access: Access, into: string): Promise<string> {
+  const answer = await ask(access, "GET", "backup");
+  if (answer.headers.get("content-type") === "application/json") await told(Promise.resolve(answer));
+  const content = new Uint8Array(await answer.arrayBuffer());
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const done = join(into, `kybisis-${stamp}`);
+  if (existsSync(done)) throw new Error(`${done} exists already`);
+  // An unfinished copy never has a valid name.
+  const partial = join(into, `partial-${stamp}`);
+  mkdirSync(partial, { recursive: true, mode: 0o700 });
+  try {
+    const db = new DatabaseSync(join(partial, DATABASE));
+    try {
+      db.exec(`${schema("schema.sql")}${schema("moves.sql")}PRAGMA user_version = ${LAYOUT};BEGIN`);
+      const view = new DataView(content.buffer);
+      for (let at = 0; at < content.length; ) {
+        const end = at + 4 + view.getUint32(at);
+        const [table, names, values] = decode(content.subarray(at + 4, end)) as [string, string[], Value[]];
+        const marks = names.map(() => "?").join(", ");
+        const numbers = values.map((v) => (typeof v === "number" ? BigInt(v) : v)) as (null | bigint | string | Uint8Array)[];
+        db.prepare(`INSERT INTO ${table} (${names.join(", ")}) VALUES (${marks})`).run(...numbers);
+        at = end;
+      }
+      db.exec("COMMIT");
+      const problems = [...db.prepare("PRAGMA foreign_key_check").all(), ...db.prepare("PRAGMA quick_check").all()];
+      if (JSON.stringify(problems) !== '[{"quick_check":"ok"}]') throw new Error("the copy is damaged");
+    } finally {
+      db.close();
+    }
+    renameSync(partial, done);
+  } catch (error) {
+    rmSync(partial, { recursive: true, force: true });
+    throw error;
+  }
+  return done;
+}
+
+async function restore(access: Access, from: string): Promise<string> {
+  const file = statSync(from).isDirectory() ? join(from, DATABASE) : from;
+  const db = new DatabaseSync(file, { readOnly: true });
+  const pieces: Uint8Array[] = [];
+  try {
+    const { user_version: layout } = db.prepare("PRAGMA user_version").get() as { user_version: number };
+    if (layout !== LAYOUT) throw new Error(`${from} is not a backup that this version knows`);
+    // Written back in this order, no row comes before what it belongs to.
+    const tables = [
+      "meta", "vaults", "transitions", "recovery", "images", "pages", "log", "receipts", "authorizations", "moves", "arrivals",
+    ];
+    for (const table of tables) {
+      for (const row of db.prepare(`SELECT * FROM ${table}`).iterate()) {
+        const piece = encode([table, Object.keys(row), Object.values(row) as Value[]]);
+        const length = new Uint8Array(4);
+        new DataView(length.buffer).setUint32(0, piece.length);
+        pieces.push(length, piece);
+      }
+    }
+  } finally {
+    db.close();
+  }
+  const result = await told<{ vaults: number; closed: number; wrong: number }>(
+    ask(access, "POST", "restore", concat(...pieces)),
+  );
+  const lines = [`${result.vaults} vaults are back. Each takes changes again once one of its administrators confirms it.`];
+  if (result.closed > 0) lines.push(`${result.closed} had been replaced since the copy, and stay closed.`);
+  if (result.wrong > 0) lines.push(`${result.wrong} replacements do not fit the copy.`);
+  return lines.join("\n");
+}
+
+// Setting up ---------------------------------------------------------------------------------
+
+function setup(address: string): string {
+  const { origin, protocol } = new URL(address);
+  if (protocol !== "https:") throw new Error(`${address} does not start with https://`);
+  const key = randomBytes(32).toString("base64url");
+  const wrangler = fileURLToPath(new URL("../bin/wrangler.js", import.meta.resolve("wrangler")));
+  const { status } = spawnSync(process.execPath, [wrangler, "secret", "put", "OPERATOR_KEY"], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    input: key,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+  if (status !== 0) throw new Error("Cloudflare did not take the key");
+  writeFileSync(FILE, `${JSON.stringify({ origin, key }, undefined, 2)}\n`, { mode: 0o600 });
+  return `The key is in ${FILE}. Whoever has it can make vaults and copies, but cannot read any content.`;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const words = process.argv.slice(2);
+  try {
+    if (words[0] === "setup" && words.length === 2) {
+      console.log(setup(words[1]!));
+    } else if (words.length === 0 || words[0] === "help") {
+      console.log(HELP);
+    } else {
+      if (!existsSync(FILE)) throw new Error("run `setup` with the address of the service first");
+      console.log(await command(JSON.parse(readFileSync(FILE, "utf8")) as Access, words));
+    }
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exitCode = 1;
+  }
+}

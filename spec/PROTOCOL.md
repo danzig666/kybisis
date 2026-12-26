@@ -749,7 +749,7 @@ so nobody learns which it was. A message is at most 4 KiB, and a side sends at m
 message under a number already used is `conflict`. Too many calls from one address get `rate_limited`.
 
 The relay picks a random locator among those not in use. This one has four digits and at most 4,096 exchanges.
-The relay keeps this in memory for ten minutes. If it restarts, the user starts over with a new code.
+The relay keeps this for ten minutes, and only in memory if it can. If it restarts, the user starts over with a new code.
 
 ## 15. Recovery sheet
 
