@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use kybisis_core::cbor::Value;
+use kybisis_core::cbor::{self, Value};
 use kybisis_core::hlc::{EARLIEST_PLAUSIBLE_MS, Stamp, TimeSource};
 use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
 use kybisis_core::record::RecordState;
@@ -12,11 +12,10 @@ use kybisis_core::sync::{Client, Closure, Cursor, Reply, Request, Response, Stat
 use crate::action::Action;
 use crate::check::{self, Records, Violation};
 use crate::scenario::{Bug, Scenario};
-use crate::server::{Message, Note, Plan, Roster, Server};
+use crate::server::{Message, Note, PER_PAGE, Plan, Roster, Server};
 
 const START_MS: u64 = EARLIEST_PLAUSIBLE_MS + 30 * 86_400_000;
 const HOUR_MS: u64 = 3_600_000;
-const RECORDS_PER_PAGE: usize = 2;
 /// Rounds in which every device completes one exchange. Healthy runs need far fewer.
 const SETTLE_ROUNDS: usize = 300;
 
@@ -140,7 +139,17 @@ impl Device {
         }
     }
 
+    /// Continues from storage, the way a restarted program does.
     fn crash(&mut self) {
+        let old = &self.client;
+        let small = cbor::encode(&old.small_state()).expect("the state encodes");
+        self.client = Client::from_stored(
+            &cbor::decode(&small).expect("and decodes"),
+            old.replica.confirmed().clone(),
+            old.replica.outbox().to_vec(),
+            old.download(),
+        )
+        .expect("into a client");
         self.flight = None;
         self.offset_ms = None;
         self.caught_up = false;
@@ -405,11 +414,11 @@ impl World {
     fn compaction(&mut self, i: usize) -> Option<Request> {
         let ids = &mut self.ids;
         let client = &self.devices[i].client;
-        let mut request = client.compaction(RECORDS_PER_PAGE, &mut || ids.id())?;
+        let mut request = client.compaction(PER_PAGE, &mut || ids.id())?;
         if self.bug == Some(Bug::PendingInSnapshot)
             && let Request::Publish { pages, .. } = &mut request
         {
-            *pages = paginate(&self.devices[i].everything(), RECORDS_PER_PAGE);
+            *pages = paginate(&self.devices[i].everything(), PER_PAGE);
         }
         Some(request)
     }

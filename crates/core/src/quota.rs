@@ -61,6 +61,22 @@ impl ServerPolicy {
         })
     }
 
+    /// The policy as it was stored. `default_bytes` came out of `allowance_from_mib` once.
+    pub fn from_stored(default_bytes: u64, revision: u64) -> ServerPolicy {
+        ServerPolicy {
+            default_bytes,
+            revision,
+        }
+    }
+
+    pub fn default_bytes(&self) -> u64 {
+        self.default_bytes
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Changes the default. An invalid value leaves the policy as it was.
     pub fn set_default(&mut self, mib: i64) -> Result<(), QuotaError> {
         self.default_bytes = allowance_from_mib(mib)?;
@@ -77,6 +93,21 @@ pub struct VaultPolicy {
 }
 
 impl VaultPolicy {
+    pub fn from_stored(override_bytes: Option<u64>, revision: u64) -> VaultPolicy {
+        VaultPolicy {
+            override_bytes,
+            revision,
+        }
+    }
+
+    pub fn override_bytes(&self) -> Option<u64> {
+        self.override_bytes
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn set(&mut self, mib: i64) -> Result<(), QuotaError> {
         self.override_bytes = Some(allowance_from_mib(mib)?);
         self.revision += 1;

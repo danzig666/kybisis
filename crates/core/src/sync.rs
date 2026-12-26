@@ -5,9 +5,10 @@
 //! is simply asked for again. All of [`Client`] is durable state: persist it as one unit before
 //! sending a request and after handling a response.
 
-use crate::hlc::TimeSource;
-use crate::ids::{OpId, SnapshotId, VaultId};
-use crate::replica::{Change, Pending, Replica, View};
+use crate::cbor::{Error, Value};
+use crate::hlc::{Hlc, TimeSource};
+use crate::ids::{OpId, ReplicaId, SnapshotId, VaultId};
+use crate::replica::{Change, MAX_CHANGE_BYTES, Pending, Replica, View};
 
 /// Source of random identifiers, supplied by the host.
 pub type Ids<'a> = &'a mut dyn FnMut() -> [u8; 16];
@@ -16,8 +17,23 @@ pub type Ids<'a> = &'a mut dyn FnMut() -> [u8; 16];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Cursor(pub [u8; 16]);
 
-/// Changes per batch. The byte limits of the wire format apply as well.
-pub const BATCH_CHANGES: usize = 64;
+/// How much goes into one batch or one page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Budget {
+    pub changes: usize,
+    pub bytes: usize,
+}
+
+/// Every service accepts envelopes of 256 KiB, so this fits everywhere.
+pub const BATCH: Budget = Budget {
+    changes: 64,
+    bytes: 192 * 1024,
+};
+/// Snapshot pages. A page is read as a whole, so many small records share one.
+pub const PAGE: Budget = Budget {
+    changes: usize::MAX,
+    bytes: 240 * 1024,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Batch {
@@ -112,6 +128,8 @@ pub enum Reply {
     SnapshotGone,
     /// Writes are paused.
     ReadOnly,
+    /// The append does not fit the vault's allowance. Reading goes on.
+    NoSpace,
     Closed(Closure),
     /// The service does not know this vault. Never a reason to create it again.
     Unknown,
@@ -141,8 +159,12 @@ struct Download {
     snapshot: SnapshotId,
     /// Known once the manifest has been read.
     pages: Option<Vec<Option<Vec<Change>>>>,
-    staged: View,
+    /// The pages merged, plus the log read since. Built when the first part of the log arrives:
+    /// after a restart that is also the first moment with a verified time.
+    staged: Option<View>,
     /// Position the staged view has reached.
+    /// Position the pages stand for.
+    through: Option<Cursor>,
     cursor: Option<Cursor>,
     /// The head when the tail read began. The copy is complete there, however busy the vault is.
     target: Option<Cursor>,
@@ -160,7 +182,16 @@ pub struct Client {
     download: Option<Download>,
     read_only: bool,
     compaction_required: bool,
+    no_space: bool,
     status: Status,
+}
+
+/// A copy in progress as it has to be stored. What was read after the pages is read again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredDownload {
+    pub snapshot: SnapshotId,
+    pub through: Option<Cursor>,
+    pub pages: Option<Vec<Option<Vec<Change>>>>,
 }
 
 impl Client {
@@ -175,6 +206,7 @@ impl Client {
             download: None,
             read_only: false,
             compaction_required: false,
+            no_space: false,
             status: Status::Connected,
         }
     }
@@ -190,6 +222,20 @@ impl Client {
     /// The position `replica.confirmed()` corresponds to, unless a full copy is needed.
     pub fn cursor(&self) -> Option<Cursor> {
         self.cursor
+    }
+
+    pub fn snapshot(&self) -> Option<SnapshotId> {
+        self.snapshot
+    }
+
+    /// The allowance is used up: compact, or wait for the operator to raise it.
+    pub fn is_out_of_space(&self) -> bool {
+        self.no_space
+    }
+
+    /// Tries appending again, because the policy changed or someone made room.
+    pub fn retry_space(&mut self) {
+        self.no_space = false;
     }
 
     pub fn is_downloading(&self) -> bool {
@@ -251,6 +297,7 @@ impl Client {
         self.download = None;
         self.read_only = false;
         self.compaction_required = false;
+        self.no_space = false;
     }
 
     /// The next request, or `None` when there is nothing this device can usefully ask.
@@ -279,6 +326,7 @@ impl Client {
         if let Some(after) = self.cursor
             && !self.read_only
             && !self.compaction_required
+            && !self.no_space
             && let Some(batch) = self.batch(time, ids)
         {
             return Some(Request::Append {
@@ -297,7 +345,7 @@ impl Client {
         if self.batch.is_none() && self.replica.has_unsent() && self.replica.settle_drafts(time) {
             let changes: Vec<Change> = self
                 .replica
-                .take_batch(BATCH_CHANGES)
+                .take_batch(BATCH.changes, BATCH.bytes)
                 .into_iter()
                 .map(|p: Pending| p.change)
                 .collect();
@@ -311,7 +359,7 @@ impl Client {
 
     /// A same-generation snapshot of what this device has confirmed, or `None` if it has no
     /// settled position. Local edits that are still in the outbox are never included.
-    pub fn compaction(&self, records_per_page: usize, ids: Ids<'_>) -> Option<Request> {
+    pub fn compaction(&self, page: Budget, ids: Ids<'_>) -> Option<Request> {
         if self.download.is_some() || self.read_only || self.status != Status::Connected {
             return None;
         }
@@ -320,7 +368,7 @@ impl Client {
             previous: self.snapshot?,
             snapshot: SnapshotId(ids()),
             through: self.cursor?,
-            pages: paginate(self.replica.confirmed(), records_per_page),
+            pages: paginate(self.replica.confirmed(), page),
         })
     }
 
@@ -367,11 +415,11 @@ impl Client {
             }
             Reply::Manifest { through, pages } => {
                 if let Some(download) = &mut self.download {
+                    download.through = Some(through);
                     download.cursor = Some(through);
                     download
                         .pages
                         .get_or_insert_with(|| vec![None; pages as usize]);
-                    self.finish_pages(horizon);
                 }
             }
             Reply::Page { changes } => {
@@ -382,13 +430,13 @@ impl Client {
                         .and_then(|p| p.get_mut(*page as usize))
                 {
                     *slot = Some(changes);
-                    self.finish_pages(horizon);
                 }
             }
             // Pages of one snapshot are useless for the next: identifiers and nonces differ.
             Reply::SnapshotGone => self.restart(),
             Reply::Published => {
                 self.compaction_required = false;
+                self.no_space = false;
                 if let Request::Publish { snapshot, .. } = request {
                     self.snapshot = Some(*snapshot);
                 }
@@ -396,6 +444,7 @@ impl Client {
             Reply::Conflict => self.compaction_required = false,
             Reply::CompactionRequired => self.compaction_required = true,
             Reply::ReadOnly => self.read_only = true,
+            Reply::NoSpace => self.no_space = true,
             Reply::Closed(Closure::Successor(id)) => self.follow(id),
             Reply::Closed(Closure::Revoked | Closure::Shutdown) => {
                 self.status = Status::Disconnected;
@@ -427,24 +476,11 @@ impl Client {
         self.download = Some(Download {
             snapshot,
             pages: None,
-            staged: View::default(),
+            staged: None,
+            through: None,
             cursor: None,
             target: None,
         });
-    }
-
-    /// Moves complete pages into the staged view.
-    fn finish_pages(&mut self, horizon: u64) {
-        let Some(download) = &mut self.download else {
-            return;
-        };
-        if let Some(pages) = &download.pages
-            && pages.iter().all(Option::is_some)
-        {
-            for change in pages.iter().flatten().flatten() {
-                download.staged.apply(change, horizon);
-            }
-        }
     }
 
     fn stage_tail(&mut self, changes: Changes, horizon: u64, ids: Ids<'_>) {
@@ -452,16 +488,23 @@ impl Client {
             return;
         };
         let target = *download.target.get_or_insert(changes.head);
+        let staged = download.staged.get_or_insert_with(|| {
+            let mut view = View::default();
+            for change in download.pages.iter().flatten().flatten().flatten() {
+                view.apply(change, horizon);
+            }
+            view
+        });
         let mut complete = changes.through == target || changes.through == changes.head;
         for entry in &changes.entries {
             complete |= entry.cursor == target;
             for change in &entry.batch.changes {
-                download.staged.apply(change, horizon);
+                staged.apply(change, horizon);
             }
         }
         download.cursor = Some(changes.through);
         if complete {
-            let view = std::mem::take(&mut download.staged);
+            let view = std::mem::take(staged);
             self.download = None;
             self.cursor = Some(changes.through);
             self.compaction_required = false;
@@ -472,13 +515,160 @@ impl Client {
 }
 
 /// Splits a view at change boundaries. An empty view still has one page.
-pub fn paginate(view: &View, changes_per_page: usize) -> Vec<Vec<Change>> {
-    let changes: Vec<Change> = view.changes().collect();
-    if changes.is_empty() {
-        return vec![Vec::new()];
+pub fn paginate(view: &View, page: Budget) -> Vec<Vec<Change>> {
+    let mut pages = vec![Vec::new()];
+    let mut used = 0;
+    for change in view.changes().flat_map(|c| c.split(MAX_CHANGE_BYTES)) {
+        // The array head and the frame of the page fit in what a budget leaves unused.
+        let size = change.size();
+        let last = pages.last_mut().expect("there is always a page");
+        if !last.is_empty() && (last.len() >= page.changes || used + size > page.bytes) {
+            pages.push(vec![change]);
+            used = size;
+        } else {
+            last.push(change);
+            used += size;
+        }
     }
-    changes
-        .chunks(changes_per_page.max(1))
-        .map(<[Change]>::to_vec)
-        .collect()
+    pages
+}
+
+/// Storing. The records, the outbox and the pages are large and change a little at a time, so the
+/// host stores them itself. Everything else is one small value.
+impl Client {
+    /// Everything except the confirmed view, the outbox and the download.
+    pub fn small_state(&self) -> Value {
+        let id = |bytes: Option<[u8; 16]>| bytes.map_or(Value::Null, Value::bytes);
+        let clock = |c: Hlc| {
+            Value::Array(vec![
+                Value::uint(c.ms).unwrap_or(Value::Null),
+                Value::Int(i64::from(c.counter)),
+            ])
+        };
+        let (settled, now) = self.replica.clocks();
+        let batch = match &self.batch {
+            None => Value::Null,
+            Some(batch) => Value::Array(vec![
+                Value::bytes(batch.op_id.0),
+                Value::Array(
+                    batch
+                        .changes
+                        .iter()
+                        .map(|c| c.to_value().unwrap_or(Value::Null))
+                        .collect(),
+                ),
+            ]),
+        };
+        let status = match self.status {
+            Status::Connected => 0,
+            Status::NeedsAdmin => 1,
+            Status::Disconnected => 2,
+        };
+        Value::Array(vec![
+            Value::Int(1),
+            Value::bytes(self.replica.id().0),
+            clock(settled),
+            clock(now),
+            Value::bytes(self.vault.0),
+            id(self.cursor.map(|c| c.0)),
+            id(self.snapshot.map(|s| s.0)),
+            self.restore_id
+                .map_or(Value::Null, |n| Value::bytes(n.to_be_bytes())),
+            batch,
+            Value::Bool(self.read_only),
+            Value::Bool(self.compaction_required),
+            Value::Bool(self.no_space),
+            Value::Int(status),
+        ])
+    }
+
+    pub fn download(&self) -> Option<StoredDownload> {
+        self.download.as_ref().map(|d| StoredDownload {
+            snapshot: d.snapshot,
+            through: d.through,
+            pages: d.pages.clone(),
+        })
+    }
+
+    /// Continues from what was stored.
+    pub fn from_stored(
+        small: &Value,
+        confirmed: View,
+        outbox: Vec<Pending>,
+        download: Option<StoredDownload>,
+    ) -> Result<Client, Error> {
+        let bad = || Error::Shape("stored state");
+        let [
+            Value::Int(1),
+            replica,
+            settled,
+            clock,
+            vault,
+            cursor,
+            snapshot,
+            restore_id,
+            batch,
+            Value::Bool(read_only),
+            Value::Bool(compaction_required),
+            Value::Bool(no_space),
+            Value::Int(status),
+        ] = small.as_array()?
+        else {
+            return Err(bad());
+        };
+        let read_clock = |v: &Value| match v.as_array()? {
+            [ms, counter] => Ok(Hlc {
+                ms: ms.as_uint()?,
+                counter: u32::try_from(counter.as_uint()?).map_err(|_| bad())?,
+            }),
+            _ => Err(bad()),
+        };
+        let clocks = (read_clock(settled)?, read_clock(clock)?);
+        let optional = |v: &Value| match v {
+            Value::Null => Ok(None),
+            v => v.as_fixed::<16>().map(Some),
+        };
+        let batch = match batch {
+            Value::Null => None,
+            v => match v.as_array()? {
+                [op_id, changes] => Some(Batch {
+                    op_id: OpId(op_id.as_fixed()?),
+                    changes: changes
+                        .as_array()?
+                        .iter()
+                        .map(Change::from_value)
+                        .collect::<Result<_, Error>>()?,
+                }),
+                _ => return Err(bad()),
+            },
+        };
+        let replica =
+            Replica::from_stored(ReplicaId(replica.as_fixed()?), clocks, confirmed, outbox);
+        let mut client = Client::new(replica, VaultId(vault.as_fixed()?));
+        client.cursor = optional(cursor)?.map(Cursor);
+        client.snapshot = optional(snapshot)?.map(SnapshotId);
+        client.restore_id = match restore_id {
+            Value::Null => None,
+            v => Some(u64::from_be_bytes(v.as_fixed()?)),
+        };
+        client.batch = batch;
+        client.read_only = *read_only;
+        client.compaction_required = *compaction_required;
+        client.no_space = *no_space;
+        client.status = match status {
+            0 => Status::Connected,
+            1 => Status::NeedsAdmin,
+            2 => Status::Disconnected,
+            _ => return Err(bad()),
+        };
+        client.download = download.map(|d| Download {
+            snapshot: d.snapshot,
+            pages: d.pages,
+            staged: None,
+            through: d.through,
+            cursor: d.through,
+            target: None,
+        });
+        Ok(client)
+    }
 }

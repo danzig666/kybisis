@@ -15,4 +15,7 @@ pub mod pages;
 pub mod quota;
 pub mod record;
 pub mod replica;
+#[cfg(feature = "sign")]
+pub mod sign;
 pub mod sync;
+pub mod wire;

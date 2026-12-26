@@ -7,10 +7,15 @@ use kybisis_core::cbor::Value;
 use kybisis_core::hlc::{EARLIEST_PLAUSIBLE_MS, TimeSource};
 use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
 use kybisis_core::replica::{RecordKey, Replica};
-use kybisis_core::sync::{Client, Cursor, Reply, Request, Response, Status};
+use kybisis_core::sync::{Budget, Client, Cursor, Reply, Request, Response, Status};
 use kybisis_sim::check;
 use kybisis_sim::scenario::Bug;
 use kybisis_sim::server::{Message, Plan, Roster, Server};
+
+const FOUR: Budget = Budget {
+    changes: 4,
+    bytes: usize::MAX,
+};
 
 const START: u64 = EARLIEST_PLAUSIBLE_MS + 86_400_000;
 const VAULT: VaultId = VaultId([200; 16]);
@@ -90,7 +95,7 @@ impl Rig {
 
     fn compact(&mut self, i: usize) -> Reply {
         let snapshot = self.id();
-        let request = self.clients[i].compaction(4, &mut || snapshot);
+        let request = self.clients[i].compaction(FOUR, &mut || snapshot);
         self.exchange(i, Some(request.expect("the device has a position")))
     }
 

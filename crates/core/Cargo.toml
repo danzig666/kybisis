@@ -10,9 +10,12 @@ publish.workspace = true
 [features]
 default = ["content"]
 # Content encryption and decryption. The server builds without it (plan, section 3).
-content = ["dep:chacha20poly1305", "dep:hkdf", "dep:ed25519-dalek", "dep:zeroize"]
+content = ["sign", "dep:chacha20poly1305", "dep:hkdf", "dep:zeroize"]
+# Request signatures, which both sides need.
+sign = ["dep:ed25519-dalek"]
 
 [dependencies]
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.11", default-features = false }
 hkdf = { version = "0.13", optional = true }
 chacha20poly1305 = { version = "0.11", optional = true, default-features = false, features = ["alloc"] }

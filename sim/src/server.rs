@@ -5,13 +5,20 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use kybisis_core::ids::{OpId, SnapshotId, VaultId};
 use kybisis_core::replica::{Change, View};
-use kybisis_core::sync::{Batch, Changes, Closure, Cursor, Entry, Reply, Request, Response};
+use kybisis_core::sync::{
+    Batch, Budget, Changes, Closure, Cursor, Entry, Reply, Request, Response,
+};
 
 use crate::check::{self, Violation};
 use crate::scenario::Bug;
 
 /// Entries per response, kept small so paging happens constantly.
 const READ_LIMIT: usize = 3;
+/// Changes per page of a snapshot.
+pub const PER_PAGE: Budget = Budget {
+    changes: 2,
+    bytes: usize::MAX,
+};
 /// Hard bound on the live tail.
 const MAX_TAIL: usize = 12;
 const PIN_MS: u64 = 10 * 60 * 1000;
@@ -91,7 +98,7 @@ impl Vault {
             images: vec![Image {
                 id: snapshot,
                 through: head,
-                pages: kybisis_core::sync::paginate(view, 2),
+                pages: kybisis_core::sync::paginate(view, PER_PAGE),
                 pinned_until: 0,
             }],
             receipts: BTreeMap::new(),
