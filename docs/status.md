@@ -12,7 +12,7 @@ as done only if something in this repository, or a result recorded here, shows i
 | Feasibility on target hardware | Partly. See the measurements below. |
 | Real target hardware completes a protected round trip | Partly. The native client did it on an LG C3 with webOS 10, which is newer than the plan's targets. **Open** for those, and for the web client on any TV. |
 | Protocol draft | Done: [`spec/PROTOCOL.md`](../spec/PROTOCOL.md). It lists what is undecided. |
-| Dependency selection | Done for what is built. SPAKE2 is **open**: [`dependencies.md`](dependencies.md) |
+| Dependency selection | Done for what is built: [`dependencies.md`](dependencies.md) |
 | Independent design review | **Open.** Needs a reviewer. The findings so far are the implementer's own: [`plan-review.md`](plan-review.md) |
 
 ## 0.1
