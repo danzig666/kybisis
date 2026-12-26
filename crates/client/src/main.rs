@@ -79,6 +79,22 @@ enum Command {
         #[arg(long)]
         accept_restored: bool,
     },
+    /// Write everything to an encrypted file
+    #[cfg(feature = "archive")]
+    Export {
+        file: PathBuf,
+    },
+    /// Add the records that are missing here from an exported file
+    #[cfg(feature = "archive")]
+    Import {
+        file: PathBuf,
+        /// Also take the file's version of records that differ or were deleted here
+        #[arg(long)]
+        overwrite: bool,
+        /// Only say what would happen
+        #[arg(long)]
+        preview: bool,
+    },
     /// Add or change a record: name=text, or name:=5, name:=true, name:=null
     Put {
         collection: String,
@@ -212,6 +228,25 @@ fn run(cli: Cli) -> Result<(), Error> {
                 );
             }
         }
+        #[cfg(feature = "archive")]
+        Command::Export { file } => {
+            let mut session = Session::open(data)?;
+            // What cannot be reached now is left out, and the user hears about it.
+            let outcome = session.sync();
+            let passphrase = session.export(&file)?;
+            println!("Wrote {}", file.display());
+            println!("  Passphrase  {passphrase}");
+            println!("Keep it somewhere else than the file. It is not shown again.");
+            if let Err(error) = outcome {
+                println!("Newer changes from other devices may be missing: {error}");
+            }
+        }
+        #[cfg(feature = "archive")]
+        Command::Import {
+            file,
+            overwrite,
+            preview,
+        } => import(data, &file, overwrite, preview)?,
         Command::Recover {
             sheet,
             origin,
@@ -284,6 +319,54 @@ fn run(cli: Cli) -> Result<(), Error> {
             let mut session = Session::open(data)?;
             report(session.confirm()?, &session);
         }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "archive")]
+fn import(data: &Path, file: &Path, overwrite: bool, preview: bool) -> Result<(), Error> {
+    let mut session = Session::open(data)?;
+    // Importing works without the service too. It then compares with what is on this device.
+    if let Err(error) = session.sync() {
+        println!("Newer changes from other devices may be missing here: {error}");
+    }
+    print!("Passphrase: ");
+    std::io::stdout().flush().ok();
+    let mut passphrase = String::new();
+    std::io::stdin().read_line(&mut passphrase).ok();
+    let archive = kybisis_client::read_archive(file, passphrase.trim())?;
+    let found = if preview {
+        session.preview(&archive)?
+    } else {
+        session.import(&archive, overwrite)?
+    };
+    let taken = if overwrite {
+        "taken from the file"
+    } else {
+        "left as they are"
+    };
+    println!(
+        "{} new records, about {} KiB",
+        found.added.len(),
+        found.added_bytes.div_ceil(1024)
+    );
+    println!("{} are the same", found.same);
+    println!("{} differ, {taken}", found.different.len());
+    println!("{} were deleted here, {taken}", found.deleted_here.len());
+    println!(
+        "{} are deleted in the file, which changes nothing here",
+        found.deleted_there
+    );
+    if preview {
+        println!("Nothing was imported.");
+        return Ok(());
+    }
+    match session.sync() {
+        Ok(outcome) => report(outcome, &session),
+        Err(Error::Offline(_)) => {
+            println!("Imported. It is sent when the service can be reached.");
+        }
+        Err(error) => return Err(error),
     }
     Ok(())
 }

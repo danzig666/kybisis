@@ -134,6 +134,16 @@ The alphabet is Crockford's, the check is a part of SHA-256, and the secret come
 HPKE's mode PSK. With base mode, a service that learned the public key could make up a note that leads to a
 vault of its own.
 
+### 25. An export is one passphrase away from readable
+
+The plan asks for "independent archive recovery material" and leaves the format open. *Built:* the age format with
+a random passphrase that is shown once. The administrator's key does not open the file, so it is still useful
+when all keys are lost, and losing the passphrase makes it useless.
+
+The plan also asks for a schema identifier in the export. Nothing in the protocol has a schema version yet. It
+comes with the SDK, and the first frame has a version for that. *Not built:* combining two vaults, with import
+IDs and a mapping for records that happen to have the same ID.
+
 ### 15. Smaller differences from the plan's HTTP interface
 
 - A wait that ends without news answers 200 with an empty page, not 204, so clients have one form.

@@ -150,4 +150,11 @@ client d remove first | grep "sheet still works" > /dev/null || fail "no warning
 client d put notes 5 text=again
 client d sync
 
+step "A copy in a file"
+client d export "$work/copy.age" > "$work/export.txt" || fail "no export"
+link=$("$bin/kybisis" link | grep -o "https://$name/c#setup=.*") || fail "no second link"
+client e create "$link" --app test --name fifth
+sed -n 's/^  Passphrase  //p' "$work/export.txt" | client e import "$work/copy.age" > /dev/null || fail "the import failed"
+client e get notes 4 | grep secret > /dev/null || fail "the import lacks a record"
+
 step "Everything works"

@@ -11,7 +11,6 @@ use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::envelope::Kind;
 use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
-use kybisis_core::record::{FieldOp, RecordState};
 use kybisis_core::replica::{Change, EditError, RecordKey, Replica, View};
 use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::Role;
@@ -251,12 +250,15 @@ impl Session {
         let view = self.client.replica.view();
         view.into_iter()
             .filter(|(key, _)| key.collection == collection)
-            .filter_map(|(key, state)| Some((key.id, fields(&state)?)))
+            .filter_map(|(key, state)| Some((key.id, state.values()?)))
             .collect()
     }
 
     pub fn get(&self, collection: &str, id: &str) -> Option<BTreeMap<String, Value>> {
-        fields(&self.client.replica.get(&RecordKey::new(collection, id))?)
+        self.client
+            .replica
+            .get(&RecordKey::new(collection, id))?
+            .values()
     }
 
     /// Adds a record or changes the named fields. It is saved when this returns.
@@ -636,14 +638,4 @@ impl Session {
     pub fn usage(&mut self) -> Result<Usage, Error> {
         Ok(Usage::decode(&self.member(&Method::GET, "/usage", &[])?)?)
     }
-}
-
-fn fields(state: &RecordState) -> Option<BTreeMap<String, Value>> {
-    let set = state.fields()?.iter().filter_map(|(name, write)| {
-        let FieldOp::Set(value) = &write.op else {
-            return None;
-        };
-        Some((name.clone(), value.clone()))
-    });
-    Some(set.collect())
 }

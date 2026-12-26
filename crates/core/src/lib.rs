@@ -4,6 +4,8 @@
 //! back. The same code therefore runs on phones, browsers, desktops and TVs, and inside the
 //! deterministic simulator in `sim/`.
 
+#[cfg(feature = "content")]
+pub mod archive;
 pub mod cbor;
 #[cfg(feature = "content")]
 pub mod connect;
