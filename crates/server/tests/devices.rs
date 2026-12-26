@@ -139,6 +139,36 @@ fn two_administrators_remove_at_the_same_time() {
     assert_eq!(names(&mut e), ["a", "e"]);
 }
 
+/// The one who loses may be in the middle of preparing its successor, which the other's removal
+/// discards.
+#[test]
+fn administrators_who_keep_getting_in_each_others_way_both_succeed() {
+    let server = Server::new();
+    let mut a = server.create("a");
+    let mut b = server.add("b", &mut a, true);
+    for n in 0..60 {
+        write(&mut a, &n.to_string(), &"content ".repeat(800));
+    }
+    a.sync().unwrap();
+    for round in 0..12 {
+        let c = server.join(&format!("c{round}"), &mut a).device();
+        let d = server.join(&format!("d{round}"), &mut a).device();
+        b.sync().unwrap();
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| a.remove(&c));
+            // The second starts a little later each time, to meet the first at every stage.
+            std::thread::sleep(std::time::Duration::from_millis(4 * round));
+            let second = scope.spawn(|| b.remove(&d));
+            first.join().unwrap().unwrap();
+            second.join().unwrap().unwrap();
+        });
+        assert_eq!(a.sync().unwrap(), Outcome::Current);
+        assert_eq!(b.sync().unwrap(), Outcome::Current);
+        assert_eq!(a.vault(), b.vault());
+        assert_eq!(names(&mut a), ["a", "b"]);
+    }
+}
+
 #[test]
 fn a_removal_survives_lost_answers() {
     let port = free_port();
