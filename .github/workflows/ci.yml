@@ -75,10 +75,10 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.88.0 --profile minimal
       - run: rustup default 1.88.0
-      - run: cargo test --workspace --exclude kybisis-server --exclude kybisis-client --exclude kybisis-ffi --locked --no-run
+      - run: cargo test --workspace --exclude kybisis-server --exclude kybisis-client --exclude kybisis-ffi --exclude kybisis-load --locked --no-run
       # SQLite's binding needs a newer one.
       - run: rustup toolchain install 1.89.0 --profile minimal
-      - run: cargo +1.89.0 test -p kybisis-server -p kybisis-client -p kybisis-ffi --locked --no-run
+      - run: cargo +1.89.0 test -p kybisis-server -p kybisis-client -p kybisis-ffi -p kybisis-load --locked --no-run
 
   # Programs that run on any Linux, and a real installation of them.
   server:

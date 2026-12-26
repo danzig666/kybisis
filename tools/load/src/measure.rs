@@ -17,9 +17,18 @@ pub struct Times {
 
 impl Times {
     pub fn add<T>(&mut self, begun: Instant, result: Result<T, Fault>) -> Option<T> {
+        self.add_until(begun, Instant::now(), result)
+    }
+
+    pub fn add_until<T>(
+        &mut self,
+        begun: Instant,
+        end: Instant,
+        result: Result<T, Fault>,
+    ) -> Option<T> {
         match result {
             Ok(value) => {
-                let micros = begun.elapsed().as_micros();
+                let micros = end.duration_since(begun).as_micros();
                 self.micros.push(micros.try_into().unwrap_or(u32::MAX));
                 Some(value)
             }

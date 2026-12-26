@@ -41,7 +41,7 @@ struct Options {
     /// The `kybisis` program to test
     #[arg(long)]
     server: PathBuf,
-    /// An empty or missing directory for the database. It stays there
+    /// Directory for the database. One that was filled before with the same number is used again
     #[arg(long)]
     dir: PathBuf,
     #[arg(long, default_value_t = 10_000)]
@@ -58,6 +58,9 @@ struct Options {
     /// Changes in each second while many wait
     #[arg(long, default_value_t = 100)]
     news: u64,
+    /// Devices in each second that connect anew, ask for news once and leave, while many wait
+    #[arg(long, default_value_t = 500)]
+    checks: u64,
     /// HTTPS, as devices use it
     #[arg(long)]
     tls: bool,
@@ -81,6 +84,43 @@ impl Drop for Server {
     }
 }
 
+impl Server {
+    /// A new process, so that nothing in its memory is from an earlier part.
+    async fn start(options: &Options, network: &Network) -> Result<Server, Failure> {
+        let child = Command::new(&options.server)
+            .args(["serve", "--config"])
+            .arg(options.dir.join("kybisis.toml"))
+            .stdout(Stdio::null())
+            .spawn()?;
+        let server = Server(child);
+        let begun = Instant::now();
+        while let Err(fault) = network.connect().await {
+            if begun.elapsed() > Duration::from_secs(60) {
+                return Err(fault.name().into());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Requests signed in the second before the start are refused.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        Ok(server)
+    }
+
+    /// The longest queue of writes, as the server itself reports it.
+    fn queue(&self, options: &Options) -> Result<String, Failure> {
+        let answer = Command::new(&options.server)
+            .args(["status", "--config"])
+            .arg(options.dir.join("kybisis.toml"))
+            .output()?;
+        let text = String::from_utf8_lossy(&answer.stdout).into_owned();
+        let line = text.lines().find(|l| l.contains("longest queue of writes"));
+        let number = line.and_then(|l| l.split_whitespace().last());
+        Ok(match number {
+            Some(number) => format!("At most {number} writes waited for their turn at once.\n"),
+            None => "How many writes waited for their turn was not measured.\n".to_owned(),
+        })
+    }
+}
+
 struct World {
     network: Network,
     vaults: u64,
@@ -101,7 +141,12 @@ impl World {
             _ => format!("?after={after}&wait={wait}"),
         };
         let body = at.call(vault, "GET", &rest, None).await?;
-        Page::decode(&body).map_err(|e| Fault::Network(e.to_string()))
+        let page = Page::decode(&body).map_err(|e| Fault::Network(e.to_string()))?;
+        if !page.entries.is_empty() {
+            let mut heads = self.heads.lock().expect("nobody panics holding it");
+            heads.insert(vault.0, page.through);
+        }
+        Ok(page)
     }
 
     async fn append(&self, at: &mut Connection, vault: Vault) -> Result<(), Fault> {
@@ -294,11 +339,6 @@ async fn wait_for_news(world: Arc<World>, crowd: Arc<Crowd>, vault: Vault, door:
                     if page.entries.is_empty() {
                         continue;
                     }
-                    world
-                        .heads
-                        .lock()
-                        .expect("whole")
-                        .insert(vault.0, page.through);
                     let written = crowd.written.lock().expect("whole").remove(&vault.0);
                     if let Some(written) = written {
                         crowd.news.lock().expect("whole").add(written, Ok(()));
@@ -329,7 +369,6 @@ async fn settle(crowd: &Crowd, count: u64, most: Duration) -> bool {
 async fn crowd(
     world: &Arc<World>,
     options: &Options,
-    server: u32,
     database: &Path,
     count: u64,
     report: &mut String,
@@ -345,6 +384,8 @@ async fn crowd(
         is_over: AtomicBool::new(false),
     });
     writeln!(report, "\n## {count} devices that wait for news\n")?;
+    let running = Server::start(options, &world.network).await?;
+    let server = running.0.id();
     let watch = Watch::begin(server, database);
     let empty = watch.memory();
     let door = Arc::new(Semaphore::new(200));
@@ -377,6 +418,12 @@ async fn crowd(
     let mut connection = world.network.connect().await.map_err(|f| f.name())?;
     let begun = Instant::now();
     let mut tick = tokio::time::interval(Duration::from_secs_f64(1.0 / options.news as f64));
+    let checking = tokio::spawn(checks(
+        world.clone(),
+        options.checks,
+        count,
+        begun + Duration::from_secs(options.seconds.max(30)),
+    ));
     let mut n = 0;
     while begun.elapsed() < Duration::from_secs(options.seconds.max(30)) {
         tick.tick().await;
@@ -389,8 +436,14 @@ async fn crowd(
     }
     let time = begun.elapsed();
     tokio::time::sleep(Duration::from_secs(1)).await;
+    let mut checks = checking.await?;
     let missed = crowd.written.lock().expect("whole").len();
-    writeln!(report, "\nSomebody else changes their vaults meanwhile:\n")?;
+    writeln!(
+        report,
+        "\nMeanwhile, somebody else changes their vaults. And {} devices in each second connect, ask once \
+         for news of another vault, and leave. Their time counts from when they should have begun:\n",
+        options.checks
+    )?;
     report.push_str(HEAD);
     report.push_str(&appends.row("Changes sent", Some(time)));
     let mut news = std::mem::take(&mut *crowd.news.lock().expect("whole"));
@@ -398,6 +451,7 @@ async fn crowd(
         "From sending a change until the waiting device has it",
         None,
     ));
+    report.push_str(&checks.row("Connecting, and asking once", Some(time)));
     if missed > 0 {
         writeln!(report, "\n{missed} changes were not seen within a second.")?;
     }
@@ -444,16 +498,114 @@ async fn crowd(
         report.push_str(&others.row("First connection, and waiting", None));
     }
     crowd.is_over.store(true, Ordering::Relaxed);
+    report.push('\n');
+    report.push_str(&running.queue(options)?);
     tasks.shutdown().await;
     Ok(())
+}
+
+/// Begins so many short visits in each second, whether or not the earlier ones are over.
+async fn checks(world: Arc<World>, each_second: u64, waiting: u64, until: Instant) -> Times {
+    let mut all = Times::default();
+    if each_second == 0 {
+        return all;
+    }
+    let usual = world.vaults - Vault::how_many_large(world.vaults);
+    // Vaults that nobody waits for, if there are any.
+    let first = if waiting < usual { waiting } else { 0 };
+    let mut tick = tokio::time::interval(Duration::from_secs_f64(1.0 / each_second as f64));
+    let mut visits = JoinSet::new();
+    while Instant::now() < until {
+        let due = tick.tick().await.into_std();
+        let world = world.clone();
+        let any = u64::from_be_bytes(random()) % (usual - first);
+        visits.spawn(async move {
+            let visit = async {
+                let mut connection = world.network.connect().await?;
+                world
+                    .read(&mut connection, Vault::usual(first + any), 0)
+                    .await
+            };
+            (due, visit.await.map(drop), Instant::now())
+        });
+        while let Some(done) = visits.try_join_next() {
+            if let Ok((due, result, at)) = done {
+                all.add_until(due, at, result);
+            }
+        }
+    }
+    while let Some(done) = visits.join_next().await {
+        if let Ok((due, result, at)) = done {
+            all.add_until(due, at, result);
+        }
+    }
+    all
+}
+
+/// The nearest thing to the turn of a month: many receipts expire at the same moment. Nothing else
+/// in the database depends on the date.
+async fn expiry(
+    world: &Arc<World>,
+    options: &Options,
+    database: &Path,
+    report: &mut String,
+) -> Result<(), Failure> {
+    let db = rusqlite::Connection::open(database)?;
+    let soon = now_ms() + 15_000;
+    let many = db.execute(
+        "UPDATE receipts SET expires_at = ? WHERE vid % 10 = 3",
+        [soon],
+    )?;
+    db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+    let left = "SELECT count(*) FROM receipts WHERE expires_at = ?";
+    let running = Server::start(options, &world.network).await?;
+    let watch = Watch::begin(running.0.id(), database);
+    let mut times = appends(world, options).await?;
+    let took = watch.end();
+    let left: i64 = db.query_row(left, [soon], |r| r.get(0))?;
+    writeln!(
+        report,
+        "\n## Many receipts expire at once\n\nThe service does nothing by month. But it forgets receipts after 30 \
+         days, and here {many} of them expire within a second, while {} devices write without a pause. {left} \
+         were still there at the end.\n",
+        options.busy
+    )?;
+    report.push_str(HEAD);
+    let time = Some(Duration::from_secs(options.seconds));
+    report.push_str(&times.row("A change of 700 bytes", time));
+    report.push_str(&took);
+    Ok(())
+}
+
+/// Every device changes one vault after the other.
+async fn appends(world: &Arc<World>, options: &Options) -> Result<Times, Failure> {
+    let of = options.busy;
+    busy(
+        world,
+        options,
+        of,
+        move |world, mut at, n, until| async move {
+            let mut times = Times::default();
+            while Instant::now() < until {
+                let vault = any(&world, n, of);
+                let begun = Instant::now();
+                let result = world.append(&mut at, vault).await;
+                times.add(begun, result);
+            }
+            times
+        },
+    )
+    .await
 }
 
 async fn run(options: &Options, report: &mut String) -> Result<(), Failure> {
     let data = options.dir.join("data");
     std::fs::create_dir_all(&data)?;
     let database = data.join("cell-0.db");
-    if database.exists() {
-        return Err(format!("{} exists already", database.display()).into());
+    let marker = options.dir.join("filled");
+    let is_filled = std::fs::read_to_string(&marker).is_ok_and(|n| n == options.vaults.to_string());
+    if database.exists() && !is_filled {
+        return Err(format!("{} is something else", database.display()).into());
     }
     let scheme = if options.tls { "https" } else { "http" };
     let origin = format!("{scheme}://localhost:{}", options.port);
@@ -471,26 +623,25 @@ async fn run(options: &Options, report: &mut String) -> Result<(), Failure> {
         }
     )?;
     let begun = Instant::now();
-    fill(&database, options.vaults)?;
+    if !is_filled {
+        fill(&database, options.vaults)?;
+        std::fs::write(&marker, options.vaults.to_string())?;
+    }
     let content: u64 = (0..options.vaults).map(|n| Vault(n).bytes() as u64).sum();
     writeln!(
         report,
-        "- {} vaults with {} of content, one in 10,000 with {}. The database has {}. Filling took {:.0} s, \
-         directly in the database.",
+        "- {} vaults with {} of content, one in 10,000 with {}. The database has {}. {}",
         options.vaults,
         mib(content),
         mib(LARGE_BYTES as u64),
         mib(std::fs::metadata(&database)?.len()),
-        begun.elapsed().as_secs_f64()
+        if is_filled {
+            "It was used for another test before.".to_owned()
+        } else {
+            let time = begun.elapsed().as_secs_f64();
+            format!("Filling took {time:.0} s, directly in the database.")
+        }
     )?;
-
-    let child = Command::new(&options.server)
-        .args(["serve", "--config"])
-        .arg(options.dir.join("kybisis.toml"))
-        .stdout(Stdio::null())
-        .spawn()?;
-    let server = child.id();
-    let _server = Server(child);
     let world = Arc::new(World {
         network: Network {
             origin,
@@ -502,16 +653,12 @@ async fn run(options: &Options, report: &mut String) -> Result<(), Failure> {
         heads: Mutex::default(),
     });
     let begun = Instant::now();
-    while let Err(fault) = world.network.connect().await {
-        if begun.elapsed() > Duration::from_secs(60) {
-            return Err(fault.name().into());
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let running = Server::start(options, &world.network).await?;
+    let server = running.0.id();
     writeln!(
         report,
         "- The server took connections {:.1} s after its start.",
-        begun.elapsed().as_secs_f64()
+        begun.elapsed().as_secs_f64() - 1.1
     )?;
 
     writeln!(
@@ -543,22 +690,7 @@ async fn run(options: &Options, report: &mut String) -> Result<(), Failure> {
     report.push_str(&watch.end());
 
     let watch = Watch::begin(server, &database);
-    let mut times = busy(
-        &world,
-        options,
-        of,
-        move |world, mut at, n, until| async move {
-            let mut times = Times::default();
-            while Instant::now() < until {
-                let vault = any(&world, n, of);
-                let begun = Instant::now();
-                let result = world.append(&mut at, vault).await;
-                times.add(begun, result);
-            }
-            times
-        },
-    )
-    .await?;
+    let mut times = appends(&world, options).await?;
     report.push('\n');
     report.push_str(HEAD);
     report.push_str(&times.row("A change of 700 bytes", time));
@@ -602,11 +734,17 @@ async fn run(options: &Options, report: &mut String) -> Result<(), Failure> {
     )?;
     report.push_str(&watch.end());
 
+    report.push('\n');
+    report.push_str(&running.queue(options)?);
+    drop(running);
+
+    expiry(&world, options, &database, report).await?;
+
     for count in &options.waiters {
         if *count >= options.vaults - Vault::how_many_large(options.vaults) {
             return Err("more waiting devices than vaults".into());
         }
-        crowd(&world, options, server, &database, *count, report).await?;
+        crowd(&world, options, &database, *count, report).await?;
     }
     writeln!(
         report,
