@@ -241,6 +241,9 @@ impl Session {
                 return Ok(Moved::There);
             }
             let mut decision = self.move_decision()?;
+            let is_overtaken = decision
+                .as_ref()
+                .is_some_and(|d| d.source != self.place.vault && d.note.is_some());
             if let Some(decision) = &mut decision
                 && decision.source != self.place.vault
             {
@@ -277,7 +280,8 @@ impl Session {
                 None => Source::Open,
             };
             let (destination, is_known) = self.arrival(&mut there)?;
-            let done = match (next(wish, source, destination), &frozen, decision) {
+            let step = next(wish, source, destination);
+            let done = match (step, &frozen, decision) {
                 (Step::Moved, ..) => return Ok(Moved::There),
                 (Step::Stayed, ..) => {
                     self.data.local.remove(KEY)?;
@@ -310,25 +314,26 @@ impl Session {
                     self.ask_there(&mut there, &Method::POST, rest, &body)
                         .map(|_| ())
                 }
-                (Step::Forward(attempt), Some(_), _) => {
-                    let rest = format!("/move/{}/finish", to_text(&attempt.0));
-                    self.admin(&Method::POST, &rest, &[]).map(|_| ())
+                // The new vault was never announced to anyone, and there is another one here by now.
+                (Step::Forward(_), None, _) if is_overtaken => {
+                    self.data.local.remove(KEY)?;
+                    return Ok(Moved::Not);
                 }
-                (
-                    Step::Forward(_),
-                    None,
-                    Some(Decision {
-                        note: Some(note), ..
-                    }),
-                ) => {
-                    // The service was restored and does not know about it any longer.
-                    let notes = encode_notes(std::slice::from_ref(&note))?;
-                    match self.away(|http, _, _| http.hand_over(&notes)) {
-                        Err(Error::Refused(_)) if outcome == Outcome::Unknown => {
+                (Step::Forward(attempt), _, decision) => {
+                    let note = decision.and_then(|d| d.note);
+                    let note = note.filter(|_| frozen.is_none());
+                    // Without a frozen vault, the service was restored and needs the note again.
+                    let body = match &note {
+                        Some(note) => encode_notes(std::slice::from_ref(note))?,
+                        None => Vec::new(),
+                    };
+                    let rest = format!("/move/{}/finish", to_text(&attempt.0));
+                    match (self.admin(&Method::POST, &rest, &body), note) {
+                        (Err(Error::Refused(_)), Some(note)) if outcome == Outcome::Unknown => {
                             // It has nothing left that could take writes.
                             return self.go_there(&note);
                         }
-                        result => result,
+                        (result, _) => result.map(|_| ()),
                     }
                 }
                 (Step::Withdraw, ..) => self

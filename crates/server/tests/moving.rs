@@ -5,7 +5,9 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::{Server, field, text};
-use kybisis_client::{Dial, Error, Moved, Outcome, Session, Transport, default_transport};
+use kybisis_client::{
+    Dial, Error, Lost, Moved, Outcome, Reason, Session, Transport, default_transport, read_sheet,
+};
 use kybisis_core::cbor::Value;
 use kybisis_core::delivery::DeliveryKey;
 use kybisis_server::http::random;
@@ -166,7 +168,7 @@ fn a_vault_moves_and_its_devices_follow() {
     c.sync().unwrap();
     // Generations count anew at the other service.
     a.remove(&d.device()).unwrap();
-    a.new_recovery().unwrap();
+    let sheet = a.new_recovery().unwrap();
     write(&mut b, "2", "on a journey");
 
     assert!(b.move_to(&world.link(1)).is_err(), "only administrators");
@@ -178,6 +180,23 @@ fn a_vault_moves_and_its_devices_follow() {
     assert_eq!(a.move_to(&world.link(1)).unwrap(), Moved::There);
     assert_ne!(a.vault(), old);
     assert_eq!(a.origin(), world.origin(1));
+    // The sheet leads to the old service, which says that it is useless and not something else.
+    let (origin, code) = read_sheet(&sheet.link, None).unwrap();
+    let found = Session::recover(
+        &case.dial,
+        &case.dir.path().join("x"),
+        &origin,
+        &code,
+        "x",
+        false,
+    );
+    assert!(
+        matches!(
+            &found,
+            Err(Lost::Failed(Error::Connecting(Reason::OldSheet)))
+        ),
+        "{found:?}"
+    );
     let mut devices = [a, b, c];
     assert_together(&mut devices, &["1", "2"]);
     assert!(!devices[0].is_mover());
@@ -328,7 +347,8 @@ fn two_administrators_move_and_others_write() {
     let mut devices = [a, b, c];
     for n in [0, 2] {
         // Whoever was late finds that out.
-        while devices[n].resume_move().is_err() {}
+        let is_known = (0..20).any(|_| devices[n].resume_move().is_ok());
+        assert!(is_known);
     }
     assert_together(&mut devices, &ids);
 }
@@ -366,10 +386,31 @@ fn q08_a_removal_and_a_move_do_not_meet_halfway() {
     assert_together(&mut [a, b, c], &["1"]);
 }
 
+/// Of the old service.
+fn backup(world: &World) -> String {
+    let servers = world.servers.lock().unwrap();
+    let backups = servers[0].path("elsewhere");
+    let made = servers[0].command(&["backup", backups.to_str().unwrap()]);
+    made.unwrap().trim().to_owned()
+}
+
+fn restore(world: &World, made: &str, keeps_notes: bool) {
+    let mut servers = world.servers.lock().unwrap();
+    servers[0].kill();
+    if !keeps_notes {
+        std::fs::remove_dir_all(servers[0].path("data")).unwrap();
+    }
+    servers[0].command(&["restore", "--from", made]).unwrap();
+    servers[0].start();
+}
+
 /// What the old service had before the move, after everything else.
 #[test]
 fn a_restored_service_learns_that_the_vault_has_moved() {
-    for keeps_notes in [true, false] {
+    // Whether the first administrator finds out, or another one who knows nothing says that all is well.
+    for (keeps_notes, other_confirms) in
+        [(true, false), (false, false), (true, true), (false, true)]
+    {
         let world = World::new();
         let case = Case::new(&world);
         let mut a = case.create("a");
@@ -379,31 +420,49 @@ fn a_restored_service_learns_that_the_vault_has_moved() {
         a.sync().unwrap();
         b.sync().unwrap();
         c.sync().unwrap();
-        let made = {
-            let servers = world.servers.lock().unwrap();
-            let backups = servers[0].path("elsewhere");
-            servers[0].command(&["backup", backups.to_str().unwrap()])
-        };
-        let made = made.unwrap();
+        let made = backup(&world);
         // It is active there, and the old service does not get to know.
         *world.blocked.lock().unwrap() = Some("/finish");
         assert!(a.move_to(&world.link(1)).is_err());
         *world.blocked.lock().unwrap() = None;
-        {
-            let mut servers = world.servers.lock().unwrap();
-            servers[0].kill();
-            if !keeps_notes {
-                std::fs::remove_dir_all(servers[0].path("data")).unwrap();
-            }
-            servers[0]
-                .command(&["restore", "--from", made.trim()])
-                .unwrap();
-            servers[0].start();
-        }
+        restore(&world, &made, keeps_notes);
         assert_eq!(b.sync().unwrap(), Outcome::ReadOnly);
-        // Confirming would make two vaults that take writes.
-        assert_eq!(a.confirm().unwrap(), Outcome::Current);
+        if other_confirms {
+            assert_eq!(c.confirm().unwrap(), Outcome::Current);
+            write(&mut b, "2", "in what was thought to be right");
+            assert_eq!(b.sync().unwrap(), Outcome::Current);
+            // There is no way back. The new vault takes writes already.
+            assert_eq!(a.cancel_move().unwrap(), Moved::There);
+            assert!(!a.is_mover());
+        } else {
+            // Confirming would make two vaults that take writes.
+            assert_eq!(a.confirm().unwrap(), Outcome::Current);
+            write(&mut b, "2", "late");
+        }
         assert_eq!(a.origin(), world.origin(1));
-        assert_together(&mut [a, b, c], &["1"]);
+        assert_together(&mut [a, b, c], &["1", "2"]);
     }
+}
+
+/// Another administrator accepted the restored vault and removed a device, so there is another vault now.
+#[test]
+fn a_move_that_was_overtaken_after_a_restore_is_forgotten() {
+    let world = World::new();
+    let case = Case::new(&world);
+    let mut a = case.create("a");
+    let mut b = case.add("b", &mut a, false);
+    let mut c = case.add("c", &mut a, true);
+    let d = case.add("d", &mut a, false);
+    b.sync().unwrap();
+    c.sync().unwrap();
+    let made = backup(&world);
+    *world.blocked.lock().unwrap() = Some("/finish");
+    assert!(a.move_to(&world.link(1)).is_err());
+    *world.blocked.lock().unwrap() = None;
+    restore(&world, &made, true);
+    assert_eq!(c.confirm().unwrap(), Outcome::Current);
+    c.remove(&d.device()).unwrap();
+    assert_eq!(a.resume_move().unwrap(), Moved::Not);
+    assert!(!a.is_mover());
+    assert_together(&mut [a, b, c], &[]);
 }

@@ -931,7 +931,15 @@ pub fn stay(db: &Connection, source: VaultId, attempt: SnapshotId) -> Result<()>
 }
 
 /// Closes a vault that takes writes at the other service now. Returns the note that says so.
-pub fn finish(db: &Connection, source: VaultId, attempt: SnapshotId) -> Result<Note> {
+///
+/// If a backup from before the vault was frozen was restored, only the administrator has the note, and
+/// gives it. The caller has checked that an administrator sent this.
+pub fn finish(
+    db: &Connection,
+    source: VaultId,
+    attempt: SnapshotId,
+    given: Option<&Note>,
+) -> Result<Note> {
     if let Some(note) = transition(db, source)? {
         let done = Transition::decode(&note.body).map_err(|_| Code::Internal)?;
         return if done.origin.is_some() && done.op_id.0 == attempt.0 {
@@ -940,16 +948,24 @@ pub fn finish(db: &Connection, source: VaultId, attempt: SnapshotId) -> Result<N
             Err(closed(note))
         };
     }
-    vault(db, source)?;
-    let (_, departure) = departure(db, source)?
-        .filter(|(present, _)| *present == attempt)
-        .ok_or(Code::Conflict)?;
+    let vault = vault(db, source)?;
+    let note = match (departure(db, source)?, given) {
+        (Some((present, departure)), _) if present == attempt => departure.note,
+        (None, Some(note)) if !vault.pending => {
+            note.verified(&keys(db, source)?.admin)
+                .filter(|t| t.origin.is_some() && t.follows(source, vault.generation))
+                .filter(|t| t.op_id.0 == attempt.0)
+                .ok_or(Code::BadRequest)?;
+            note.clone()
+        }
+        _ => return Err(Code::Conflict.into()),
+    };
     db.execute(
-        "UPDATE moves SET finished = 1, roster = x'' WHERE source_id = ?",
-        [source.0],
+        "INSERT OR REPLACE INTO moves VALUES (?, ?, 1, ?, ?, x'')",
+        params![source.0, attempt.0, note.body, note.signature],
     )?;
     close(db, source, None)?;
-    Ok(departure.note)
+    Ok(note)
 }
 
 // Coming from another service ----------------------------------------------------------------

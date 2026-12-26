@@ -1054,7 +1054,7 @@ mod moving {
         store::activate(&to.db, two, &activation(attempt)).unwrap();
 
         for _ in 0..2 {
-            let note = store::finish(&from.db, one, attempt).unwrap();
+            let note = store::finish(&from.db, one, attempt, None).unwrap();
             assert_eq!(note, leave.note);
         }
         let Err(StoreError::Refused(failure)) = store::read(&from.db, &LIMITS, one, None) else {
@@ -1097,11 +1097,17 @@ mod moving {
         }
         let other = SnapshotId([99; 16]);
         assert_eq!(code(store::stay(&from.db, one, other)), Code::Conflict);
-        assert_eq!(code(store::finish(&from.db, one, other)), Code::Conflict);
+        assert_eq!(
+            code(store::finish(&from.db, one, other, None)),
+            Code::Conflict
+        );
         for _ in 0..2 {
             store::stay(&from.db, one, attempt).unwrap();
         }
-        assert_eq!(code(store::finish(&from.db, one, attempt)), Code::Conflict);
+        assert_eq!(
+            code(store::finish(&from.db, one, attempt, None)),
+            Code::Conflict
+        );
         let mut from = from;
         assert!(!from.append(one, 10).unwrap().read_only);
         from.clean();
@@ -1168,6 +1174,59 @@ mod moving {
         bad(1, &|t| t.origin = None);
         bad(1, &|t| t.generation = 1);
         store::depart(&from.db, one, &good).unwrap();
+    }
+
+    /// After a restore, the administrator who moved it brings the note. It can come after another
+    /// administrator has confirmed the backup and devices have written.
+    #[test]
+    fn only_a_note_of_the_administrator_about_this_attempt_finishes_a_move() {
+        let (mut from, one, _, two) = start();
+        let attempt = SnapshotId([9; 16]);
+        let good = departure(&from, one, two, attempt).note;
+        let content = Transition::decode(&good.body).unwrap();
+        let bad = |signer: u8, change: &dyn Fn(&mut Transition)| {
+            let mut content = content.clone();
+            change(&mut content);
+            let note = Note::new(&key(signer), &content).unwrap();
+            assert_eq!(
+                code(store::finish(&from.db, one, attempt, Some(&note))),
+                Code::BadRequest
+            );
+        };
+        bad(3, &|_| {});
+        bad(1, &|t| t.source = two);
+        bad(1, &|t| t.origin = None);
+        bad(1, &|t| t.generation = 1);
+        // It says itself which attempt it belongs to.
+        let other = SnapshotId([8; 16]);
+        assert_eq!(
+            code(store::finish(&from.db, one, other, Some(&good))),
+            Code::BadRequest
+        );
+        assert!(!from.append(one, 10).unwrap().read_only);
+
+        // While another attempt has frozen it, that one counts.
+        let present = departure(&from, one, two, other);
+        store::depart(&from.db, one, &present).unwrap();
+        assert_eq!(
+            code(store::finish(&from.db, one, attempt, Some(&good))),
+            Code::Conflict
+        );
+        store::stay(&from.db, one, other).unwrap();
+
+        store::mark_restored(&from.db, 5).unwrap();
+        store::confirm(&from.db, one).unwrap();
+        from.append(one, 10).unwrap();
+        for _ in 0..2 {
+            let note = store::finish(&from.db, one, attempt, Some(&good)).unwrap();
+            assert_eq!(note, good);
+        }
+        assert_eq!(
+            code(store::read(&from.db, &LIMITS, one, None)),
+            Code::Closed
+        );
+        assert_eq!(store::transitions(&from.db).unwrap(), [good]);
+        from.clean();
     }
 
     #[test]

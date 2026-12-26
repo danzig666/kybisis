@@ -832,8 +832,16 @@ impl App {
                     .await
             }
             Action::Finish(attempt) => {
+                let given = match body.is_empty() {
+                    true => None,
+                    false => decode_notes(&body).map_err(malformed)?.pop(),
+                };
+                if given.as_ref().is_some_and(|n| n.body.len() > MAX_NOTE) {
+                    return Err(Code::TooLarge.into());
+                }
                 let finish = move |cell: &mut Cell<'_>| {
-                    let note = store::finish(cell.db, id, attempt)?;
+                    cell.reserve(body.len() as u64, true)?;
+                    let note = store::finish(cell.db, id, attempt, given.as_ref())?;
                     cell.changed.vaults.insert(id);
                     Ok(note)
                 };
