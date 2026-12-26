@@ -1,14 +1,15 @@
 # Using Kybisis in a native app
 
 > Experimental. Nothing is published yet, and stored data may become unreadable with any change of the
-> protocol. There are no bindings for Kotlin or Swift yet.
+> protocol. There are no bindings for Swift yet.
 
 | From | Use |
 |---|---|
 | Rust | [`crates/client`](../crates/client), with `App` as the entrance |
+| Kotlin, on Android | [The library in `android`](#kotlin-on-android). Not tried on a device yet. |
 | C, C++ and languages that can call C | [`kybisis.h`](../crates/ffi/include/kybisis.h) and the library that `cargo build --release -p kybisis-ffi` makes, shared or static |
 
-Both do the same. An app opens a file, reads and edits records at once, and tells the user what is going
+All do the same. An app opens a file, reads and edits records at once, and tells the user what is going
 on. A thread of the library sends and receives. [What to know](apps.md#what-to-know) about records is the
 same as in TypeScript.
 
@@ -75,6 +76,43 @@ kyb_list_free(films);
 `text` makes a `KybText` from a string, see [the example](../crates/ffi/tests/app.c), which connects two
 apps with digits. The rules for memory and threads are at the top of the header.
 
+## Kotlin, on Android
+
+Needs Android 8 or newer. Nothing is published, so an app takes [`android`](../android) into its own build.
+`sh android/native.sh` first makes the Rust library and its Kotlin code, with the NDK and Rust.
+
+```kotlin
+class FilmsApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        // Here, because Android also starts the app to sync in the background.
+        Sync.start(this, app = "org.example.films", relay = "https://sync.example.org")
+    }
+}
+
+@Composable
+fun Films(sync: Sync) {
+    val changes by sync.changes.collectAsState()
+    val films = remember(changes) { sync.kybisis.list("films") }
+    for (film in films) Text((film.fields["title"] as? Value.Text)?.value.orEmpty())
+}
+
+// Stored on this device when this returns. Several edits are stored together, or not at all.
+sync.kybisis.edit(listOf(Edit.Put("films", "tt0089881", mapOf("title" to Value.Text("Ran")))))
+```
+
+`SyncPanel(sync)` from the module `panel` is the finished screen in Compose: connecting by camera, link or
+digits, devices, the recovery code and earlier versions. On a television it works with arrow keys. The app
+in [`android/sample`](../android/sample) shows all of it.
+
+- The file is where the phone's own backups do not look. A copy of it on another phone would be a second
+  device with the same identity. For a new phone, connect it, or use the recovery code.
+- While nobody looks at the app, Android starts it about once an hour to sync, and soon after an edit that could
+  not be sent. When exactly is up to Android.
+- The file has the vault's keys, and only Android's separation of apps protects them. They are not in the
+  Android Keystore yet.
+- An app with `minifyEnabled` needs no rules of its own.
+
 ## Drawing
 
 `changed` is called from any thread, also in the middle of an app's own call. It should do nothing but
@@ -85,7 +123,7 @@ What an app has read stays as it is while it draws. Changes are in the next list
 
 ## Connecting
 
-There is no finished interface for native apps. An app draws the steps itself:
+On Android there is [a finished screen](#kotlin-on-android). Other native apps draw the steps themselves:
 
 | Step | Show |
 |---|---|
