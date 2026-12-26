@@ -20,13 +20,28 @@ uniffi::setup_scaffolding!("kybisis");
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum Value {
     Null,
-    Bool { value: bool },
-    Int { value: i64 },
-    Float { value: f64 },
-    Bytes { value: Vec<u8> },
-    Text { value: String },
-    Array { values: Vec<Value> },
-    Map { values: HashMap<String, Value> },
+    Bool {
+        value: bool,
+    },
+    Int {
+        value: i64,
+    },
+    Float {
+        value: f64,
+    },
+    Bytes {
+        value: Vec<u8>,
+    },
+    Text {
+        value: String,
+    },
+    Array {
+        values: Vec<Value>,
+    },
+    /// Not called a map, because it would hide the type of that name in Kotlin.
+    Fields {
+        values: HashMap<String, Value>,
+    },
 }
 
 type Fields = HashMap<String, Value>;
@@ -47,7 +62,7 @@ impl From<&client::Value> for Value {
             client::Value::Array(values) => Value::Array {
                 values: values.iter().map(Value::from).collect(),
             },
-            client::Value::Map(values) => Value::Map {
+            client::Value::Map(values) => Value::Fields {
                 values: shown(values),
             },
         }
@@ -72,7 +87,7 @@ fn stored(value: Value) -> Result<client::Value, KybisisError> {
         Value::Array { values } => {
             client::Value::Array(values.into_iter().map(stored).collect::<Result<_, _>>()?)
         }
-        Value::Map { values } => client::Value::Map(stored_all(values)?),
+        Value::Fields { values } => client::Value::Map(stored_all(values)?),
     })
 }
 
@@ -888,7 +903,7 @@ mod tests {
     fn values_survive_and_edits_are_all_or_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let app = open(&dir).unwrap();
-        let nested = Value::Map {
+        let nested = Value::Fields {
             values: HashMap::from([(
                 "list".to_owned(),
                 Value::Array {
