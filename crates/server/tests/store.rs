@@ -1131,11 +1131,11 @@ mod moving {
         assert_eq!(store::arrival(&to.db, two).unwrap(), Destination::Absent);
         // The backup is from before it left.
         assert_eq!(
-            store::hand_over(&from.db, &[leave.note.clone()]).unwrap(),
+            store::hand_over(&from.db, std::slice::from_ref(&leave.note)).unwrap(),
             1
         );
         assert_eq!(
-            store::hand_over(&from.db, &[leave.note.clone()]).unwrap(),
+            store::hand_over(&from.db, std::slice::from_ref(&leave.note)).unwrap(),
             0
         );
         assert_eq!(code(store::confirm(&from.db, one)), Code::Closed);
