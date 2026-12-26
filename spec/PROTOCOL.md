@@ -1,0 +1,332 @@
+# Kybisis protocol, draft 1
+
+**Not frozen.** Any part can change, and nothing here is compatible with a later draft. The
+[plan](../docs/implementation-plan.md) explains the reasons. This document says what an
+implementation has to do.
+
+Each section is marked:
+
+- **Tested**: two implementations agree on fixtures.
+- **Modelled**: the simulator exercises the rules, but there is no wire format yet.
+- **Open**: not decided, or decided but not tried.
+
+"Must" states a requirement. `||` joins byte strings. `u32be` is an unsigned 32-bit integer, most
+significant byte first.
+
+1. [Vocabulary](#1-vocabulary)
+2. [Identifiers](#2-identifiers)
+3. [Encoding](#3-encoding)
+4. [Records and merging](#4-records-and-merging)
+5. [Keys and envelopes](#5-keys-and-envelopes)
+6. [Page digests](#6-page-digests)
+7. [Ordinary sync](#7-ordinary-sync)
+8. [Generation changes](#8-generation-changes)
+9. [Restoring the service](#9-restoring-the-service)
+10. [Storage allowance](#10-storage-allowance)
+11. [Errors](#11-errors)
+12. [Requests, connecting and recovery](#12-requests-connecting-and-recovery)
+13. [Compatibility](#13-compatibility)
+
+## 1. Vocabulary
+
+| Term | Meaning |
+|---|---|
+| Service | The server that stores vaults. It cannot read their content. |
+| Vault | One generation of one dataset. It has fixed keys and a fixed set of members. |
+| Successor | The vault that replaces another one, for example after a device is removed. |
+| Cell | One database of a service. The vault ID names it. |
+| Replica | One installation of an app, as an author of edits. |
+| Member, administrator | Members read and write content. Administrators also decide who is a member. |
+| Record | A value with named fields, identified by collection and ID. |
+| Change | One record and the state to merge into it. |
+| Batch | Changes submitted together under one operation ID. |
+| Log, tail | Accepted batches since the active snapshot. |
+| Cursor | A position in a vault's history. Clients treat it as opaque. |
+| Snapshot | A complete image of a vault through a cursor, split into pages. |
+| Pin | A promise to keep a snapshot, and the log after it, for a limited time. |
+| Restore ID | A value that changes when the service was restored from a backup. |
+
+## 2. Identifiers
+
+*Tested.*
+
+Replica, operation, vault and snapshot IDs are 16 bytes. Except for the cell in a vault ID, they are
+random and carry no meaning.
+
+```text
+vault_id = cell_u32be || random_12        cell <= 2^20 - 1
+```
+
+A replica ID must never be used again after its local state was restored or copied. The device takes
+a new one. Operations already issued keep their contents, stamps included.
+
+## 3. Encoding
+
+*Tested: [`fixtures/cbor.json`](fixtures/cbor.json).*
+
+All structured data is CBOR in the core deterministic form of RFC 8949, section 4.2.1, with these
+limits:
+
+- Allowed items: null, booleans, integers, floating-point numbers, byte strings, UTF-8 text, arrays,
+  and maps with text keys. Tags, `undefined`, other simple values and indefinite lengths are errors.
+- Integers are from −(2^53 − 1) through 2^53 − 1.
+- A number with an integral value is encoded as an integer, and negative zero as 0. An integral value
+  outside the range, an infinity or NaN cannot be encoded.
+- Other numbers use the shortest of binary16, binary32 and binary64 that keeps the exact value.
+- Text is not normalized. A lone surrogate cannot be encoded.
+- Map keys are unique and sorted by their encoded bytes, which puts shorter keys first.
+- Arrays and maps are nested at most 32 deep.
+
+A decoder must reject every other form, so that encoding a decoded value gives the same bytes back.
+Bytes after the item are an error.
+
+## 4. Records and merging
+
+*Tested: [`fixtures/merge.json`](fixtures/merge.json).*
+
+### State
+
+```text
+change    = [collection: text, id: text, state]
+state     = [vector, body]
+vector    = [[replica_id, counter], ...]      sorted by replica_id, unique, counter >= 1
+body      = null                              deleted
+          | {field: [ms, counter, replica_id, op], ...}      live
+op        = [0]                               clear the field
+          | [1, value]                        set the field
+```
+
+The *deletion vector* holds the highest deletion counter known from each replica. The *stamp* of a
+field is `(ms, counter, replica_id)`, compared in that order. Its counter is at most 2^32 − 1.
+
+A live body may be empty: a record can exist without fields. A full record, a partial update and a
+deletion marker all have this one form. Clearing a field is different from setting it to null.
+
+### Merge
+
+To merge states A and B:
+
+1. The new vector is the larger counter for each replica. A missing counter is 0.
+2. A side takes part only if its own vector equals the new vector.
+3. If no side that takes part is live, the record is deleted.
+4. Otherwise it is live. For each field, the write with the larger stamp wins. If the stamps are
+   equal, the larger encoded `op` wins, compared as unsigned bytes.
+
+The result does not depend on order, grouping or repetition.
+
+### Edits
+
+| Edit | Effect |
+|---|---|
+| Put | Writes the named fields under the current vector. Brings a deleted record back. Leaves other fields alone. |
+| Patch, clear | The same, but only for a live record |
+| Delete | Only for a live record. Raises the author's own counter by one and sends no fields. |
+| Recreate | Only for a deleted record. Writes fields under the current vector. |
+
+An edit that was made before the author knew of a deletion therefore loses to it, whatever its
+stamp says. A deletion never removes a field written after a recreation that it did not know of.
+
+### Clocks
+
+- Stamps come from a hybrid logical clock. A new stamp is larger than every stamp the replica has
+  used or accepted.
+- `now` is the device's wall clock plus the offset measured from a verified HTTPS response.
+- A wall clock before 2026-01-01 is wrong. Edits made then wait on the device.
+- An edit gets its final stamp just before it is first sent, which requires a verified offset. A
+  stamp that is already believable is kept. From then on it must never change.
+- A received write stamped more than `max_hlc_drift` after `now` is **held**: stored unchanged, not
+  shown and not used to advance the clock. It is applied when `now` reaches it. It must not be
+  rewritten. Deletion vectors have no time and always apply.
+
+Candidate for `max_hlc_drift`: five minutes. *Open.*
+
+## 5. Keys and envelopes
+
+*Tested: [`fixtures/crypto.json`](fixtures/crypto.json). Not independently reviewed.*
+
+Each vault has a new random 32-byte `admin_secret`. Members get `member_secret`.
+
+```text
+member_secret = HKDF-SHA256(admin_secret,  info = "ky1/member",      L = 32)
+admin_seed    = HKDF-SHA256(admin_secret,  info = "ky1/admin-sign",  L = 32)
+member_seed   = HKDF-SHA256(member_secret, info = "ky1/member-sign", L = 32)
+data_key      = HKDF-SHA256(member_secret, info = "ky1/data",        L = 32)
+```
+
+There is no salt. The seeds are Ed25519 private keys.
+
+```text
+envelope  = version_u8 || nonce_24 || ciphertext || tag_16        version = 1
+plaintext = codec_u8 || payload_length_u32be || payload || zero_padding
+```
+
+The cipher is XChaCha20-Poly1305 with `data_key`. The nonce is new and random for every encryption.
+A retry sends the same envelope again.
+
+**Codec.** 0 is no compression. 1 is reserved for raw DEFLATE and not implemented. Any other value
+is an error.
+
+**Padding.** With `n` the length of codec, length field and payload together:
+
+- up to 4096 bytes, round up to a multiple of 256;
+- above that, round up to a multiple of 2^(floor(log2(n − 1)) − 3), which adds at most one eighth;
+- never beyond the size budget. If `n` itself does not fit, the payload is too large.
+
+A receiver must reject a length that exceeds the plaintext, and padding that is not zero.
+
+**Associated data** is an encoded array, so that an envelope cannot be used in another place:
+
+| Kind | Array |
+|---|---|
+| Batch | `["ky1", "batch", vault_id, generation, operation_id]` |
+| Manifest | `["ky1", "manifest", vault_id, generation, snapshot_id]` |
+| Page | `["ky1", "page", vault_id, generation, snapshot_id, page_kind, page_number]` |
+| Roster | `["ky1", "roster", vault_id, generation, revision]` |
+
+`page_kind` is 0 for data and 1 for index.
+
+*Open:* the payload structure of batches, pages, manifests and rosters; the suite identifier; and
+the messages sealed for one recipient.
+
+## 6. Page digests
+
+*Tested: [`fixtures/crypto.json`](fixtures/crypto.json).*
+
+```text
+page_digest = SHA-256(stored envelope)
+pages_root  = SHA-256(for each data page from 0, then each index page from 0:
+                      page_kind_u8 || page_number_u64be || page_digest)
+```
+
+## 7. Ordinary sync
+
+*Modelled in [`sim/src/server.rs`](../sim/src/server.rs), with the client side in
+[`crates/core/src/sync.rs`](../crates/core/src/sync.rs).*
+
+A device keeps three things apart: what the service has confirmed through the cursor, held writes,
+and its outbox. The app sees the confirmed state with the outbox merged on top.
+
+1. An edit, its operation ID, the clock and the outbox entry are saved together before the app is
+   told that the edit was saved.
+2. A batch is submitted with the last cursor. If the service recognizes the cursor, it appends the
+   batch and returns a bounded run of changes after the cursor, with a receipt.
+3. A batch is repeated with the same operation ID and content until its fate is known. The service
+   compares only the content, never the cursor. The same ID with other content is an error.
+4. New state, cursor and outbox are saved together. The cursor moves to the last entry received, not
+   to the newest one that exists.
+5. An edit leaves the outbox only when the confirmed state contains it. A receipt is not enough.
+6. A cursor that is compacted, unknown or from another history gets `full_required` and changes
+   nothing.
+
+A cursor holds a sequence number and a random tag for the entry it names. The service must check
+both, so a position in a lost history is not mistaken for one in the current history.
+
+**Full copy.** The device pins the snapshot, stores its pages apart from the live state, then reads
+the log up to the head seen when that reading began. Only then does it switch over. Confirmed values
+it had that the copy lacks go back into the outbox. If the pin is lost, it discards the pages
+and starts again. Edits made meanwhile are kept.
+
+**Compaction.** A device publishes its confirmed state and held writes as a new snapshot, never its
+outbox. The service accepts it only if the previous snapshot is still active and the covered cursor
+is in the current history. It then drops the log through the oldest snapshot it still keeps, pinned
+ones included, and nothing after it.
+
+## 8. Generation changes
+
+*Modelled. Signatures, sealed grants and the wire format are open.*
+
+Removing a device creates a successor vault with new secrets.
+
+1. The administrator saves the decision: the source, the devices to remove, the successor's ID and
+   its secrets. These stay the same until the outcome is known. Another removal has to wait.
+2. For each attempt, the administrator reads the source to its head and prepares a snapshot, with a
+   new operation ID, snapshot ID and nonces.
+3. In one transaction the service checks that the source is open and its head unchanged, activates
+   the successor, closes the source and stores a signed note.
+4. A device that asks for the source gets the note. It verifies the note with the administrator key
+   it has pinned, and either finds a grant and moves on with its outbox, or stops and keeps its
+   local copy.
+
+A repeated attempt gets the original result. If the head moved, the administrator prepares again. The
+removal is complete when the administrator's device has received the result or the note. Until
+then the interface must call it pending.
+
+An unknown source is never replaced, except by the repair in the next section.
+
+## 9. Restoring the service
+
+*Modelled.*
+
+After a restore the service has a new restore ID and accepts no writes. **Every response carries the
+restore ID.** A device that sees it change forgets its cursor, its batch in progress and its partial
+download, and makes a full copy. Its own confirmed values are compared with that copy, and what is
+missing is sent again.
+
+An administrator then does one of these:
+
+- confirms that the restored vault is the latest generation; or
+- if the service has never heard of the latest generation, creates a successor from the
+  administrator's own copy and hands over the notes that led there.
+
+A member must never create an unknown vault. Edits that no surviving device has are lost.
+
+## 10. Storage allowance
+
+*The rules are tested in [`crates/core/src/quota.rs`](../crates/core/src/quota.rs). The simulator does not
+use them yet, and there is no wire format.*
+
+- An allowance is a positive number of MiB (1,048,576 bytes). There is no value for "unlimited".
+- A vault uses the server's default unless it has a setting of its own. A changed default applies at
+  once to every vault without one.
+- The active snapshot and the log after it are charged, with padding and overhead.
+- An append must fit exactly or fail as a whole. A compaction must fit or make the vault smaller.
+- Lowering an allowance never removes data. It only stops growth.
+- Byte counts in responses are decimal strings. `policy_revision` is `"<server>:<vault>"` and is only
+  compared for equality.
+
+## 11. Errors
+
+Names are stable once the protocol freezes. Clients act on the name, not on the text.
+
+| Status | Name | Client behaviour |
+|---|---|---|
+| 401 | `clock_skew` | Correct the offset from this response and retry once |
+| 401 | `bad_signature` | Stop and report |
+| 403 | `not_allowed` | Stop this action and read the membership again |
+| 404 | `unknown_vault` | Keep the local copy. Only an administrator may repair it. |
+| 404 | `snapshot_gone` | Discard the partial copy and start again |
+| 409 | `full_required` | Make a full copy, then send what is missing |
+| 409 | `conflict` | Read again and prepare again |
+| 409 | `compaction_required` | Compact before appending |
+| 409 | `operation_reused` | A client error. Never retry. |
+| 410 | `closed` | Verify the note, then follow it or stop |
+| 413 | `too_large` | Split the request. A single record that is too large is reported to the app. |
+| 423 | `read_only` | Keep edits and retry later |
+| 429, 503 | `busy` | Wait as told, then back off with jitter, at most five minutes |
+| 507 | `vault_quota` | Keep edits. Offer to compact, or ask the operator for space. |
+| 507 | `staging_capacity`, `host_disk_full` | Keep edits and retry later |
+
+The plan calls the full-copy case `cursor_compacted` on append and `full_required` on read. This
+draft uses one name, because the client does the same thing.
+
+## 12. Requests, connecting and recovery
+
+*Open. There is no code for any of this, and nobody should write any from this section.*
+
+| Part | Direction in the plan | Missing |
+|---|---|---|
+| Signed requests | RFC 9421 with RFC 9530 digests | Exact profile, replay window, fixtures |
+| QR connection | Ephemeral key fingerprint in the URL fragment | The complete channel, reviewed |
+| Digit connection | SPAKE2 from RFC 9382, five secret digits | Test vectors and a library, see the [plan review](../docs/plan-review.md) |
+| Approval | Matching value on both screens, confirmed on both | Derivation of the value, transcript |
+| Sealed grants and notes | HPKE from RFC 9180 | Message formats, sender authentication |
+| Recovery sheet | 160 bits in 32 characters | Alphabet, checksum, bit order |
+
+## 13. Compatibility
+
+- Until the freeze, each draft may break the one before it. Fixtures change with it.
+- After the freeze, bytes covered by fixtures do not change. A different format gets a new version
+  number, and the old fixtures stay.
+- An unknown envelope version, codec or field operation is an error. The device keeps its data and
+  asks for an update. It must not skip the change and move its cursor past it.
+- Unknown fields and collections of an app are kept and passed on unchanged.
