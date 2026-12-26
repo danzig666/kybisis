@@ -6,6 +6,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use kybisis_core::cbor::{self, Value};
+use kybisis_core::control::{Note, Replace, StoredRoster, Successor, Transition, encode_notes};
+use kybisis_core::delivery::{Access, DeliveryKey};
 use kybisis_core::envelope::{Context, Kind, OVERHEAD, padded_len, seal};
 use kybisis_core::hlc::Stamp;
 use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
@@ -13,6 +15,7 @@ use kybisis_core::keys::AdminSecret;
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
 use kybisis_core::quota::MIB;
 use kybisis_core::record::{DeletionVector, FieldOp, FieldWrite, RecordState};
+use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::{Params, Role, Target, content_digest, sign_request};
 use kybisis_core::sync::Cursor;
 use kybisis_core::wire::{
@@ -491,6 +494,7 @@ fn http_fixtures() -> Json {
                 cursor: cursor(0),
                 snapshot,
                 manifest: vec![3; 40],
+                roster: vec![5; 100],
                 authorization: Some([4; 16]),
             }
             .encode(),
@@ -520,6 +524,7 @@ fn http_fixtures() -> Json {
                 tail_count: 10,
                 tail_bytes: 400,
                 snapshot_bytes: MIB,
+                roster_rev: 1,
             }
             .encode(),
         ),
@@ -612,6 +617,113 @@ fn http_fixtures() -> Json {
     json!({ "requests": requests, "messages": messages, "errors": errors })
 }
 
+/// A replacement of a vault from both sides: what the administrator signs, and what a remaining
+/// device reads.
+fn control_fixtures() -> Json {
+    let old = AdminSecret::new(std::array::from_fn(|i| i as u8));
+    let new = AdminSecret::new([0x44; 32]);
+    let source = VaultId::new(5, [0xab; 12]).expect("a valid cell");
+    let successor = VaultId::new(5, [0xcd; 12]).expect("a valid cell");
+    let generation = 1;
+    let devices = [("Laptop", [0x31; 32], true), ("Tévé 📺", [0x32; 32], false)];
+    let mut grants = BTreeMap::new();
+    let mut described = Vec::new();
+    let mut roster = Roster {
+        revision: 8,
+        devices: Vec::new(),
+    };
+    for (n, (name, secret, is_admin)) in devices.into_iter().enumerate() {
+        let key = DeliveryKey::new(secret);
+        let access = Access {
+            secret: if is_admin {
+                *new.expose()
+            } else {
+                *new.member_secret().expose()
+            },
+            is_admin,
+        };
+        let random = [0x60 + n as u8; 32];
+        let sealed = access
+            .seal(source, successor, generation, &key.public(), random)
+            .expect("a usable key");
+        described.push(json!({
+            "name": name,
+            "delivery_secret": hex(secret),
+            "delivery_pub": hex(key.public()),
+            "is_admin": is_admin,
+            "random": hex(random),
+            "secret": hex(access.secret),
+            "grant": hex(&sealed),
+        }));
+        grants.insert(key.public(), sealed);
+        roster.devices.push(Device {
+            key: key.public(),
+            name: name.to_owned(),
+            is_admin,
+        });
+    }
+    let public = |key: kybisis_core::sign::SigningKey| key.verifying_key().to_bytes();
+    let transition = Transition {
+        source,
+        successor,
+        generation,
+        op_id: OpId([0x0f; 16]),
+        admin_pub: public(new.signing_key()),
+        member_pub: public(new.member_secret().signing_key()),
+        grants,
+    };
+    let note = Note::new(&old.signing_key(), &transition).expect("encodable");
+    let create = Create {
+        admin_pub: transition.admin_pub,
+        member_pub: transition.member_pub,
+        cursor: Cursor([0xc0; 16]),
+        snapshot: SnapshotId([0x5a; 16]),
+        manifest: vec![3; 40],
+        roster: Vec::new(),
+        authorization: None,
+    };
+    let proven = Successor::new(source, successor, create, &new.signing_key()).expect("encodable");
+    let nonce = [0x77; 24];
+    let data_key = new.member_secret().data_key();
+    let sealed_roster = roster
+        .seal(successor, generation, &data_key, &new.signing_key(), nonce)
+        .expect("a small list");
+    let replace = Replace {
+        head: Some(Cursor([0xc1; 16])),
+        roster_rev: 7,
+        roster: sealed_roster.clone(),
+        snapshot: SnapshotId([0x5a; 16]),
+        note: note.clone(),
+    };
+    json!({
+        "source": hex(source.0),
+        "successor": hex(successor.0),
+        "generation": generation,
+        "op_id": hex([0x0f; 16]),
+        "source_admin_secret": hex(old.expose()),
+        "successor_admin_secret": hex(new.expose()),
+        "devices": described,
+        "transition": hex(&note.body),
+        "transition_signature": hex(note.signature),
+        "notes": hex(encode_notes(std::slice::from_ref(&note)).expect("encodable")),
+        "successor_request": hex(proven.encode().expect("encodable")),
+        "roster": {
+            "revision": roster.revision,
+            "nonce": hex(nonce),
+            "sealed": hex(&sealed_roster),
+            "stored": hex(StoredRoster {
+                revision: roster.revision,
+                roster: sealed_roster,
+            }.encode().expect("encodable")),
+        },
+        "replace_request": hex(replace.encode().expect("encodable")),
+        "closed_failure": hex(Failure {
+            note: Some(Box::new((note.body, note.signature))),
+            ..Code::Closed.into()
+        }.encode()),
+    })
+}
+
 fn main() -> ExitCode {
     let check = std::env::args().any(|a| a == "--check");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/fixtures");
@@ -621,6 +733,7 @@ fn main() -> ExitCode {
         ("merge.json", merge_fixtures()),
         ("crypto.json", crypto_fixtures()),
         ("http.json", http_fixtures()),
+        ("control.json", control_fixtures()),
     ] {
         let path = dir.join(name);
         let text = serde_json::to_string_pretty(&content).expect("valid JSON") + "\n";
