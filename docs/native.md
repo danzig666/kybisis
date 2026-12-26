@@ -137,13 +137,22 @@ In C these are `kyb_points`, `kyb_differences` and `kyb_restore`.
 Reading, editing and every step of connecting return at once, also while the library waits for an answer
 from the server. An edit waits for the disk.
 
-`sync`, `remove_device`, `new_recovery_sheet`, `remove_recovery_sheet`, `confirm_restored` and `usage`
-wait for the network. Call them from a thread that does not draw. `disconnect` may wait for a request that is on its way.
+`sync`, `remove_device`, `new_recovery_sheet`, `remove_recovery_sheet`, `confirm_restored`, `usage` and
+`move_to` with its companions wait for the network. Call them from a thread that does not draw. `disconnect` may wait for a request that is on its way.
 Closing the app does not wait for the network, and ends these calls. In C, a program whose other
 threads may be in such a call uses `kyb_close`, waits for the threads, and then `kyb_app_free`.
 
 Call `set_visible(false)` when the app goes to the background, and `true` when it is back. No request
 then stays open to wait for news.
+
+## Moving to another server
+
+`move_to` takes a setup link of another server and brings the vault there. The other devices follow by
+themselves, and their state is `Moving` as long as changes have to wait. If it fails half-way, the device that
+began goes on by itself when the vault takes no more changes, or with `resume_move`. `cancel_move` gives it up.
+Offer a new recovery sheet afterwards: the old one leads to the old server. In C these are `kyb_move_to`,
+`kyb_resume_move` and `kyb_cancel_move`. What it means for users is in [Running a
+server](server.md#moving-to-another-server).
 
 ## The app's own network stack
 

@@ -833,7 +833,8 @@ An app shows these numbers first. A file from another `app` is refused.
 ## 17. Moving to another service
 
 *The rules are modelled: [`sim/src/moving.rs`](../sim/src/moving.rs) goes through every order of events. The
-messages have fixtures in [`control.json`](fixtures/control.json). Neither service nor client does it yet.*
+messages have fixtures in [`control.json`](fixtures/control.json). The service, the
+Rust client and, for following, the TypeScript client do it.*
 
 A vault can move to another service, and its devices follow without being connected again. The two services
 do not know each other and do not talk to each other. An administrator's device asks both and does one step

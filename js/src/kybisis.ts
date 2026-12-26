@@ -59,6 +59,8 @@ export type State =
   | "full"
   /** The service was restored from a backup, or lost the vault. An administrator has to confirm. */
   | "restored"
+  /** The vault is moving to another service. Edits stay here until it has arrived. */
+  | "moving"
   | "removed"
   /** The device cannot store anything more. */
   | "storage"
@@ -75,6 +77,11 @@ export interface Status {
   syncedMs: number | undefined;
   /** Parts of the first copy that have arrived. */
   progress: { done: number; of: number } | undefined;
+  /**
+   * The address of a service that the vault has moved to and that this device has not reached yet. A page
+   * may have to be allowed there, and an extension or userscript needs the user's permission for it.
+   */
+  movedTo: string | undefined;
   error: Error | undefined;
 }
 
@@ -585,6 +592,7 @@ export class Kybisis {
       isAdmin: isConnected && device!.place.isAdmin,
       syncedMs: isConnected ? syncedMs : undefined,
       progress: pages && { done: pages.filter((p) => p !== undefined).length, of: pages.length },
+      movedTo: isConnected && device!.extras.has("moved") ? device!.identity.origin : undefined,
       error: result instanceof Error ? result : undefined,
     };
   }
