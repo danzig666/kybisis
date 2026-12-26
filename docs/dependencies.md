@@ -11,6 +11,7 @@ independent review yet.
 | SHA-256, HKDF | `sha2` 0.11, `hkdf` 0.13 | `@noble/hashes` 2.5 |
 | XChaCha20-Poly1305 | `chacha20poly1305` 0.11 | `@noble/ciphers` 2.5 |
 | Ed25519 | `ed25519-dalek` 3 | `@noble/curves` 2.5 |
+| HPKE | `hpke` 0.15 | Own code from the parts above |
 | Clearing secrets from memory | `zeroize` 1 | Not possible in JavaScript |
 | Tests and tools only | `serde_json`, `getrandom` | `typescript`, `esbuild` |
 
@@ -19,6 +20,11 @@ but one. General libraries accept more. Both codecs are small and checked agains
 
 The core needs no random generator, clock, network or async runtime. A build without the `content`
 feature has no content encryption at all. The server uses that build, and CI checks its dependencies.
+
+HPKE seals a new vault's secret for each remaining device. Both sides reproduce the example in RFC
+9180, appendix A.2.1. The Rust crate shares every primitive with the core and takes its randomness from
+the host. The JavaScript libraries that were looked at rely on WebCrypto, which is missing on pages
+without HTTPS and in old engines. The one mode that is needed is about 60 lines over `@noble`.
 
 ### Server and native client
 
@@ -47,10 +53,6 @@ RFC 9382 has no test vectors for the edwards25519 suite that the plan selects, o
 
 A JavaScript implementation that can talk to either has not been selected. The options are in the
 [plan review](plan-review.md#1-there-are-no-official-test-vectors-for-spake2-on-edwards25519).
-
-### HPKE for sealed messages (0.3)
-
-RFC 9180 has vectors for the suite the plan needs. No library has been evaluated yet.
 
 ### Raw DEFLATE
 

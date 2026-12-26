@@ -83,8 +83,26 @@ ID. *Built:* a device stores the sealed batch before it sends it.
 ### 14. A restored vault needs a call to release it
 
 Section 9 holds writes after a restore until an administrator confirms, but names no endpoint.
-*Built:* `POST /confirm`, signed by the administrator. The repair for a vault the service has never
-heard of is still missing. It needs generation changes, which come with 0.3.
+*Built:* `POST /confirm`, signed by the administrator.
+
+### 17. How a service learns what it forgot
+
+The plan lets an administrator repair a vault that is newer than the backup, and names no call for it.
+*Built:* `POST /v1/transitions` takes the signed notes that led to the lost vault. They prove
+themselves, starting from a key the service still knows. The service also keeps them beside its database
+and applies them during a restore, so a removed device stays removed even if no administrator is around.
+That closes most of the window in point 9, unless those files are lost as well.
+
+### 18. A successor is signed for twice, but only once in the headers
+
+The plan wants the request that prepares a successor signed by both administrator keys. Two signatures
+in the headers would need a second signature profile. *Built:* the old key signs the request as usual,
+and the new key signs a proof inside the body, which names both vaults and the content.
+
+### 19. The members share one signing key
+
+The service cannot tell members apart, and neither can other members. The device list is therefore
+signed by the administrator, and a member cannot leave it or rename itself without one.
 
 ### 15. Smaller differences from the plan's HTTP interface
 
@@ -93,7 +111,7 @@ heard of is still missing. It needs generation changes, which come with 0.3.
 - An upload is addressed by the ID of the snapshot it becomes, not by a second one.
 - A pin is a time on the snapshot, not a row for each device. The service does not learn who reads.
 - `decoded_page_kib` is not a setting. The service cannot decode pages.
-- Tables for membership, recovery and transitions wait for the milestones that use them.
+- The table for recovery waits for the milestone that uses it.
 
 ### 16. Operator commands use a loopback port
 

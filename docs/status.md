@@ -12,7 +12,7 @@ as done only if something in this repository, or a result recorded here, shows i
 | Feasibility on target hardware | Partly. See the measurements below. |
 | Real target hardware completes a protected round trip | Partly. The native client did it on an LG C3 with webOS 10, which is newer than the plan's targets. **Open** for those, and for the web client on any TV. |
 | Protocol draft | Done: [`spec/PROTOCOL.md`](../spec/PROTOCOL.md). It lists what is undecided. |
-| Dependency selection | Done for what is built. SPAKE2 and HPKE are **open**: [`dependencies.md`](dependencies.md) |
+| Dependency selection | Done for what is built. SPAKE2 is **open**: [`dependencies.md`](dependencies.md) |
 | Independent design review | **Open.** Needs a reviewer. The findings so far are the implementer's own: [`plan-review.md`](plan-review.md) |
 
 ## 0.1
@@ -73,6 +73,21 @@ repeat and alter requests, and restore a backup.
 space), many vaults or devices at once, certificate renewal, Cloudflare Tunnel, and any Linux other
 than Ubuntu 24.04. **Not built:** limits per address or per vault, compression, removing a vault, a
 container image and the Home Assistant app.
+
+## 0.3
+
+| Asked for | State |
+|---|---|
+| Removal | Done: the administrator's program, the service and the notes between them. The [formats](../spec/PROTOCOL.md#8-generation-changes) have fixtures, checked in Rust and TypeScript. |
+| Repair of a vault the service has lost | Done |
+| Device panel | The list and the operations are there, as `kybisis-client devices` and `remove`. **Open:** a panel. It comes with the first app. |
+| Connecting by QR code | **Open** |
+| Connecting by digits | **Open.** Needs a decision about [SPAKE2](plan-review.md#1-there-are-no-official-test-vectors-for-spake2-on-edwards25519) first. |
+| Recovery sheet, portable export | **Open** |
+| Two computers and an offline third device pass the lifecycle, `create = "closed"` and restore tests | Done as far as removal goes, with separate programs' state on one computer: [`devices.rs`](../crates/server/tests/devices.rs). **Open:** on separate computers, and with devices that connect without a file. |
+
+Random schedules with removals and restores run against the model and SQLite and must give the same
+answers, also for the notes and repairs.
 
 ## Measurements
 
