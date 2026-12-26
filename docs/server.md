@@ -104,7 +104,7 @@ an administrator as after `kybisis restore`.
 | Command | |
 |---|---|
 | `sudo kybisis link` | A link that creates one vault. It works once, for 15 minutes. |
-| `sudo kybisis status` | Certificate, number of vaults, disk space, last backup |
+| `sudo kybisis status` | Certificate, number of vaults, disk space, longest queue of writes, last backup |
 | `sudo kybisis quota show` | What each vault uses |
 | `sudo kybisis quota set --vault=ID --mib 64` | A larger or smaller allowance for one vault |
 | `sudo kybisis quota clear --vault=ID` | Back to the default |
@@ -112,7 +112,10 @@ an administrator as after `kybisis restore`.
 | `sudo kybisis reload` | Apply it without a restart |
 
 Allowances apply at once, also to connected devices. A vault above its allowance keeps everything and
-can be read, but cannot grow.
+can be read, but cannot grow. Deleting something makes room, on any device while there is space for the deletion
+itself, which needs a few hundred bytes. If there is not even that, or the allowance was lowered below what the vault
+holds, deletions only take effect from an administrator's device. It puts a smaller copy in the vault's place, and the
+other devices follow by themselves.
 
 ## Configuration
 
@@ -131,7 +134,7 @@ are errors.
 | `log_requests` | `false` | Kind, status and duration of each request. Never which vault. |
 | `[tls] mode` | | `"acme"`, `"files"` or `"off"` |
 | `[tls] agree_tos`, `contact`, `directory`, `directory_ca` | | For `acme`. The default directory is Let's Encrypt. |
-| `[tls] certificate`, `key` | | For `files`, in PEM. `reload` reads them again. |
+| `[tls] certificate`, `key` | | For `files`, in PEM, relative to the configuration file. `reload` reads them again. |
 | `[tls] behind_proxy` | `false` | For `off`, when `origin` is `https` |
 | `[storage] default_vault_mib` | `1` | For every vault without an allowance of its own |
 | `[storage] fragment_kib`, `snapshot_page_kib` | `256` | Largest encrypted batch and page |

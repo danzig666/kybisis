@@ -169,6 +169,16 @@ impl Config {
         // Relative to the file, wherever the command was started.
         let dir = path.parent().unwrap_or(Path::new(""));
         config.data_dir = dir.join(&config.data_dir);
+        match &mut config.tls {
+            Tls::Files { certificate, key } => {
+                *certificate = dir.join(&*certificate);
+                *key = dir.join(&*key);
+            }
+            Tls::Acme { directory_ca, .. } => {
+                *directory_ca = directory_ca.take().map(|ca| dir.join(ca));
+            }
+            Tls::Off { .. } => {}
+        }
         Ok(config)
     }
 
@@ -338,6 +348,24 @@ mod tests {
             let error = Config::parse(&text).unwrap_err();
             assert!(error.contains(why), "{to}: {error}");
         }
+    }
+
+    #[test]
+    fn paths_are_relative_to_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("kybisis.toml");
+        let text = GOOD
+            .replace("/var/lib/kybisis", "data")
+            .replace("\"acme\"", "\"files\"")
+            .replace(
+                "agree_tos = true",
+                "certificate = \"c.pem\"\nkey = \"k.pem\"",
+            );
+        std::fs::write(&file, text).unwrap();
+        let config = Config::load(&file).unwrap();
+        assert_eq!(config.data_dir, dir.path().join("data"));
+        let (certificate, key) = (dir.path().join("c.pem"), dir.path().join("k.pem"));
+        assert_eq!(config.tls, Tls::Files { certificate, key });
     }
 
     #[test]

@@ -444,6 +444,10 @@ impl Service {
             ("database", mebibytes(size(""))),
             ("write-ahead log", mebibytes(size("-wal"))),
             (
+                "longest queue of writes",
+                self.app.writer.longest_queue().to_string(),
+            ),
+            (
                 "free on disk",
                 fs4::available_space(&config.data_dir).map_or("unknown".to_owned(), mebibytes),
             ),

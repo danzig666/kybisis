@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
@@ -98,7 +99,15 @@ pub type Notify = Box<dyn Fn(Changed) + Send>;
 
 pub struct Writer {
     jobs: Mutex<Option<SyncSender<Job>>>,
+    waiting: Arc<Waiting>,
     thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+/// Jobs that the thread has not begun.
+#[derive(Debug, Default)]
+struct Waiting {
+    now: AtomicUsize,
+    most: AtomicUsize,
 }
 
 impl fmt::Debug for Writer {
@@ -110,6 +119,7 @@ impl fmt::Debug for Writer {
 impl Writer {
     pub fn start(db: Connection, shared: Shared, free: FreeSpace, notify: Notify) -> Writer {
         let (sender, receiver) = sync_channel(QUEUE);
+        let waiting = Arc::new(Waiting::default());
         let thread = std::thread::Builder::new()
             .name("writer".to_owned())
             .spawn(move || {
@@ -121,6 +131,7 @@ impl Writer {
             .expect("a thread can start");
         Writer {
             jobs: Mutex::new(Some(sender)),
+            waiting,
             thread: Mutex::new(Some(thread)),
         }
     }
@@ -131,7 +142,9 @@ impl Writer {
         job: impl FnOnce(&mut Cell<'_>) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, StoreError> {
         let (sender, receiver) = oneshot::channel();
+        let waiting = self.waiting.clone();
         let job: Job = Box::new(move |cell| {
+            waiting.now.fetch_sub(1, Ordering::Relaxed);
             let result = job(cell);
             let ok = result.is_ok();
             let finish: Finish = Box::new(move |failed| {
@@ -144,11 +157,26 @@ impl Writer {
             (ok, finish)
         });
         let queue = self.jobs.lock().expect("nobody panics holding it").clone();
-        match queue.ok_or(Code::Busy)?.try_send(job) {
-            Ok(()) => receiver.await.unwrap_or(Err(Code::Internal.into())),
-            Err(TrySendError::Full(_)) => Err(Code::Busy.into()),
-            Err(TrySendError::Disconnected(_)) => Err(Code::Internal.into()),
+        let queue = queue.ok_or(Code::Busy)?;
+        let before = self.waiting.now.fetch_add(1, Ordering::Relaxed);
+        match queue.try_send(job) {
+            Ok(()) => {
+                self.waiting.most.fetch_max(before + 1, Ordering::Relaxed);
+                receiver.await.unwrap_or(Err(Code::Internal.into()))
+            }
+            Err(error) => {
+                self.waiting.now.fetch_sub(1, Ordering::Relaxed);
+                Err(match error {
+                    TrySendError::Full(_) => Code::Busy.into(),
+                    TrySendError::Disconnected(_) => Code::Internal.into(),
+                })
+            }
         }
+    }
+
+    /// The most writes that have waited for their turn at once.
+    pub fn longest_queue(&self) -> usize {
+        self.waiting.most.load(Ordering::Relaxed)
     }
 
     /// Finishes what is queued, accepts nothing more and closes the database.
