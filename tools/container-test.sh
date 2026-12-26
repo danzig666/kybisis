@@ -82,7 +82,7 @@ END
 }
 home() {
   docker rm -f kybisis-home > /dev/null 2>&1 || true
-  docker run --detach --name kybisis-home --network kybisis-test --volume "$data:/data" \
+  docker run --detach --name kybisis-home --network kybisis-test --ip 172.30.33.5 --volume "$data:/data" \
     --publish 127.0.0.1:18787:8787 kybisis-home:test > /dev/null
 }
 page() { # <address of the visitor> <path> [data]

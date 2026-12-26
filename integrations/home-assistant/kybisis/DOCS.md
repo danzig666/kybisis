@@ -23,7 +23,13 @@ Home Assistant's backups have everything. The app stops for a moment while they 
 every vault can be read but not changed, until one of its administrators confirms it: the backup can be older than
 what the devices have. The devices then send again what it lacks.
 
-The app also makes daily copies of its own, in case a backup is damaged.
+**A device that you removed after the backup was made** can read what the backup contains again, until an
+administrator confirms. It cannot change anything. Confirm soon, and remove it once more. On a server without Home
+Assistant this does not happen, because what it knows about removed devices survives a restore. Home Assistant
+deletes everything the app has before it puts back a backup.
+
+The app also makes daily copies of its own. They are in the same place, so they only help if the database is
+damaged. They do not replace backups on another machine.
 
 If you put back an image of the whole machine, the app cannot know that. Restore this app from a backup of Home
 Assistant afterwards.

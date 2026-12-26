@@ -122,7 +122,7 @@ answers, also for the notes and repairs.
 | Asked for | State |
 |---|---|
 | Container image | [Done](server.md#in-a-container), without rights and with a read-only system. CI uses it on x86-64 and ARM. **Open:** publishing it. |
-| Home Assistant app | [Done](server.md#in-home-assistant), as far as it can be tested without Home Assistant. CI runs it in Docker with the network, settings and data directory that Home Assistant would give it, makes a backup the same way, goes back to it, and the vault waits for its administrator. **Open:** Home Assistant itself, a proxy or tunnel in it, and an app store entry. |
+| Home Assistant app | [Done](server.md#in-home-assistant), as far as it can be tested without Home Assistant. CI runs it in Docker with the network, settings and data directory that Home Assistant would give it, makes a backup the same way, goes back to it, and the vault waits for its administrator. **Open:** Home Assistant itself, a proxy or tunnel in it, and an app store entry. A restore there also deletes the app's own daily copies and what it knows about removed devices, so a device removed after the backup can read the backup's content until an administrator confirms. |
 
 ## Measurements
 
