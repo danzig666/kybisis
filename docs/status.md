@@ -142,6 +142,17 @@ answers, also for the notes and repairs.
 | Compatibility suite | [Which test shows what](tests.md), for every situation in the plan, with what is open. CI checks that the tests exist. |
 | Operational runbooks | Done: [what to do when something is wrong](server.md#when-something-is-wrong). |
 
+## 1.0
+
+Not reached. What is missing needs people, not only code.
+
+| Asked for | State |
+|---|---|
+| Signed builds | [A workflow](../.github/workflows/release.yml) for the server, the command line and the web files, started by hand. It builds everything twice, compares, and signs the checksums. It publishes nothing. **Open:** its first run, a list of the parts in each file (SBOM), and builds for Android and desktop. |
+| Stable protocol | **Open.** It waits for the independent review, and for a rule for old deletion markers. |
+| Published limits | [Measured load](load.md) and [the server's limits](server.md#how-much-it-can-take). |
+| Release gates | **Open:** a real television, phone and camera, a certificate from Let's Encrypt with public DNS, a real Home Assistant, and people who try it without help. |
+
 ## Measurements
 
 Native probe (`tools/probe`), run from the command line on an LG C3 TV with webOS 10.2.2:
