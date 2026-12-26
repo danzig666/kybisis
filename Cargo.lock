@@ -1531,6 +1531,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "kybisis-load"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "clap",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "kybisis-core",
+ "kybisis-server",
+ "rcgen",
+ "rusqlite",
+ "sha2",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "kybisis-probe"
 version = "0.1.0"
 dependencies = [

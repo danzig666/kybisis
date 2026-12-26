@@ -51,6 +51,9 @@ pub enum Outcome {
     Removed,
 }
 
+/// Allowance revision and snapshot.
+pub(crate) type FullUnder = (Option<String>, Option<SnapshotId>);
+
 #[derive(Debug)]
 pub struct Session {
     pub(crate) data: Held,
@@ -73,7 +76,10 @@ pub struct Session {
     tail: (u64, u64, u64),
     /// Allowance revision and snapshot when the vault was found full. A change of either is a
     /// reason to try again.
-    pub(crate) full_under: Option<(Option<String>, Option<SnapshotId>)>,
+    pub(crate) full_under: Option<FullUnder>,
+    /// The last situation in which this administrator tried to make room: `full_under`, and the
+    /// size it would have led to.
+    pub(crate) tried_room: Option<(Option<FullUnder>, usize)>,
     /// Interruptions that the caller had taken into account when it asked this session to wait.
     woken: Option<u64>,
 }
@@ -332,6 +338,7 @@ impl Session {
             pinned: None,
             tail: (0, 0, 0),
             full_under: None,
+            tried_room: None,
             woken: None,
         }
     }
@@ -493,6 +500,9 @@ impl Session {
     fn exchange(&mut self, wait_s: u64) -> Result<Outcome, Error> {
         self.finish_creation()?;
         let mut outcome = self.converge(wait_s)?;
+        if outcome == Outcome::Full && self.make_room()? {
+            outcome = self.converge(0)?;
+        }
         while !matches!(outcome, Outcome::Removed | Outcome::Unknown)
             && self.roster_rev > self.roster.revision
         {
@@ -521,6 +531,7 @@ impl Session {
             if !matches!(request, Request::Read { .. }) {
                 wait_s = 0;
             }
+            let makes_room = self.data.client.can_make_room();
             let caught_up = self.perform(&request, std::mem::take(&mut wait_s))?;
             if self.data.client.status() == Status::NeedsAdmin {
                 return Ok(Outcome::Unknown);
@@ -534,10 +545,16 @@ impl Session {
                     continue;
                 }
             }
+            if makes_room && !self.data.client.needs_successor() {
+                // What was deleted takes up space until the next snapshot.
+                compacted = false;
+            }
             // Someone has to make room. The log may hold much that newer writes replaced.
             let (entries, bytes, snapshot) = self.tail;
             let stuck = self.data.client.compaction_required()
-                || (self.data.client.is_out_of_space() && entries > 0);
+                || (self.data.client.is_out_of_space()
+                    && !self.data.client.can_make_room()
+                    && entries > 0);
             if !caught_up && !stuck {
                 continue;
             }
@@ -642,7 +659,8 @@ impl Session {
         let blocked = self.data.client.is_read_only()
             || self.data.client.is_out_of_space()
             || self.data.client.compaction_required();
-        let sent = blocked || !self.data.client.replica.has_unsent();
+        let sent = !self.data.client.can_make_room()
+            && (blocked || !self.data.client.replica.has_unsent());
         // An answer from a restored service makes the client forget its position and start again.
         let settled = self.data.client.cursor().is_some() && !self.data.client.is_downloading();
         Ok(at_head && sent && settled)

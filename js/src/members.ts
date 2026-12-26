@@ -21,6 +21,7 @@ import { toText } from "./http.ts";
 import { cellOf, deviceKey, firstCursor, Place, vaultId } from "./place.ts";
 import { codeText, openEntry, readCode, sheetOf, type RecoveryCode, type Sheet } from "./recovery.ts";
 import { checked, damaged, invalid, isRefusal, refusal, Service, SyncError, type Host } from "./service.ts";
+import { sizeOf, type View } from "./replica.ts";
 import { enter, keepMembers, Session, type Outcome } from "./session.ts";
 import { MemoryStore } from "./store.ts";
 import { PAGE, paginate } from "./sync.ts";
@@ -128,6 +129,29 @@ export function confirm(session: Session): Promise<Outcome> {
 }
 
 /**
+ * Makes room in a vault so full that not even a deletion fits: puts a successor in its place that is
+ * made without what this administrator has deleted. Gives whether anything changed.
+ */
+export async function makeRoom(session: Session): Promise<boolean> {
+  const { client, place } = session.device;
+  if (!place.isAdmin || !client.needsSuccessor) return false;
+  const size = (view: View) => view.changes().reduce((sum, change) => sum + sizeOf(change), 0);
+  const after = size(client.replica.confirmedAfterDeletions());
+  // One attempt for each situation, because it sends the whole content.
+  const now = `${session.fullUnder} ${after}`;
+  if (after >= size(client.replica.state.confirmed) || session.triedRoom === now) return false;
+  session.triedRoom = now;
+  try {
+    await replace(session, [], false);
+    return true;
+  } catch (error) {
+    // It would not have become smaller, or the service has no room to prepare it.
+    if (!isRefusal(error, "vault_quota", "staging_capacity", "host_disk_full")) throw error;
+    return !same(session.device.place.vault, place.vault);
+  }
+}
+
+/**
  * What this administrator decided about one generation, kept until that generation is replaced.
  *
  * The successor's identity and secrets belong to the decision and not to one attempt at it. An
@@ -194,7 +218,8 @@ async function attempt(session: Session, decision: Decision, head: Bytes | undef
   const { service, random } = session;
   const { place: own, identity, members, client } = session.device;
   // Taken together, before anything else can change them.
-  const { confirmed } = client.replica.state;
+  const { replica } = client;
+  const confirmed = client.needsSuccessor ? replica.confirmedAfterDeletions() : replica.state.confirmed;
   const content = confirmed.changes();
   const pages = paginate(confirmed, PAGE);
 

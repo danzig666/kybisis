@@ -10,6 +10,7 @@ import { pagesRoot } from "./envelope.ts";
 import { fromText, toText } from "./http.ts";
 import { compare, remember, visible, type HistoryChange, type HistoryEntry } from "./history.ts";
 import { Keeper } from "./keeper.ts";
+import { makeRoom } from "./members.ts";
 import { deviceKey, firstCursor, pageDigest, Place, vaultId, type Identity, type Members } from "./place.ts";
 import type { Replica } from "./replica.ts";
 import type { Time } from "./clock.ts";
@@ -102,7 +103,9 @@ export class Session {
    * Allowance revision and snapshot when the vault was found full. A change of either is a reason to
    * try again.
    */
-  private fullUnder: string | undefined;
+  fullUnder: string | undefined;
+  /** The last situation in which this administrator tried to make room. */
+  triedRoom: string | undefined;
   private chainAsked = false;
   private busy: Promise<unknown> = Promise.resolve();
   private waiting: AbortController | undefined;
@@ -319,6 +322,7 @@ export class Session {
   async exchange(waitS: number): Promise<Outcome> {
     await this.finishCreation();
     let outcome = await this.converge(waitS);
+    if (outcome === "full" && (await makeRoom(this))) outcome = await this.converge(0);
     while (outcome !== "removed" && outcome !== "unknown" && this.missesRoster()) {
       try {
         await this.fetchRoster();
@@ -397,6 +401,7 @@ export class Session {
     for (;;) {
       const question = await this.ask();
       if (!question) return "removed";
+      const makesRoom = this.device.client.canMakeRoom;
       let caughtUp = false;
       try {
         caughtUp = await this.perform(question, question.request.do === "read" ? waitS : 0);
@@ -415,9 +420,11 @@ export class Session {
           continue;
         }
       }
+      // What was deleted takes up space until the next snapshot.
+      if (makesRoom && !client.needsSuccessor) compacted = false;
       // Someone has to make room. The log may hold much that newer writes replaced.
       const { entries, bytes, snapshot } = this.tail;
-      const stuck = client.compactionRequired || (client.isOutOfSpace && entries > 0);
+      const stuck = client.compactionRequired || (client.isOutOfSpace && !client.canMakeRoom && entries > 0);
       if (!caughtUp && !stuck) continue;
       const large =
         bytes >= Math.max(TAIL_BYTES, snapshot / 4) || (entries >= TAIL_ENTRIES && bytes >= snapshot / 16);
@@ -518,7 +525,7 @@ export class Session {
       const blocked = client.isReadOnly || client.isOutOfSpace || client.compactionRequired;
       // An answer from a restored service makes the client forget its position and start again.
       const settled = client.cursor !== undefined && client.download === undefined;
-      const caughtUp = atHead && settled && (blocked || !client.replica.hasUnsent());
+      const caughtUp = atHead && settled && !client.canMakeRoom && (blocked || !client.replica.hasUnsent());
       // Only together with something else that is stored.
       if (caughtUp && !blocked && device.epoch !== question.epoch) device.extras.set("synced", encode(this.host.now()));
       return caughtUp;

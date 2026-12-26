@@ -427,6 +427,9 @@ impl World {
         let asked = request.as_ref().map(request_value);
         self.seen
             .insert(format!("{name} {}", asked.as_ref().map_or("-", |a| a.0)));
+        if self.clients[r].is_out_of_space() && matches!(request, Some(Request::Append { .. })) {
+            self.seen.insert("deletions in a full vault".to_owned());
+        }
         self.flights[r] = request.map(|request| Flight {
             request,
             response: None,

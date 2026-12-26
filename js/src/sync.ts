@@ -147,6 +147,8 @@ export class Client {
   private paused = false;
   private crowded = false;
   private full = false;
+  /** Not even a deletion fits. */
+  private stuffed = false;
   private state: Status = "connected";
 
   constructor(replica: Replica, vault: Bytes) {
@@ -193,6 +195,20 @@ export class Client {
   /** Tries appending again, because the policy changed or someone made room. */
   retrySpace(): void {
     this.full = false;
+    this.stuffed = false;
+  }
+
+  /** There is no space, but deletions wait that may still fit. They come first then. */
+  get canMakeRoom(): boolean {
+    return this.full && !this.stuffed && this.replica.hasUnsentDeletions();
+  }
+
+  /**
+   * Not even deletions fit, and some wait. An administrator can still make room, with a successor
+   * that is made without what they delete.
+   */
+  get needsSuccessor(): boolean {
+    return this.full && this.stuffed && this.replica.hasUnsentDeletions();
   }
 
   /** The copy in progress. */
@@ -232,7 +248,7 @@ export class Client {
     this.copy = undefined;
     this.paused = false;
     this.crowded = false;
-    this.full = false;
+    this.retrySpace();
   }
 
   /** `undefined` if there is nothing this device can usefully ask. */
@@ -246,7 +262,7 @@ export class Client {
       return page >= 0 ? { do: "page", vault, snapshot, page } : { do: "read", vault, after: cursor };
     }
     const after = this.position;
-    if (after !== undefined && !this.paused && !this.crowded && !this.full) {
+    if (after !== undefined && !this.paused && !this.crowded && (!this.full || this.canMakeRoom)) {
       this.batch ??= this.nextBatch(time, ids);
       if (this.batch) return { do: "append", vault, after, batch: this.batch };
     }
@@ -255,7 +271,7 @@ export class Client {
 
   private nextBatch(time: Time, ids: Ids): Batch | undefined {
     if (!this.replica.hasUnsent() || !this.replica.settleDrafts(time)) return undefined;
-    const changes = this.replica.takeBatch(BATCH.changes, BATCH.bytes).map((p) => p.change);
+    const changes = this.replica.takeBatch(BATCH.changes, BATCH.bytes, this.full).map((p) => p.change);
     return { opId: ids(), changes };
   }
 
@@ -336,7 +352,7 @@ export class Client {
         return;
       case "published":
         this.crowded = false;
-        this.full = false;
+        this.retrySpace();
         if (request.do === "publish") this.active = request.snapshot;
         return;
       case "conflict":
@@ -349,6 +365,9 @@ export class Client {
         this.paused = true;
         return;
       case "no space":
+        // It was not accepted, now or earlier. What it held can go in other batches.
+        this.batch = undefined;
+        this.stuffed = this.full;
         this.full = true;
         return;
       case "closed":
@@ -420,6 +439,7 @@ export class Client {
       this.crowded,
       this.full,
       STATUSES.indexOf(this.state),
+      this.stuffed,
     ];
   }
 
@@ -430,8 +450,12 @@ export class Client {
     outbox: readonly Pending[],
     download: StoredDownload | undefined,
   ): Client {
-    if (!Array.isArray(small) || small.length !== 13 || small[0] !== 1) throw new Error("unknown stored state");
-    const [, id, settled, clock, vault, cursor, snapshot, restoreId, batch, paused, crowded, full, status] = small;
+    // It had 13 parts before the last one was stored.
+    if (!Array.isArray(small) || small.length < 13 || small.length > 14 || small[0] !== 1) {
+      throw new Error("unknown stored state");
+    }
+    const [, id, settled, clock, vault, cursor, snapshot, restoreId, batch, paused, crowded, full, status, stuffed] =
+      small;
     const replica = new Replica({
       id: bytes(id, 16),
       settled: readClock(settled),
@@ -450,6 +474,7 @@ export class Client {
     client.paused = paused === true;
     client.crowded = crowded === true;
     client.full = full === true;
+    client.stuffed = stuffed === true;
     const state = STATUSES[status as number];
     if (state === undefined) throw new Error("the stored state is damaged");
     client.state = state;

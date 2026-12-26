@@ -75,10 +75,10 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.88.0 --profile minimal
       - run: rustup default 1.88.0
-      - run: cargo test --workspace --exclude kybisis-server --exclude kybisis-client --exclude kybisis-ffi --exclude kybisis-bindings --locked --no-run
+      - run: cargo test --workspace --exclude kybisis-server --exclude kybisis-client --exclude kybisis-ffi --exclude kybisis-load --exclude kybisis-bindings --locked --no-run
       # SQLite's binding needs a newer one.
       - run: rustup toolchain install 1.89.0 --profile minimal
-      - run: cargo +1.89.0 test -p kybisis-server -p kybisis-client -p kybisis-ffi -p kybisis-bindings --locked --no-run
+      - run: cargo +1.89.0 test -p kybisis-server -p kybisis-client -p kybisis-ffi -p kybisis-load -p kybisis-bindings --locked --no-run
 
   # Programs that run on any Linux, and a real installation of them.
   server:
@@ -189,6 +189,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci
+      - run: node tools/docs.mjs
       - run: npm run check -w js
       - run: npm run check -w extension
       - run: npm run build -w extension

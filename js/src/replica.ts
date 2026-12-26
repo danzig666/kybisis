@@ -189,6 +189,9 @@ export interface Pending {
   readonly phase: Phase;
 }
 
+/** Whether this leaves nothing of the record but the marker. */
+const isDeletion = ({ change }: Pending) => change.state.fields === undefined;
+
 export interface Stored {
   id: Bytes;
   settled: Clock;
@@ -429,14 +432,14 @@ export class Replica {
   }
 
   /** What to send next. It is final from here on: save that before sending it. */
-  takeBatch(max: number, maxBytes: number): Pending[] {
+  takeBatch(max: number, maxBytes: number, onlyDeletions = false): Pending[] {
     const batch: Pending[] = [];
     let used = 0;
     let full = false;
     const own = toHex(this.id);
     this.outbox = this.outbox.map((pending) => {
       full ||= batch.length === max;
-      if (full || pending.phase === "accepted") return pending;
+      if (full || pending.phase === "accepted" || (onlyDeletions && !isDeletion(pending))) return pending;
       used += sizeOf(pending.change);
       if (used > maxBytes && batch.length > 0) {
         full = true;
@@ -454,6 +457,22 @@ export class Replica {
 
   hasUnsent(): boolean {
     return this.outbox.some((p) => p.phase !== "accepted");
+  }
+
+  hasUnsentDeletions(): boolean {
+    return this.outbox.some((p) => p.phase !== "accepted" && isDeletion(p));
+  }
+
+  /** What is confirmed, without what this device has deleted since. */
+  confirmedAfterDeletions(): View {
+    const view = new View();
+    for (const change of this.confirmed.changes()) {
+      // What waits for its time stays apart from the records.
+      if (this.confirmed.held.includes(change)) view.held.push(change);
+      else view.merge(change);
+    }
+    for (const pending of this.outbox) if (isDeletion(pending)) view.merge(pending.change);
+    return view;
   }
 
   /** The service has it. It stays in the outbox until it has been read back. */

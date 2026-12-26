@@ -1,5 +1,6 @@
 //! Allowances, uploads and transactions (plan, section 17: Q01 to Q07 and Q09, S02, D01).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,7 @@ use kybisis_server::config::Creation;
 use kybisis_server::store::{self, Identity, Limits, PIN_MS, StoreError};
 use kybisis_server::writer::{Changed, Live, Shared, Writer};
 use rusqlite::Connection;
+use rusqlite::trace::{TraceEvent, TraceEventCodes};
 
 const KIB: usize = 1024;
 const LIMITS: Limits = Limits {
@@ -400,6 +402,58 @@ fn a_pinned_snapshot_outlives_compaction_and_then_goes() {
     bench.clean();
 }
 
+/// With a million vaults, looking at every one of them takes a second, in which nobody can write.
+#[test]
+fn nothing_that_runs_often_looks_at_every_vault() {
+    let mut bench = Bench::new();
+    let (send, receive) = std::sync::mpsc::channel();
+    let note = move |event: TraceEvent<'_>| {
+        if let TraceEvent::Stmt(statement, _) = event {
+            send.send(statement.sql().into_owned()).unwrap();
+        }
+    };
+    let events = TraceEventCodes::SQLITE_TRACE_STMT;
+    bench.db.trace_v2(events, Some(note)).unwrap();
+    let id = bench.vault();
+    bench.append(id, 100).unwrap();
+    let old = bench.compact(id, 200 * KIB).unwrap();
+    store::pin(&bench.db, id, old, 0).unwrap();
+    bench.compact(id, 300).unwrap();
+    bench.begin(id, 1000).unwrap();
+    while store::sweep(&bench.db, 1 << 50).unwrap() {}
+    // This also ends the list.
+    let nobody = None::<fn(TraceEvent<'_>)>;
+    bench.db.trace_v2(TraceEventCodes::empty(), nobody).unwrap();
+
+    let run: BTreeSet<String> = receive.into_iter().collect();
+    assert!(run.len() > 30, "only {} statements", run.len());
+    let mut scans = Vec::new();
+    for sql in &run {
+        let mut plan = bench
+            .db
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        let nothing = vec![rusqlite::types::Null; plan.parameter_count()];
+        let steps = plan
+            .query_map(rusqlite::params_from_iter(nothing), |r| {
+                r.get::<_, String>(3)
+            })
+            .unwrap();
+        for step in steps.map(Result::unwrap) {
+            let partial = ["vaults_in_transit", "expiring_images"]
+                .iter()
+                .any(|index| step.contains(index));
+            let large = ["vaults", "images", "log", "pages", "receipts"]
+                .iter()
+                .any(|table| step.starts_with(&format!("SCAN {table}")));
+            if large && !partial {
+                scans.push(format!("{step}: {sql}"));
+            }
+        }
+    }
+    assert!(scans.is_empty(), "{scans:#?}");
+}
+
 #[test]
 fn unfinished_uploads_share_a_bounded_pool() {
     let mut bench = Bench::new();
@@ -450,6 +504,42 @@ fn the_audit_notices_wrong_totals() {
         bench.db.execute_batch("ROLLBACK TO x; RELEASE x").unwrap();
     }
     bench.clean();
+}
+
+#[test]
+fn an_upgrade_that_fails_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cell.db");
+    let db = open(&path);
+    // The second table of the new layout cannot be made.
+    db.execute_batch(
+        "DROP TABLE moves; DROP TABLE arrivals; PRAGMA user_version = 2;
+         CREATE VIEW arrivals AS SELECT 1",
+    )
+    .unwrap();
+    let layout = |db: &Connection| -> (i64, Vec<String>) {
+        let version = db.query_row("PRAGMA user_version", [], |r| r.get(0));
+        let mut names = db
+            .prepare("SELECT name FROM sqlite_schema ORDER BY name")
+            .unwrap();
+        let names = names.query_map([], |r| r.get(0)).unwrap();
+        (version.unwrap(), names.collect::<Result<_, _>>().unwrap())
+    };
+    let before = layout(&db);
+    drop(db);
+    let identity = Identity {
+        cell: 1,
+        service: [0; 16],
+        restore_id: 0,
+    };
+    store::open_writer(&path, identity).unwrap_err();
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(layout(&db), before);
+
+    // Without the obstacle it works.
+    db.execute_batch("DROP VIEW arrivals").unwrap();
+    drop(db);
+    assert!(store::audit(&open(&path)).unwrap().is_empty());
 }
 
 #[test]

@@ -191,6 +191,75 @@ test("a full vault keeps edits here until there is room", async () => {
   assert.equal(notes(b), notes(a));
 });
 
+const big = (n: number) => String(n).padStart(6, "0").repeat(5_000);
+const fill = (session: Session, count: number) =>
+  session.edit((replica, time, id) => {
+    for (let n = 0; n < count; n++) replica.put("notes", String(n), fields({ text: big(n) }), id(), time);
+  });
+const remove = (session: Session, ids: number[]) =>
+  session.edit((replica, _, id) => {
+    for (const n of ids) replica.delete("notes", String(n), id());
+  });
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, n) => from + n);
+
+test("deletions go ahead of what does not fit", async () => {
+  const a = await server.create("a");
+  const b = await server.add(a, "b");
+  await fill(a, 45);
+  assert.equal(await a.sync(), "full");
+  await b.sync();
+  const there = [...range(0, 45)].filter((n) => text(b, String(n)) !== undefined);
+  const missing = 45 - there.length;
+  assert.ok(missing > 0 && missing < 30, `${missing} are missing`);
+  await remove(a, there.slice(0, missing + 3));
+  assert.equal(await a.sync(), "current");
+  assert.equal(a.device.client.replica.state.outbox.length, 0);
+  assert.equal(await b.sync(), "current");
+  assert.equal(notes(b), notes(a));
+  assert.equal(toText(a.device.place.vault), toText(b.device.place.vault));
+});
+
+test("an administrator makes room where not even a deletion fits", async () => {
+  const a = await server.create("a");
+  const quota = (mib: number) =>
+    server.command("quota", "set", `--vault=${toText(a.device.place.vault)}`, `--mib=${mib}`);
+  await quota(4);
+  await fill(a, 90);
+  assert.equal(await a.sync(), "current");
+  const b = await server.add(a, "b");
+  await b.sync();
+  await quota(1);
+  await a.exclusive(() => a.compact());
+  const vault = toText(a.device.place.vault);
+  const before = (await a.usage()).usedBytes;
+
+  await remove(b, [0]);
+  await put(b, "b", "from b");
+  for (let n = 0; n < 2; n++) assert.equal(await b.sync(), "full");
+  assert.equal(b.device.client.replica.state.outbox.length, 2);
+
+  await put(a, "a", "from a");
+  assert.equal(await a.sync(), "full");
+  assert.equal(toText(a.device.place.vault), vault);
+  await remove(a, [1]);
+  assert.equal(await a.sync(), "full");
+  const second = toText(a.device.place.vault);
+  assert.notEqual(second, vault);
+  assert.ok((await a.usage()).usedBytes < before);
+  assert.equal(await a.sync(), "full");
+  assert.equal(toText(a.device.place.vault), second, "once is enough");
+
+  await remove(a, range(2, 85));
+  assert.equal(await a.sync(), "current");
+  assert.equal(await b.sync(), "current");
+  await a.sync();
+  assert.equal(notes(a), notes(b));
+  assert.equal(text(b, "a"), "from a");
+  assert.equal(text(a, "b"), "from b");
+  for (const session of [a, b]) assert.equal(session.device.client.replica.state.outbox.length, 0);
+  assert.equal(a.device.members.devices.length, 2);
+});
+
 test("an edit ends the wait for news, and news end it too", async () => {
   const a = await server.create("a");
   const b = await server.add(a, "b");

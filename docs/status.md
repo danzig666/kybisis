@@ -70,7 +70,7 @@ The end-to-end tests run the real program. They also kill it while a device writ
 repeat and alter requests, and restore a backup.
 
 **Not tested:** power loss (only the death of the process), a full disk (only a simulated lack of
-space), many vaults or devices at once, certificate renewal, Cloudflare Tunnel, and any Linux other
+space), certificate renewal, Cloudflare Tunnel, and any Linux other
 than Ubuntu 24.04. **Not built:** limits per address (except for connecting and for new vaults without a link) or per vault, compression and removing a vault.
 
 ## 0.3
@@ -130,9 +130,30 @@ answers, also for the notes and repairs.
 
 | Asked for | State |
 |---|---|
-| Move a vault to another server | [Done](server.md#moving-to-another-server) for native apps, C and the command line. The [rules](../sim/src/moving.rs) were searched for every order of events, with lost and late requests and restored backups. [Tests](../crates/server/tests/moving.rs) move vaults between two real servers and lose every request in turn, or its answer, or end the server right after it. Each time the same device goes on, gives up, or another administrator goes on, and all devices end in one vault with every edit. Browsers follow. **Open:** starting a move in a browser, and a real browser that asks for permission. If the old server is restored to before the move and has also lost its notes, its administrator's other devices could accept that copy, and there would be two vaults. |
+| Move a vault to another server | [Done](server.md#moving-to-another-server) for native apps, C and the command line. The [rules](../sim/src/moving.rs) were searched for every order of events, with lost and late requests. Restored backups are not part of that search, only of the tests. [Tests](../crates/server/tests/moving.rs) move vaults between two real servers and lose every request in turn, or its answer, or end the server right after it. Each time the same device goes on, gives up, or another administrator goes on, and all devices end in one vault with every edit. Browsers follow. **Open:** starting a move in a browser, and a real browser that asks for permission. If the old server is restored to before the move and has also lost its notes, its administrator's other devices could accept that copy, and there would be two vaults. |
 | Combine two vaults | [Done](apps.md#two-vaults) by bringing one device's content along to the other vault, with an offer in the web panel and the Android panel. [Tests](../js/service/combine.test.ts) lose every request in turn, or its answer, and end the program: nothing is added twice, the vault that was left keeps its content and devices, and nobody else gets access. This differs from the plan, which had an import with an ID and a preview in two services at once: the step is a single one on the device, and sending again is harmless because of the operation IDs. The other devices of the vault that was left have to be connected one by one. |
-| Load tests with measured numbers, maintenance | Not begun |
+| Load tests with measured numbers | [Done](load.md) with [a tool](../tools/load) that fills a server with a million vaults, and loads it with up to 30,000 devices. It found writes that waited while the server looked at every vault, and devices that came back slowly, or in vain at first, when all lost the connection at once. Both are fixed. **Open:** a pause of several seconds in two of five runs, a server on a machine of its own, and one that is up for weeks. |
+| Maintenance | Housekeeping takes small steps. Deleting something makes room [in a full vault](../spec/PROTOCOL.md#7-ordinary-sync), also where not even the deletion fits. **Open:** discarding old deletion markers. That needs a signed rule that every device follows, because the others would put them back. |
+
+## 0.9
+
+| Asked for | State |
+|---|---|
+| Independent review | **Open.** Needs a reviewer. The [guide](review.md) says what is claimed, where to look and what the author is unsure about. |
+| Recovery drill | Done in CI on x86-64 and ARM: a machine is lost with everything on it, and a server on an empty one starts from a copied backup. Edits from after the backup and from the time without a server come back, and a device that was removed after the backup stays out. **Open:** the same by an operator who has only the [instructions](server.md#backup-and-restore). |
+| Compatibility suite | [Which test shows what](tests.md), for every situation in the plan, with what is open. CI checks that the tests exist. |
+| Operational runbooks | Done: [what to do when something is wrong](server.md#when-something-is-wrong). |
+
+## 1.0
+
+Not reached. What is missing needs people, not only code.
+
+| Asked for | State |
+|---|---|
+| Signed builds | [A workflow](../.github/workflows/release.yml) for the server, the command line and the web files, started by hand. It builds everything twice, compares, and signs the checksums. It publishes nothing. **Open:** its first run, a list of the parts in each file (SBOM), and builds for Android and desktop. |
+| Stable protocol | **Open.** It waits for the independent review, and for a rule for old deletion markers. |
+| Published limits | [Measured load](load.md) and [the server's limits](server.md#how-much-it-can-take). |
+| Release gates | **Open:** a real television, phone and camera, a certificate from Let's Encrypt with public DNS, a real Home Assistant, and people who try it without help. |
 
 ## Measurements
 

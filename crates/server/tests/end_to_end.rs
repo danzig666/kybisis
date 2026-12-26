@@ -92,6 +92,98 @@ fn an_edit_that_is_refused_leaves_nothing_behind() {
 }
 
 #[test]
+fn q10_a_device_without_space_for_a_new_copy_keeps_what_it_has() {
+    let mut server = Server::new();
+    let mut a = server.create("a.db");
+    server.quota(&a, "8");
+    a.put("notes", "1", field(Value::text("before"))).unwrap();
+    a.sync().unwrap();
+    let mut b = server.join("b.db", &mut a);
+    b.sync().unwrap();
+    b.put("notes", "2", field(Value::text("written offline")))
+        .unwrap();
+    drop(b);
+
+    // What `b` missed is only in a new copy, and its disk has space for two pages of it.
+    let count = fill(&mut a, 0, 2 * MIB);
+    // The server keeps all changes since then for `b`, until the time for its first copy is over.
+    server.kill();
+    let db = rusqlite::Connection::open(server.path("data").join("cell-0.db")).unwrap();
+    db.execute_batch("UPDATE images SET expires_at = 0")
+        .unwrap();
+    db.close().unwrap();
+    server.start();
+    a.put("notes", "1", field(Value::text("after"))).unwrap();
+    a.sync().unwrap();
+    assert!(a.compact().unwrap());
+    let change = |sql: &str| {
+        let db = rusqlite::Connection::open(server.path("b.db")).unwrap();
+        db.execute_batch(sql).unwrap();
+        db.close().unwrap();
+    };
+    change(
+        "CREATE TRIGGER full BEFORE UPDATE ON pages
+         WHEN (SELECT count(*) FROM pages WHERE digest IS NOT NULL) >= 2
+         BEGIN SELECT RAISE(ABORT, 'no space'); END",
+    );
+    for _ in 0..2 {
+        let mut b = Session::open(&server.path("b.db")).unwrap();
+        let error = b.sync().unwrap_err();
+        assert!(matches!(error, Error::Local(_)), "{error}");
+        assert_eq!(text(&b, "1").unwrap(), "before");
+        assert_eq!(text(&b, "2").unwrap(), "written offline");
+        assert_eq!((b.list("blobs").len(), b.waiting()), (0, 1));
+    }
+
+    change("DROP TRIGGER full");
+    let mut b = Session::open(&server.path("b.db")).unwrap();
+    assert_eq!(b.sync().unwrap(), Outcome::Current);
+    assert_eq!(text(&b, "1").unwrap(), "after");
+    assert_eq!((b.list("blobs").len(), b.waiting()), (count, 0));
+    a.sync().unwrap();
+    assert_eq!(text(&a, "2").unwrap(), "written offline");
+}
+
+#[test]
+fn a01_two_apps_of_one_device_do_not_depend_on_each_other() {
+    let server = Server::new();
+    let create = |file: &str, app: &str| {
+        let link = server.command(&["link"]).unwrap();
+        let link = link.lines().next().unwrap();
+        Session::create(&dial(), &server.path(file), link, app, "television").unwrap()
+    };
+    let mut films = create("films.db", "org.example.films");
+    let mut music = create("music.db", "org.example.music");
+    films
+        .put("notes", "1", field(Value::text("a film")))
+        .unwrap();
+    music
+        .put("notes", "1", field(Value::text("a song")))
+        .unwrap();
+    films.sync().unwrap();
+    music.sync().unwrap();
+    assert_ne!(films.vault(), music.vault());
+    server.quota(&films, "4");
+    assert_eq!(films.usage().unwrap().limit_bytes, 4 * MIB as u64);
+    assert_eq!(music.usage().unwrap().limit_bytes, MIB as u64);
+
+    // The system deletes the files of an app that is removed.
+    drop(films);
+    for file in ["films.db", "films.db-wal", "films.db-shm"] {
+        let _ = std::fs::remove_file(server.path(file));
+    }
+    music
+        .put("notes", "2", field(Value::text("another song")))
+        .unwrap();
+    assert_eq!(music.sync().unwrap(), Outcome::Current);
+    drop(music);
+    let mut music = Session::open(&server.path("music.db")).unwrap();
+    assert_eq!(music.sync().unwrap(), Outcome::Current);
+    assert_eq!(text(&music, "1").unwrap(), "a song");
+    assert_eq!(text(&music, "2").unwrap(), "another song");
+}
+
+#[test]
 fn a_vault_grows_past_its_allowance_while_devices_are_connected() {
     let server = Server::new();
     let mut a = server.create("a.db");
@@ -147,6 +239,85 @@ fn a_vault_grows_past_its_allowance_while_devices_are_connected() {
 }
 
 #[test]
+fn deletions_go_ahead_of_what_does_not_fit() {
+    let server = Server::new();
+    let mut a = server.create("a.db");
+    let mut b = server.join("b.db", &mut a);
+    fill(&mut a, 0, 3 * MIB / 2);
+    assert_eq!(a.sync().unwrap(), Outcome::Full);
+    b.sync().unwrap();
+    let there = b.list("blobs").len();
+    let missing = a.list("blobs").len() - there;
+    assert!(missing > 0);
+
+    // The same device deletes something. That waits behind what does not fit.
+    let present: Vec<_> = b.list("blobs").into_iter().map(|(id, _)| id).collect();
+    for id in &present[..missing + 3] {
+        a.delete("blobs", id).unwrap();
+    }
+    assert_eq!(a.sync().unwrap(), Outcome::Current);
+    assert_eq!(a.waiting(), 0);
+    assert_eq!(b.sync().unwrap(), Outcome::Current);
+    assert_eq!(b.list("blobs"), a.list("blobs"));
+    assert_eq!(b.list("blobs").len(), there - 3);
+    assert_eq!(a.vault(), b.vault());
+    assert!(a.usage().unwrap().used_bytes <= MIB as u64);
+}
+
+#[test]
+fn an_administrator_makes_room_where_not_even_a_deletion_fits() {
+    let server = Server::new();
+    let mut a = server.create("a.db");
+    server.quota(&a, "4");
+    let count = fill(&mut a, 0, 3 * MIB);
+    assert_eq!(a.sync().unwrap(), Outcome::Current);
+    let mut b = server.join("b.db", &mut a);
+    b.sync().unwrap();
+    server.quota(&a, "1");
+    let ids: Vec<_> = a.list("blobs").into_iter().map(|(id, _)| id).collect();
+    a.compact().unwrap();
+    let (vault, before) = (a.vault(), a.usage().unwrap().used_bytes);
+
+    // A member cannot do anything about it. Nothing gets lost.
+    b.put("notes", "b", field(Value::text("from b"))).unwrap();
+    b.delete("blobs", &ids[0]).unwrap();
+    for _ in 0..2 {
+        assert_eq!(b.sync().unwrap(), Outcome::Full);
+        assert_eq!((b.waiting(), b.vault()), (2, vault));
+    }
+
+    // Nor does an administrator who only adds something.
+    a.put("notes", "a", field(Value::text("from a"))).unwrap();
+    assert_eq!(a.sync().unwrap(), Outcome::Full);
+    assert_eq!(a.vault(), vault);
+    // This is less, but still more than the allowance.
+    a.delete("blobs", &ids[1]).unwrap();
+    assert_eq!(a.sync().unwrap(), Outcome::Full);
+    assert_ne!(a.vault(), vault);
+    assert_eq!(a.waiting(), 1);
+    let usage = a.usage().unwrap();
+    assert!(usage.over_quota && usage.used_bytes < before);
+    let second = a.vault();
+    assert_eq!(a.sync().unwrap(), Outcome::Full);
+    assert_eq!(a.vault(), second, "once is enough");
+
+    for id in &ids[2..count - 3] {
+        a.delete("blobs", id).unwrap();
+    }
+    assert_eq!(a.sync().unwrap(), Outcome::Current);
+    assert_eq!(b.sync().unwrap(), Outcome::Current);
+    a.sync().unwrap();
+    assert_eq!((a.waiting(), b.waiting()), (0, 0));
+    assert_eq!(a.vault(), b.vault());
+    assert_eq!(a.list("blobs"), b.list("blobs"));
+    assert_eq!(a.list("blobs").len(), 3);
+    assert_eq!(text(&a, "b").unwrap(), "from b");
+    assert_eq!(text(&b, "a").unwrap(), "from a");
+    assert!(!a.usage().unwrap().over_quota);
+    assert_eq!(a.devices().unwrap().len(), 2);
+}
+
+#[test]
 fn sixteen_mebibytes_arrive_over_a_connection_that_keeps_failing() {
     let port = free_port();
     let proxy = Proxy::new(port);
@@ -189,6 +360,63 @@ fn sixteen_mebibytes_arrive_over_a_connection_that_keeps_failing() {
         }
     }
     assert!(failures >= 4, "only {failures} interruptions");
+}
+
+/// Q05: far more than anybody needs. It takes a minute, so it runs only when asked:
+/// `cargo test --release -p kybisis-server --test end_to_end -- --ignored --nocapture large`.
+/// `KYBISIS_MIB` sets the size.
+#[test]
+#[ignore = "takes a minute"]
+fn a_large_vault_arrives_whole() {
+    let mib: usize = std::env::var("KYBISIS_MIB").map_or(64, |n| n.parse().unwrap());
+    let port = free_port();
+    let proxy = Proxy::new(port);
+    let server = Server::with(port, proxy.origin.clone(), "");
+    let config = std::fs::read_to_string(server.path("kybisis.toml")).unwrap();
+    let config = config.replace("[storage]\n", "[storage]\nstaging_pool_mib = 4096\n");
+    std::fs::write(server.path("kybisis.toml"), config).unwrap();
+    server.command(&["reload"]).unwrap();
+    let mut a = server.create("a.db");
+    server.quota(&a, "4096");
+    let begun = Instant::now();
+    let mut count = 0;
+    // The log takes 1,024 changes, so a device compacts now and then.
+    for part in 0..mib.div_ceil(16) {
+        count += fill(&mut a, part * 1_000_000, 16 * MIB);
+        assert_eq!(a.sync().unwrap(), Outcome::Current);
+    }
+    a.compact().unwrap();
+    println!(
+        "{count} records, {mib} MiB written in {:.0?}",
+        begun.elapsed()
+    );
+
+    let path = server.path("b.db");
+    drop(server.join("b.db", &mut a));
+    let begun = Instant::now();
+    // The connection breaks once in each quarter.
+    let mut failures = 0;
+    loop {
+        proxy.allow((mib * MIB / 4) as i64);
+        let mut b = Session::open(&path).unwrap();
+        match b.sync() {
+            Ok(outcome) => {
+                assert_eq!(outcome, Outcome::Current);
+                println!("read in {:.0?}, {failures} interruptions", begun.elapsed());
+                assert_eq!(b.list("blobs").len(), count);
+                assert_eq!(b.list("blobs"), a.list("blobs"));
+                break;
+            }
+            Err(Error::Offline(_)) => failures += 1,
+            Err(other) => panic!("{other}"),
+        }
+        assert!(failures < 10, "it makes no progress");
+    }
+    assert!(failures >= 3, "only {failures} interruptions");
+    if let Some(peak) = server.peak_memory() {
+        println!("the server used at most {} MiB", peak / MIB);
+        assert!(peak < 512 * MIB, "{peak} bytes");
+    }
 }
 
 #[test]

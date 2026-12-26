@@ -183,6 +183,8 @@ pub struct Client {
     read_only: bool,
     compaction_required: bool,
     no_space: bool,
+    /// Not even a deletion fits.
+    is_full: bool,
     status: Status,
 }
 
@@ -207,6 +209,7 @@ impl Client {
             read_only: false,
             compaction_required: false,
             no_space: false,
+            is_full: false,
             status: Status::Connected,
         }
     }
@@ -236,6 +239,18 @@ impl Client {
     /// Tries appending again, because the policy changed or someone made room.
     pub fn retry_space(&mut self) {
         self.no_space = false;
+        self.is_full = false;
+    }
+
+    /// There is no space, but deletions wait that may still fit. They come first then.
+    pub fn can_make_room(&self) -> bool {
+        self.no_space && !self.is_full && self.replica.has_unsent_deletions()
+    }
+
+    /// Not even deletions fit, and some wait. An administrator can still make room, with a
+    /// successor that is made without what they delete.
+    pub fn needs_successor(&self) -> bool {
+        self.no_space && self.is_full && self.replica.has_unsent_deletions()
     }
 
     pub fn is_downloading(&self) -> bool {
@@ -297,7 +312,7 @@ impl Client {
         self.download = None;
         self.read_only = false;
         self.compaction_required = false;
-        self.no_space = false;
+        self.retry_space();
     }
 
     /// The next request, or `None` when there is nothing this device can usefully ask.
@@ -326,7 +341,7 @@ impl Client {
         if let Some(after) = self.cursor
             && !self.read_only
             && !self.compaction_required
-            && !self.no_space
+            && (!self.no_space || self.can_make_room())
             && let Some(batch) = self.batch(time, ids)
         {
             return Some(Request::Append {
@@ -345,7 +360,7 @@ impl Client {
         if self.batch.is_none() && self.replica.has_unsent() && self.replica.settle_drafts(time) {
             let changes: Vec<Change> = self
                 .replica
-                .take_batch(BATCH.changes, BATCH.bytes)
+                .take_batch(BATCH.changes, BATCH.bytes, self.no_space)
                 .into_iter()
                 .map(|p: Pending| p.change)
                 .collect();
@@ -436,7 +451,7 @@ impl Client {
             Reply::SnapshotGone => self.restart(),
             Reply::Published => {
                 self.compaction_required = false;
-                self.no_space = false;
+                self.retry_space();
                 if let Request::Publish { snapshot, .. } = request {
                     self.snapshot = Some(*snapshot);
                 }
@@ -444,7 +459,12 @@ impl Client {
             Reply::Conflict => self.compaction_required = false,
             Reply::CompactionRequired => self.compaction_required = true,
             Reply::ReadOnly => self.read_only = true,
-            Reply::NoSpace => self.no_space = true,
+            Reply::NoSpace => {
+                // It was not accepted, now or earlier. What it held can go in other batches.
+                self.batch = None;
+                self.is_full = self.no_space;
+                self.no_space = true;
+            }
             Reply::Closed(Closure::Successor(id)) => self.follow(id),
             Reply::Closed(Closure::Revoked | Closure::Shutdown) => {
                 self.status = Status::Disconnected;
@@ -579,6 +599,7 @@ impl Client {
             Value::Bool(self.compaction_required),
             Value::Bool(self.no_space),
             Value::Int(status),
+            Value::Bool(self.is_full),
         ])
     }
 
@@ -618,6 +639,7 @@ impl Client {
             Value::Bool(compaction_required),
             Value::Bool(no_space),
             Value::Int(status),
+            rest @ ..,
         ] = small.as_array()?
         else {
             return Err(bad());
@@ -661,6 +683,12 @@ impl Client {
         client.read_only = *read_only;
         client.compaction_required = *compaction_required;
         client.no_space = *no_space;
+        client.is_full = match rest {
+            // From before this was stored.
+            [] => false,
+            [Value::Bool(is_full)] => *is_full,
+            _ => return Err(bad()),
+        };
         client.status = match status {
             0 => Status::Connected,
             1 => Status::NeedsAdmin,
