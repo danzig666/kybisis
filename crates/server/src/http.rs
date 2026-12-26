@@ -12,6 +12,9 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Body, Bytes};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
+use kybisis_core::control::{
+    MAX_NOTE, MAX_ROSTER, Note, Replace, StoredRoster, Successor, decode_notes,
+};
 use kybisis_core::ids::{SnapshotId, VaultId};
 use kybisis_core::pages::PageKind;
 use kybisis_core::sign::{Role, Target, content_digest, verify_request};
@@ -23,6 +26,7 @@ use rusqlite::Connection;
 use tokio::sync::{Notify, Semaphore, watch};
 
 use crate::auth::{Replays, check_time};
+use crate::backup;
 use crate::config::Creation;
 use crate::store::{self, Identity, StoreError};
 use crate::writer::{Cell, Changed, Shared, Writer};
@@ -33,7 +37,9 @@ const BODY_TIME: Duration = Duration::from_secs(60);
 /// Bodies held in memory at a time.
 const BODIES: usize = 256;
 /// Creating a vault is the one request whose body is read before the sender is known.
-const MAX_CREATE: u64 = 64 * 1024;
+const MAX_CREATE: u64 = 64 * 1024 + MAX_ROSTER as u64;
+/// Transitions an administrator hands over at once.
+const MAX_NOTES: u64 = 1 << 20;
 const MAX_TARGET: usize = 512;
 /// Readers of one vault that may wait at the same time. Others get their answer at once.
 const WAITERS: usize = 64;
@@ -166,6 +172,8 @@ pub struct App {
     pub counters: Counters,
     pub started_ms: u64,
     pub stop: watch::Receiver<bool>,
+    /// Where transitions are kept besides the database.
+    notes: PathBuf,
     bodies: Semaphore,
 }
 
@@ -176,6 +184,7 @@ enum Route {
     Health,
     Info,
     Handoff,
+    Transitions,
     Vault(VaultId, Action),
 }
 
@@ -193,6 +202,10 @@ enum Action {
     Put(SnapshotId, PageKind, u32),
     Commit(SnapshotId),
     Discard(SnapshotId),
+    Roster,
+    SetRoster,
+    Prepare,
+    Replace,
 }
 
 impl Route {
@@ -202,6 +215,7 @@ impl Route {
             Route::Health => "/healthz",
             Route::Info => "/v1/info",
             Route::Handoff => "/c",
+            Route::Transitions => "/v1/transitions",
             Route::Vault(_, action) => match action {
                 Action::Create => "create",
                 Action::Read { .. } => "read",
@@ -215,6 +229,10 @@ impl Route {
                 Action::Put(..) => "upload page",
                 Action::Commit(_) => "commit",
                 Action::Discard(_) => "discard",
+                Action::Roster => "roster",
+                Action::SetRoster => "set roster",
+                Action::Prepare => "successor",
+                Action::Replace => "replace",
             },
         }
     }
@@ -243,6 +261,7 @@ fn route(method: &Method, path: &str, query: Option<&str>) -> Result<Route, Code
         ("GET", ["healthz"]) => return Ok(Route::Health),
         ("GET", ["c"]) => return Ok(Route::Handoff),
         ("GET", ["v1", "info"]) => return Ok(Route::Info),
+        ("POST", ["v1", "transitions"]) => return Ok(Route::Transitions),
         (_, ["v1", "vaults", id, rest @ ..]) => (from_text(id).ok_or(Code::NotFound)?, rest),
         _ => return Err(Code::NotFound),
     };
@@ -275,6 +294,10 @@ fn route(method: &Method, path: &str, query: Option<&str>) -> Result<Route, Code
         ("PUT", ["uploads", s, "pages", k, n]) => Action::Put(snap(s)?, kind(k)?, number(n)?),
         ("POST", ["uploads", s, "commit"]) => Action::Commit(snap(s)?),
         ("DELETE", ["uploads", s]) => Action::Discard(snap(s)?),
+        ("GET", ["roster"]) => Action::Roster,
+        ("PUT", ["roster"]) => Action::SetRoster,
+        ("POST", ["successors"]) => Action::Prepare,
+        ("POST", ["replace"]) => Action::Replace,
         _ => return Err(Code::NotFound),
     };
     if query.is_some() {
@@ -360,6 +383,7 @@ impl App {
             origin,
             identity,
             shared,
+            notes: backup::notes_dir(&path.with_file_name("backups")),
             readers: Readers::new(path),
             writer,
             waiters,
@@ -537,6 +561,7 @@ impl App {
                 });
             }
             Route::Info => return self.info().await,
+            Route::Transitions => return self.hand_over(request).await,
             Route::Vault(id, action) => (id, action),
         };
         let limits = self.shared.get().limits;
@@ -546,6 +571,9 @@ impl App {
             Action::Create => MAX_CREATE,
             Action::Append | Action::Commit(_) => limits.fragment + room,
             Action::Put(..) => limits.snapshot_page,
+            Action::SetRoster => MAX_ROSTER as u64 + room,
+            Action::Prepare => MAX_CREATE + room,
+            Action::Replace => (MAX_NOTE + MAX_ROSTER) as u64 + room,
             _ => room,
         };
         let body = self.authenticate(id, action, request, max_body).await?;
@@ -637,7 +665,99 @@ impl App {
                     move |cell: &mut Cell<'_>| store::discard_upload(cell.db, id, snapshot);
                 self.writer.run(discard).await.map(|()| Answer::done())
             }
+            Action::Roster => {
+                let roster = self.read(move |db| store::roster(db, id)).await?;
+                Answer::cbor(roster.encode())
+            }
+            Action::SetRoster => {
+                let roster = StoredRoster::decode(&body).map_err(malformed)?;
+                self.write(id, move |cell| store::set_roster(cell.db, id, &roster))
+                    .await
+            }
+            Action::Prepare => {
+                let successor = Successor::decode(&body).map_err(malformed)?;
+                let prepare = move |cell: &mut Cell<'_>| {
+                    cell.reserve(successor.create.manifest.len() as u64, true)?;
+                    store::prepare_successor(cell.db, &cell.live.limits, id, &successor, now)
+                };
+                self.writer.run(prepare).await.map(|()| Answer::done())
+            }
+            Action::Replace => {
+                let replace = Replace::decode(&body).map_err(malformed)?;
+                if replace.note.body.len() > MAX_NOTE {
+                    return Err(Code::TooLarge.into());
+                }
+                let note = replace.note.clone();
+                let done = self
+                    .write(id, move |cell| {
+                        // Nearly all of it takes the place of what the source loses.
+                        cell.reserve(replace.note.body.len() as u64, true)?;
+                        store::replace(cell.db, id, &replace)
+                    })
+                    .await?;
+                self.keep(vec![note]).await;
+                Ok(done)
+            }
         }
+    }
+
+    /// Copies transitions to where the backups are. They are committed already, and starting the
+    /// service makes up for what fails here.
+    async fn keep(&self, notes: Vec<Note>) {
+        let dir = self.notes.clone();
+        let kept = tokio::task::spawn_blocking(move || {
+            notes
+                .iter()
+                .try_for_each(|note| backup::keep_note(&dir, note))
+        });
+        if let Err(error) = kept.await.unwrap_or_else(|e| Err(e.to_string())) {
+            eprintln!("a transition is not kept with the backups: {error}");
+        }
+    }
+
+    /// Takes in transitions that a restored service has not heard of. Whoever brings them, the
+    /// signatures in them decide.
+    async fn hand_over<B>(self: &Arc<App>, request: Request<B>) -> Result<Answer, StoreError>
+    where
+        B: Body<Data = Bytes> + Unpin,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let body = self.collect(request.into_body(), MAX_NOTES).await?;
+        let notes = decode_notes(&body).map_err(|_| Code::BadRequest)?;
+        if notes.iter().any(|note| note.body.len() > MAX_NOTE) {
+            return Err(Code::TooLarge.into());
+        }
+        let copy = notes.clone();
+        self.writer
+            .run(move |cell| {
+                cell.reserve(body.len() as u64, true)?;
+                if store::hand_over(cell.db, &notes)? > 0 {
+                    cell.changed.everyone = true;
+                }
+                Ok(())
+            })
+            .await?;
+        self.keep(copy).await;
+        Ok(Answer::done())
+    }
+
+    async fn collect<B>(&self, body: B, max: u64) -> Result<Vec<u8>, StoreError>
+    where
+        B: Body<Data = Bytes> + Unpin,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let collected = tokio::time::timeout(BODY_TIME, async {
+            let _slot = self.bodies.acquire().await.map_err(|_| Code::Busy)?;
+            let body = Limited::new(body, max as usize).collect().await;
+            body.map(|b| b.to_bytes().to_vec()).map_err(|e| {
+                if e.is::<http_body_util::LengthLimitError>() {
+                    Code::TooLarge
+                } else {
+                    Code::BadRequest
+                }
+            })
+        });
+        Ok(collected.await.map_err(|_| Code::BadRequest)??)
     }
 
     /// Checks who sent the request, then reads the body and checks that it is the signed one.
@@ -675,7 +795,11 @@ impl App {
             verify_request(key, &target, &input, &signature).map_err(|_| Code::BadSignature)
         };
         let role = match action {
-            Action::Create | Action::Confirm => Role::Admin,
+            Action::Create
+            | Action::Confirm
+            | Action::SetRoster
+            | Action::Prepare
+            | Action::Replace => Role::Admin,
             _ => Role::Member,
         };
         if action != Action::Create {
@@ -693,18 +817,7 @@ impl App {
         if !has_body {
             return Ok(Vec::new());
         }
-        let collected = tokio::time::timeout(BODY_TIME, async {
-            let _slot = self.bodies.acquire().await.map_err(|_| Code::Busy)?;
-            let body = Limited::new(body, max_body as usize).collect().await;
-            body.map(|b| b.to_bytes().to_vec()).map_err(|e| {
-                if e.is::<http_body_util::LengthLimitError>() {
-                    Code::TooLarge
-                } else {
-                    Code::BadRequest
-                }
-            })
-        });
-        let body = collected.await.map_err(|_| Code::BadRequest)??;
+        let body = self.collect(body, max_body).await?;
         if digest != Some(content_digest(&body)) {
             return Err(Code::BadSignature.into());
         }

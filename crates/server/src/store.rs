@@ -6,6 +6,7 @@
 use std::fmt;
 use std::path::Path;
 
+use kybisis_core::control::{MAX_ROSTER, Note, Replace, StoredRoster, Successor, Transition};
 use kybisis_core::ids::{OpId, SnapshotId, VaultId};
 use kybisis_core::pages::{PageKind, page_digest};
 use kybisis_core::quota::{
@@ -20,7 +21,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Row, params}
 use sha2::{Digest, Sha256};
 
 /// Database layout this build reads and writes.
-const SCHEMA: i64 = 1;
+const SCHEMA: i64 = 2;
 /// Older versions can corrupt a WAL database that is reset while it is being checkpointed.
 const OLDEST_SQLITE: i32 = 3_051_003;
 
@@ -32,6 +33,10 @@ const RECEIPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// Superseded snapshots kept for readers that pinned them.
 const MAX_RETAINED: i64 = 4;
 const MAX_UPLOADS: i64 = 4;
+/// How long a prepared successor waits for its administrator.
+const PENDING_MS: u64 = 24 * 60 * 60 * 1000;
+/// Prepared successors of one vault.
+const MAX_PENDING: i64 = 4;
 /// Pages deleted in one transaction.
 const DELETE_AT_ONCE: i64 = 32;
 
@@ -174,9 +179,14 @@ pub fn open_writer(path: &Path, new: Identity) -> Result<Connection> {
             tx.commit()?;
         }
         SCHEMA => {}
-        newer => {
+        other => {
             return Err(StoreError::Unusable(format!(
-                "the database has layout {newer} and this version of kybisis knows only {SCHEMA}"
+                "the database has layout {other} and this version of kybisis knows only {SCHEMA}{}",
+                if other < SCHEMA {
+                    ". It is from a preview that cannot be carried over"
+                } else {
+                    ""
+                }
             )));
         }
     }
@@ -216,21 +226,29 @@ pub struct Keys {
     pub admin: [u8; 32],
 }
 
+/// The keys of a vault that is here, or that a transition names.
 pub fn keys(db: &Connection, vault: VaultId) -> Result<Keys> {
-    db.prepare_cached("SELECT member_pub, admin_pub FROM vaults WHERE id = ?")?
-        .query_row([vault.0], |r| {
-            Ok(Keys {
-                member: r.get(0)?,
-                admin: r.get(1)?,
-            })
+    db.prepare_cached(
+        "SELECT member_pub, admin_pub FROM vaults WHERE id = ?1
+         UNION ALL SELECT member_pub, admin_pub FROM transitions WHERE successor_id = ?1 LIMIT 1",
+    )?
+    .query_row([vault.0], |r| {
+        Ok(Keys {
+            member: r.get(0)?,
+            admin: r.get(1)?,
         })
-        .optional()?
-        .ok_or_else(|| Code::UnknownVault.into())
+    })
+    .optional()?
+    .ok_or_else(|| Code::UnknownVault.into())
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Vault {
     vid: i64,
+    pending: bool,
+    source: Option<VaultId>,
+    generation: u64,
+    roster_rev: u64,
     held: bool,
     head: Cursor,
     policy: VaultPolicy,
@@ -250,12 +268,44 @@ impl Vault {
         }
         Ok(())
     }
+
+    /// A successor takes over what its source holds, also if that is over the allowance.
+    fn limit(&self, db: &Connection) -> Result<u64> {
+        let limit = self.policy.limit(&server_policy(db)?);
+        let Some(source) = self.source.filter(|_| self.pending) else {
+            return Ok(limit);
+        };
+        let used: Option<u64> = db
+            .prepare_cached("SELECT snapshot_bytes + tail_bytes FROM vaults WHERE id = ?")?
+            .query_row([source.0], |r| r.get(0))
+            .optional()?;
+        Ok(limit.max(used.unwrap_or(0)))
+    }
 }
 
+fn closed(note: Note) -> StoreError {
+    StoreError::Refused(Failure {
+        note: Some(Box::new((note.body, note.signature))),
+        ..Code::Closed.into()
+    })
+}
+
+/// A vault that is open or being prepared. The refusal for a replaced one has the transition.
 fn vault(db: &Connection, id: VaultId) -> Result<Vault> {
-    db.prepare_cached(
-        "SELECT vid, held, seq, tag, quota_bytes, policy_rev, snapshot_bytes, tail_bytes, tail_count
-         FROM vaults WHERE id = ?",
+    if let Some(vault) = open_vault(db, id)? {
+        return Ok(vault);
+    }
+    Err(match transition(db, id)? {
+        Some(note) => closed(note),
+        None => Code::UnknownVault.into(),
+    })
+}
+
+fn open_vault(db: &Connection, id: VaultId) -> Result<Option<Vault>> {
+    Ok(db.prepare_cached(
+        "SELECT vid, held, seq, tag, quota_bytes, policy_rev, snapshot_bytes, tail_bytes, tail_count,
+                state = 'pending', source_id, generation, roster_rev
+         FROM vaults WHERE id = ? AND state IN ('active','pending')",
     )?
     .query_row([id.0], |r| {
         Ok(Vault {
@@ -269,10 +319,13 @@ fn vault(db: &Connection, id: VaultId) -> Result<Vault> {
             snapshot_bytes: r.get(6)?,
             tail_bytes: r.get(7)?,
             tail_count: r.get(8)?,
+            pending: r.get(9)?,
+            source: r.get::<_, Option<[u8; 16]>>(10)?.map(VaultId),
+            generation: r.get(11)?,
+            roster_rev: r.get(12)?,
         })
     })
-    .optional()?
-    .ok_or_else(|| Code::UnknownVault.into())
+    .optional()?)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -346,14 +399,7 @@ pub fn create(
     request: &Create,
     now: u64,
 ) -> Result<()> {
-    let digest: [u8; 32] = Sha256::new()
-        .chain_update(request.admin_pub)
-        .chain_update(request.member_pub)
-        .chain_update(request.cursor.0)
-        .chain_update(request.snapshot.0)
-        .chain_update(&request.manifest)
-        .finalize()
-        .into();
+    let digest = create_digest(request);
     let existing: Option<[u8; 32]> = db
         .prepare_cached("SELECT create_digest FROM vaults WHERE id = ?")?
         .query_row([id.0], |r| r.get(0))
@@ -365,11 +411,8 @@ pub fn create(
             Err(Code::Conflict.into())
         };
     }
-    check_size(&request.manifest, limits.fragment)?;
-    let (seq, tag) = parts(request.cursor);
-    if seq != 0 || id.cell() != meta::<u32>(db, "cell")? {
-        return Err(Code::BadRequest.into());
-    }
+    check_size(&request.roster, MAX_ROSTER as u64)?;
+    check_new(db, limits, id, request)?;
     let token = request.authorization.ok_or(Code::NotAllowed)?;
     let used = db.execute(
         "DELETE FROM authorizations WHERE token_digest = ? AND expires_at > ?",
@@ -378,13 +421,74 @@ pub fn create(
     if used == 0 {
         return Err(Code::NotAllowed.into());
     }
+    insert(db, limits, id, request, &Origin::default())
+}
+
+fn create_digest(request: &Create) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(request.admin_pub)
+        .chain_update(request.member_pub)
+        .chain_update(request.cursor.0)
+        .chain_update(request.snapshot.0)
+        .chain_update(Sha256::digest(&request.manifest))
+        .chain_update(&request.roster)
+        .finalize()
+        .into()
+}
+
+/// Where a vault comes from. The default is nowhere.
+#[derive(Default)]
+struct Origin {
+    source: Option<VaultId>,
+    generation: u64,
+    policy: VaultPolicy,
+    expires_at: Option<u64>,
+}
+
+fn check_new(db: &Connection, limits: &Limits, id: VaultId, request: &Create) -> Result<()> {
+    check_size(&request.manifest, limits.fragment)?;
+    if parts(request.cursor).0 != 0 || id.cell() != meta::<u32>(db, "cell")? {
+        return Err(Code::BadRequest.into());
+    }
+    Ok(())
+}
+
+fn insert(
+    db: &Connection,
+    limits: &Limits,
+    id: VaultId,
+    request: &Create,
+    origin: &Origin,
+) -> Result<()> {
+    check_new(db, limits, id, request)?;
+    let (_, tag) = parts(request.cursor);
     let bytes = request.manifest.len() as u64;
-    let limit = VaultPolicy::default().limit(&server_policy(db)?);
-    admit_growth(0, bytes, limit)?;
+    admit_growth(0, bytes, origin.policy.limit(&server_policy(db)?))?;
     db.execute(
-        "INSERT INTO vaults (id, state, member_pub, admin_pub, create_digest, seq, tag, snapshot_bytes)
-         VALUES (?, 'active', ?, ?, ?, 0, ?, ?)",
-        params![id.0, request.member_pub, request.admin_pub, digest, tag, bytes],
+        "INSERT INTO vaults (id, state, member_pub, admin_pub, create_digest, seq, tag,
+             snapshot_bytes, source_id, generation, expires_at, roster_rev, roster,
+             quota_bytes, policy_rev)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            id.0,
+            if origin.source.is_some() {
+                "pending"
+            } else {
+                "active"
+            },
+            request.member_pub,
+            request.admin_pub,
+            create_digest(request),
+            tag,
+            bytes,
+            origin.source.map(|s| s.0),
+            origin.generation,
+            origin.expires_at,
+            u64::from(!request.roster.is_empty()),
+            request.roster,
+            origin.policy.override_bytes(),
+            origin.policy.revision(),
+        ],
     )?;
     let vid = db.last_insert_rowid();
     db.execute(
@@ -401,6 +505,289 @@ fn taken_is_conflict(error: rusqlite::Error) -> StoreError {
         Some(ErrorCode::ConstraintViolation) => Code::Conflict.into(),
         _ => error.into(),
     }
+}
+
+// Replacing ----------------------------------------------------------------------------------
+
+/// What took the place of `source`.
+pub fn transition(db: &Connection, source: VaultId) -> Result<Option<Note>> {
+    Ok(db
+        .prepare_cached("SELECT note, signature FROM transitions WHERE source_id = ?")?
+        .query_row([source.0], |r| {
+            Ok(Note {
+                body: r.get(0)?,
+                signature: r.get(1)?,
+            })
+        })
+        .optional()?)
+}
+
+/// Every transition, in an order in which they can be handed over.
+pub fn transitions(db: &Connection) -> Result<Vec<Note>> {
+    Ok(db
+        .prepare("SELECT note, signature FROM transitions ORDER BY generation")?
+        .query_map([], |r| {
+            Ok(Note {
+                body: r.get(0)?,
+                signature: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The generation of a vault whose content is gone and that only a transition names.
+fn lost_generation(db: &Connection, id: VaultId) -> Result<u64> {
+    db.prepare_cached("SELECT generation FROM transitions WHERE successor_id = ?")?
+        .query_row([id.0], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| Code::UnknownVault.into())
+}
+
+/// Prepares the vault that may replace `source`. It needs no permission from the operator: it adds
+/// nothing that lasts beyond what `source` may use anyway. Repeating the request extends its time.
+///
+/// The caller has checked that the administrator of `source` sent this.
+pub fn prepare_successor(
+    db: &Connection,
+    limits: &Limits,
+    source: VaultId,
+    request: &Successor,
+    now: u64,
+) -> Result<()> {
+    if let Some(note) = transition(db, source)? {
+        return Err(closed(note));
+    }
+    let create = &request.create;
+    let fits = create.roster.is_empty() && create.authorization.is_none();
+    if !fits || !request.is_proven(source) {
+        return Err(Code::BadRequest.into());
+    }
+    let present = open_vault(db, source)?;
+    let origin = match &present {
+        Some(vault) if vault.pending => return Err(Code::Conflict.into()),
+        Some(vault) => Origin {
+            source: Some(source),
+            generation: vault.generation + 1,
+            policy: vault.policy.for_successor(),
+            expires_at: Some(now + PENDING_MS),
+        },
+        None => Origin {
+            source: Some(source),
+            generation: lost_generation(db, source)? + 1,
+            expires_at: Some(now + PENDING_MS),
+            ..Origin::default()
+        },
+    };
+    let existing: Option<([u8; 32], String, Option<[u8; 16]>)> = db
+        .prepare_cached("SELECT create_digest, state, source_id FROM vaults WHERE id = ?")?
+        .query_row([request.vault.0], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    if let Some((digest, state, from)) = existing {
+        if state == "dropped" {
+            // Its remains are being deleted. Then there is room for a new one.
+            return Err(Code::Busy.into());
+        }
+        if digest != create_digest(create) || state != "pending" || from != Some(source.0) {
+            return Err(Code::Conflict.into());
+        }
+        db.execute(
+            "UPDATE vaults SET expires_at = ? WHERE id = ?",
+            params![origin.expires_at, request.vault.0],
+        )?;
+        return Ok(());
+    }
+    let others: i64 = db.query_row(
+        "SELECT count(*) FROM vaults WHERE state = 'pending' AND source_id = ?",
+        [source.0],
+        |r| r.get(0),
+    )?;
+    if others >= MAX_PENDING {
+        return Err(Code::StagingCapacity.into());
+    }
+    insert(db, limits, request.vault, create, &origin)
+}
+
+/// Closes `source` and opens the successor its administrator prepared, in one step. Repeating the
+/// same replacement succeeds, whatever happened to the successor since.
+pub fn replace(db: &Connection, source: VaultId, request: &Replace) -> Result<()> {
+    let keys = keys(db, source)?;
+    let note = request
+        .note
+        .verified(&keys.admin)
+        .filter(|note| note.source == source)
+        .ok_or(Code::BadRequest)?;
+    if let Some(done) = transition(db, source)? {
+        return if done == request.note {
+            Ok(())
+        } else {
+            Err(closed(done))
+        };
+    }
+    check_size(&request.roster, MAX_ROSTER as u64)?;
+    let present = open_vault(db, source)?;
+    let generation = match (&present, request.head) {
+        (Some(vault), Some(head)) => {
+            vault.check_writable()?;
+            if vault.pending || vault.head != head || vault.roster_rev != request.roster_rev {
+                return Err(Code::Conflict.into());
+            }
+            vault.generation
+        }
+        // Somebody believes the vault is lost, and it is here.
+        (Some(_), None) => return Err(Code::Conflict.into()),
+        (None, None) => lost_generation(db, source)?,
+        (None, Some(_)) => return Err(Code::UnknownVault.into()),
+    };
+    if note.generation != generation + 1 {
+        return Err(Code::BadRequest.into());
+    }
+    let next = open_vault(db, note.successor)?.ok_or(Code::Conflict)?;
+    let named = Keys {
+        member: note.member_pub,
+        admin: note.admin_pub,
+    };
+    if !next.pending
+        || next.source != Some(source)
+        || self::keys(db, note.successor)? != named
+        || active(db, next.vid)?.id != request.snapshot
+    {
+        return Err(Code::Conflict.into());
+    }
+    record(db, &note, &request.note)?;
+    db.execute(
+        "UPDATE vaults SET state = 'active', expires_at = NULL, roster_rev = ?, roster = ?
+         WHERE vid = ?",
+        params![request.roster_rev + 1, request.roster, next.vid],
+    )?;
+    Ok(())
+}
+
+/// Stores a transition and closes its source, whose content is deleted in small steps later.
+fn record(db: &Connection, transition: &Transition, note: &Note) -> Result<()> {
+    db.execute(
+        "INSERT INTO transitions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            transition.source.0,
+            transition.successor.0,
+            transition.op_id.0,
+            transition.generation,
+            transition.admin_pub,
+            transition.member_pub,
+            note.body,
+            note.signature,
+        ],
+    )
+    .map_err(taken_is_conflict)?;
+    let source: Option<i64> = db
+        .query_row(
+            "SELECT vid FROM vaults WHERE id = ?",
+            [transition.source.0],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(vid) = source {
+        retire(db, vid, "closed")?;
+    }
+    let mut others = db.prepare_cached(
+        "SELECT vid FROM vaults WHERE state = 'pending' AND source_id = ? AND id <> ?",
+    )?;
+    let others = others
+        .query_map(params![transition.source.0, transition.successor.0], |r| {
+            r.get::<_, i64>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for vid in others {
+        retire(db, vid, "dropped")?;
+    }
+    Ok(())
+}
+
+/// Takes a vault out of use. [`sweep`] deletes its content.
+fn retire(db: &Connection, vid: i64, state: &str) -> Result<()> {
+    db.execute(
+        "UPDATE vaults SET state = ?, expires_at = NULL, held = 0, snapshot_bytes = 0,
+                tail_bytes = 0, tail_count = 0 WHERE vid = ?",
+        params![state, vid],
+    )?;
+    db.execute(
+        "UPDATE images SET phase = 'dropped', reserved_bytes = 0 WHERE vid = ?",
+        [vid],
+    )?;
+    Ok(())
+}
+
+/// Learns after a restore which vaults were replaced since the backup. Each note has to be signed
+/// by the administrator of its source, whose key is here already or comes from the note before.
+///
+/// Returns how many were new. Vaults that take writes are left alone: they are either newer than
+/// the notes, or an administrator has confirmed them.
+pub fn hand_over(db: &Connection, notes: &[Note]) -> Result<usize> {
+    let mut new = 0;
+    for note in notes {
+        // Read once without trusting it, to find the key to check it with.
+        let source = Transition::decode(&note.body)
+            .map_err(|_| Code::BadRequest)?
+            .source;
+        let known = keys(db, source)?;
+        let content = note.verified(&known.admin).ok_or(Code::BadRequest)?;
+        if let Some(stored) = transition(db, source)? {
+            if stored == *note {
+                continue;
+            }
+            return Err(Code::Conflict.into());
+        }
+        let generation = match open_vault(db, source)? {
+            Some(vault) if vault.pending || !vault.held => return Err(Code::Conflict.into()),
+            Some(vault) => vault.generation,
+            None => lost_generation(db, source)?,
+        };
+        if content.generation != generation + 1
+            || content.successor.cell() != meta::<u32>(db, "cell")?
+        {
+            return Err(Code::BadRequest.into());
+        }
+        record(db, &content, note)?;
+        new += 1;
+    }
+    Ok(new)
+}
+
+// Device list --------------------------------------------------------------------------------
+
+pub fn roster(db: &Connection, id: VaultId) -> Result<StoredRoster> {
+    let vid = vault(db, id)?.vid;
+    Ok(db
+        .prepare_cached("SELECT roster_rev, roster FROM vaults WHERE vid = ?")?
+        .query_row([vid], |r| {
+            Ok(StoredRoster {
+                revision: r.get(0)?,
+                roster: r.get(1)?,
+            })
+        })?)
+}
+
+/// Replaces the list if nobody else did since the administrator read it. After a restore the
+/// administrator may know a much later revision, which is welcome as long as nothing else is
+/// written.
+pub fn set_roster(db: &Connection, id: VaultId, request: &StoredRoster) -> Result<()> {
+    check_size(&request.roster, MAX_ROSTER as u64)?;
+    let vault = vault(db, id)?;
+    if vault.pending {
+        return Err(Code::Conflict.into());
+    }
+    let next = if vault.held {
+        request.revision > vault.roster_rev
+    } else {
+        request.revision == vault.roster_rev + 1
+    };
+    if !next {
+        return Err(Code::Conflict.into());
+    }
+    db.execute(
+        "UPDATE vaults SET roster_rev = ?, roster = ? WHERE vid = ?",
+        params![request.revision, request.roster, vault.vid],
+    )?;
+    Ok(())
 }
 
 // Ordinary sync ------------------------------------------------------------------------------
@@ -444,6 +831,7 @@ fn after(
         head: vault.head,
         snapshot: active(db, vault.vid)?.id,
         read_only: vault.held,
+        roster_rev: vault.roster_rev,
         receipt,
         tail_count: vault.tail_count,
         tail_bytes: vault.tail_bytes,
@@ -493,6 +881,9 @@ pub fn append(
     }
     check_size(&request.batch, limits.fragment)?;
     vault_before.check_writable()?;
+    if vault_before.pending {
+        return Err(Code::Conflict.into());
+    }
     if !recognizes(db, vid, request.after)? {
         return Err(full_required(db, vid)?);
     }
@@ -500,7 +891,7 @@ pub fn append(
         return Err(Code::CompactionRequired.into());
     }
     let bytes = request.batch.len() as u64;
-    let limit = vault_before.policy.limit(&server_policy(db)?);
+    let limit = vault_before.limit(db)?;
     admit_growth(vault_before.used(), bytes, limit)?;
 
     let seq = parts(vault_before.head).0 + 1;
@@ -525,6 +916,9 @@ pub fn append(
 /// An administrator confirms that a restored vault is the latest generation.
 pub fn confirm(db: &Connection, id: VaultId) -> Result<()> {
     let vault = vault(db, id)?;
+    if vault.pending {
+        return Err(Code::Conflict.into());
+    }
     db.execute("UPDATE vaults SET held = 0 WHERE vid = ?", [vault.vid])?;
     Ok(())
 }
@@ -628,7 +1022,7 @@ pub fn begin_upload(
         .bytes
         .checked_add(tail)
         .ok_or(QuotaError::Overflow)?;
-    admit_compaction(vault.used(), total, vault.policy.limit(&server_policy(db)?))?;
+    admit_compaction(vault.used(), total, vault.limit(db)?)?;
     let (seq, tag) = parts(request.through);
     let renewed = db.execute(
         "UPDATE images SET expires_at = ? WHERE vid = ? AND image_id = ? AND phase = 'staging'
@@ -781,8 +1175,7 @@ pub fn commit_upload(
         return Err(Code::TooLarge.into());
     }
     let (tail_bytes, tail_count) = tail_after(db, vault.vid, staged.through)?;
-    let limit = vault.policy.limit(&server_policy(db)?);
-    admit_compaction(vault.used(), bytes + tail_bytes, limit)?;
+    admit_compaction(vault.used(), bytes + tail_bytes, vault.limit(db)?)?;
 
     // The old one first: only one image may be active.
     db.execute(
@@ -857,6 +1250,21 @@ pub fn sweep(db: &Connection, now: u64) -> Result<bool> {
             [now],
         )?;
     db.execute("DELETE FROM authorizations WHERE expires_at <= ?", [now])?;
+    let expired = db
+        .prepare_cached(
+            "SELECT vid FROM vaults WHERE state = 'pending' AND expires_at <= ? LIMIT 100",
+        )?
+        .query_map([now], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for vid in expired {
+        retire(db, vid, "dropped")?;
+    }
+    more |= DELETE_AT_ONCE as usize
+        == db.execute(
+            "DELETE FROM log WHERE n IN (SELECT n FROM log WHERE vid IN
+                 (SELECT vid FROM vaults WHERE state IN ('closed','dropped')) LIMIT ?)",
+            [DELETE_AT_ONCE],
+        )?;
     let dropped: Option<i64> = db
         .query_row(
             "SELECT iid FROM images WHERE phase = 'dropped' LIMIT 1",
@@ -873,6 +1281,9 @@ pub fn sweep(db: &Connection, now: u64) -> Result<bool> {
         if (deleted as i64) < DELETE_AT_ONCE {
             db.execute("DELETE FROM images WHERE iid = ?", [iid])?;
         }
+    } else {
+        // Never used, so nobody will ask what became of it.
+        db.execute("DELETE FROM vaults WHERE state = 'dropped'", [])?;
     }
     Ok(more)
 }
@@ -939,7 +1350,7 @@ pub fn usage(db: &Connection, id: VaultId) -> Result<Usage> {
 
 pub fn vaults(db: &Connection) -> Result<Vec<VaultId>> {
     Ok(db
-        .prepare("SELECT id FROM vaults ORDER BY vid")?
+        .prepare("SELECT id FROM vaults WHERE state = 'active' ORDER BY vid")?
         .query_map([], |r| r.get(0).map(VaultId))?
         .collect::<rusqlite::Result<_>>()?)
 }
@@ -964,7 +1375,7 @@ pub fn totals(db: &Connection, default_bytes: u64) -> Result<Totals> {
     let mut totals = db.query_row(
         "SELECT count(*), coalesce(sum(held), 0), count(*) FILTER (WHERE quota_bytes IS NULL),
                 count(*) FILTER (WHERE quota_bytes IS NULL AND snapshot_bytes + tail_bytes > ?),
-                coalesce(sum(snapshot_bytes + tail_bytes), 0) FROM vaults",
+                coalesce(sum(snapshot_bytes + tail_bytes), 0) FROM vaults WHERE state = 'active'",
         [default_bytes],
         |r| {
             Ok(Totals {
@@ -1009,8 +1420,8 @@ pub fn audit(db: &Connection) -> Result<Vec<String>> {
     wrong(
         "the counted snapshot size is wrong",
         "SELECT v.id FROM vaults v LEFT JOIN images i ON i.vid = v.vid AND i.phase = 'active'
-         WHERE i.iid IS NULL OR v.snapshot_bytes <> i.stored_bytes OR i.stored_bytes <>
-             length(i.manifest) + (SELECT coalesce(sum(length(body)), 0) FROM pages p WHERE p.iid = i.iid)",
+         WHERE v.state IN ('active','pending') AND (i.iid IS NULL OR v.snapshot_bytes <> i.stored_bytes OR i.stored_bytes <>
+             length(i.manifest) + (SELECT coalesce(sum(length(body)), 0) FROM pages p WHERE p.iid = i.iid))",
     )?;
     wrong(
         "the counted log size is wrong",
@@ -1018,6 +1429,11 @@ pub fn audit(db: &Connection) -> Result<Vec<String>> {
          LEFT JOIN log l ON l.vid = v.vid AND l.seq > i.through_seq GROUP BY v.vid
          HAVING v.tail_count <> count(l.n) OR v.tail_bytes <> coalesce(sum(length(l.body)), 0)
              OR v.seq <> i.through_seq + count(l.n)",
+    )?;
+    wrong(
+        "it is closed and nothing says what replaced it, or the other way round",
+        "SELECT id FROM vaults v WHERE (state = 'closed') <>
+             EXISTS (SELECT 1 FROM transitions t WHERE t.source_id = v.id)",
     )?;
     Ok(problems)
 }
@@ -1029,7 +1445,15 @@ pub fn mark_restored(db: &Connection, restore_id: u64) -> Result<()> {
         "UPDATE meta SET value = ? WHERE key = 'restore_id'",
         [restore_id.to_be_bytes()],
     )?;
-    db.execute("UPDATE vaults SET held = 1", [])?;
+    db.execute("UPDATE vaults SET held = 1 WHERE state = 'active'", [])?;
+    let pending = db
+        .prepare("SELECT vid FROM vaults WHERE state = 'pending'")?
+        .query_map([], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for vid in pending {
+        // Its administrator starts again, from what the vault holds now.
+        retire(db, vid, "dropped")?;
+    }
     db.execute("DELETE FROM authorizations", [])?;
     Ok(())
 }

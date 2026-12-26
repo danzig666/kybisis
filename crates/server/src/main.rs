@@ -187,12 +187,26 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Command::Restore { from } => {
-            let (vaults, old) = backup::restore(&from, &config.data_dir, &config.database())?;
+            let done = backup::restore(&from, &config.data_dir, &config.database())?;
+            if done.closed > 0 {
+                println!(
+                    "{} vaults in the backup had been replaced since and stay closed.",
+                    done.closed
+                );
+            }
+            if done.wrong > 0 {
+                println!(
+                    "{} replacements do not fit this backup and were left out. Is it from this \
+                     service?",
+                    done.wrong
+                );
+            }
             println!(
-                "Restored {vaults} vaults. What was there before is kept in {}.\n\
+                "Restored {} vaults. What was there before is kept in {}.\n\
                  Start the service again. Each vault accepts changes once one of its \
                  administrators confirms it.",
-                old.display()
+                done.vaults,
+                done.old.display()
             );
             Ok(())
         }

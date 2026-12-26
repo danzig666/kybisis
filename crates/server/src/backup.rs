@@ -3,11 +3,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use kybisis_core::control::{Note, Transition, decode_notes, encode_notes};
+use kybisis_core::ids::VaultId;
+use kybisis_core::wire::Code;
 use rusqlite::{Connection, OpenFlags};
 
-use crate::files::{lock, private_dir, same_owner, stamp};
+use crate::files::{lock, private_dir, same_owner, stamp, write_private};
 use crate::http::now_ms;
-use crate::store;
+use crate::store::{self, StoreError};
 
 const PREFIX: &str = "kybisis-";
 const DATABASE: &str = "cell-0.db";
@@ -88,9 +91,91 @@ pub fn prune(dir: &Path, keep: usize) -> std::io::Result<()> {
     Ok(())
 }
 
+// Transitions --------------------------------------------------------------------------------
+//
+// A backup is a day old when it is needed. A vault replaced since then would come back to life with
+// the devices that were removed from it, so what replaced what is also kept next to the backups,
+// from the moment it happens. Copying the directory off the machine copies both.
+
+/// Where the transitions are, given the directory of the backups.
+pub fn notes_dir(backups: &Path) -> PathBuf {
+    backups.join("transitions")
+}
+
+fn note_path(dir: &Path, source: VaultId) -> PathBuf {
+    // Not in base64: some file systems ignore case.
+    let name: String = source.0.iter().map(|b| format!("{b:02x}")).collect();
+    dir.join(name).with_extension("note")
+}
+
+pub fn keep_note(dir: &Path, note: &Note) -> Result<(), String> {
+    let transition = Transition::decode(&note.body).map_err(|e| format!("{e:?}"))?;
+    let path = note_path(dir, transition.source);
+    if path.exists() {
+        return Ok(());
+    }
+    let content = encode_notes(std::slice::from_ref(note)).map_err(|e| format!("{e:?}"))?;
+    private_dir(dir)
+        .and_then(|()| write_private(&path, &content))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Keeps the transitions that were stored without getting that far.
+pub fn keep_notes(db: &Connection, dir: &Path) -> Result<(), String> {
+    for note in store::transitions(db).map_err(|e| e.to_string())? {
+        keep_note(dir, &note)?;
+    }
+    Ok(())
+}
+
+fn read_notes(dir: &Path, into: &mut Vec<Note>) -> Result<(), String> {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "note") {
+            let content = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            into.extend(
+                decode_notes(&content).map_err(|_| format!("{} is damaged", path.display()))?,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Applies what is known to have happened after the backup. Returns how many vaults it closed and
+/// how many notes contradict the backup.
+fn catch_up(db: &Connection, notes: Vec<Note>) -> Result<(usize, usize), StoreError> {
+    let mut notes: Vec<(u64, Note)> = notes
+        .into_iter()
+        .filter_map(|note| Some((Transition::decode(&note.body).ok()?.generation, note)))
+        .collect();
+    notes.sort_by_key(|(generation, _)| *generation);
+    let (mut closed, mut wrong) = (0, 0);
+    for (_, note) in notes {
+        match store::hand_over(db, &[note]) {
+            Ok(new) => closed += new,
+            // About a vault created after the backup.
+            Err(e) if e.code() == Code::UnknownVault => {}
+            Err(StoreError::Refused(_)) => wrong += 1,
+            Err(other) => return Err(other),
+        }
+    }
+    Ok((closed, wrong))
+}
+
+#[derive(Debug)]
+pub struct Restored {
+    pub vaults: u64,
+    /// Vaults in the backup that had been replaced since.
+    pub closed: usize,
+    /// Transitions that do not fit the backup.
+    pub wrong: usize,
+    /// Where the previous database is.
+    pub old: PathBuf,
+}
+
 /// Puts a backup in place of the database. The present one is kept beside it. Every vault stays
 /// closed to writes until its administrator confirms it.
-pub fn restore(from: &Path, data_dir: &Path, database: &Path) -> Result<(u64, PathBuf), String> {
+pub fn restore(from: &Path, data_dir: &Path, database: &Path) -> Result<Restored, String> {
     let source = if from.is_dir() {
         from.join(DATABASE)
     } else {
@@ -101,11 +186,22 @@ pub fn restore(from: &Path, data_dir: &Path, database: &Path) -> Result<(u64, Pa
     }
     private_dir(data_dir).map_err(|e| format!("{}: {e}", data_dir.display()))?;
     let _lock = lock(data_dir)?;
+    let mut notes = Vec::new();
+    read_notes(&notes_dir(&data_dir.join("backups")), &mut notes)?;
+    if let Some(beside) = source.parent().and_then(Path::parent) {
+        read_notes(&notes_dir(beside), &mut notes)?;
+    }
+    // Damage may be the reason for the restore, so this one only helps if it can.
+    if database.exists()
+        && let Ok(db) = Connection::open(database)
+    {
+        notes.extend(store::transitions(&db).unwrap_or_default());
+    }
     let fresh = database.with_extension("restoring");
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", fresh.display());
     let _ = fs::remove_file(&fresh);
     fs::copy(&source, &fresh).map_err(|e| failed(&e))?;
-    let prepare = || -> Result<u64, String> {
+    let prepare = || -> Result<(u64, usize, usize), String> {
         let identity = store::Identity {
             cell: 0,
             service: [0; 16],
@@ -122,13 +218,14 @@ pub fn restore(from: &Path, data_dir: &Path, database: &Path) -> Result<(u64, Pa
         }
         store::mark_restored(&db, u64::from_be_bytes(crate::http::random()))
             .map_err(|e| failed(&e))?;
+        let (closed, wrong) = catch_up(&db, notes).map_err(|e| failed(&e))?;
         let vaults = store::totals(&db, 1).map_err(|e| failed(&e))?.vaults;
         // Back to a single file, so that renaming it moves everything.
         db.pragma_update(None, "journal_mode", "DELETE")
             .map_err(|e| failed(&e))?;
-        Ok(vaults)
+        Ok((vaults, closed, wrong))
     };
-    let vaults = prepare().inspect_err(|_| {
+    let (vaults, closed, wrong) = prepare().inspect_err(|_| {
         let _ = fs::remove_file(&fresh);
     })?;
     same_owner(&fresh, data_dir).map_err(|e| failed(&e))?;
@@ -150,5 +247,10 @@ pub fn restore(from: &Path, data_dir: &Path, database: &Path) -> Result<(u64, Pa
         fs::rename(database, &old).map_err(|e| failed(&e))?;
     }
     fs::rename(&fresh, database).map_err(|e| failed(&e))?;
-    Ok((vaults, old))
+    Ok(Restored {
+        vaults,
+        closed,
+        wrong,
+        old,
+    })
 }

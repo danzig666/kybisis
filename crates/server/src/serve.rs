@@ -192,6 +192,13 @@ impl Service {
     }
 
     async fn sweep(self: Arc<Service>) {
+        let dir = backup::notes_dir(&self.config().data_dir.join("backups"));
+        let keep = move |db: &rusqlite::Connection| {
+            backup::keep_notes(db, &dir).map_err(StoreError::Unusable)
+        };
+        if let Err(error) = self.app.read(keep).await {
+            eprintln!("transitions are not kept with the backups: {error}");
+        }
         let mut stopped = self.app.stop.clone();
         loop {
             let more = self
