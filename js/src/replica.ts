@@ -86,6 +86,8 @@ const NOTHING: Clock = { ms: 0, counter: 0 };
 export class View {
   readonly records = new Map<string, Change>();
   held: Change[] = [];
+  /** Keys of the records that were merged into. Whoever stores them empties it. */
+  readonly touched = new Set<string>();
 
   /**
    * Merges a change, but holds back fields stamped after `limit`. The vector applies at once.
@@ -111,6 +113,7 @@ export class View {
     const key = keyOf(change);
     const mine = this.records.get(key);
     this.records.set(key, mine ? { ...change, state: merge(mine.state, change.state) } : change);
+    this.touched.add(key);
   }
 
   private hold(change: Change) {

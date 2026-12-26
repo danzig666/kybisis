@@ -171,6 +171,11 @@ export class Client {
     return this.active;
   }
 
+  /** Operation ID of the batch being submitted. */
+  get sending(): Bytes | undefined {
+    return this.batch?.opId;
+  }
+
   get isReadOnly(): boolean {
     return this.paused;
   }

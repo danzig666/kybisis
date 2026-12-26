@@ -1,0 +1,149 @@
+// Changes a device in memory and in its store as one step.
+
+import { Device } from "./device.ts";
+import { EditError } from "./replica.ts";
+import { SyncError } from "./service.ts";
+import type { Store } from "./store.ts";
+
+const failed = (error: unknown) =>
+  error instanceof SyncError ? error : (
+    new SyncError("storage", `the local copy cannot be used: ${(error as Error)?.message ?? error}`)
+  );
+
+/**
+ * Steps run one after the other, and none of them may wait for the network. If somebody else used
+ * the store in the meantime, a step is repeated on what is there now. So it must not change
+ * anything but the device.
+ */
+export class Keeper {
+  private readonly store: Store;
+  private current: Device | undefined;
+  private revision = 0;
+  /** Whether `current` is known to differ from the store. */
+  private stale = true;
+  private last: Promise<unknown> = Promise.resolve();
+  /** After every change of what the app can see or of the exchange. */
+  onChange: () => void = () => {};
+
+  constructor(store: Store) {
+    this.store = store;
+    store.watch?.(() => {
+      this.stale = true;
+      // Nothing depends on this. It shows what others did.
+      this.refresh().catch(() => {});
+    });
+  }
+
+  /** As of the last step. */
+  get device(): Device | undefined {
+    return this.current;
+  }
+
+  /** Reads what others wrote. Undefined if the store has no device. */
+  refresh(): Promise<Device | undefined> {
+    return this.queue(async () => {
+      if (await this.reload()) this.onChange();
+      return this.current;
+    });
+  }
+
+  /** Puts a device into an empty store. */
+  begin(device: Device): Promise<void> {
+    return this.queue(async () => {
+      await this.reload();
+      const taken = () => new SyncError("storage", "this app is connected already");
+      if (this.current) throw taken();
+      if (!(await this.save(device))) throw taken();
+    });
+  }
+
+  /** Runs a step. It is stored when this resolves, and undone if this rejects. */
+  update<T>(step: (device: Device) => T): Promise<T> {
+    return this.queue(async () => {
+      for (;;) {
+        await this.reload();
+        const device = this.current;
+        if (!device) throw new SyncError("storage", "this app is not connected");
+        let result: T;
+        try {
+          result = step(device);
+        } catch (error) {
+          // A refused edit has changed nothing. Anything else may have stopped halfway.
+          if (!(error instanceof EditError) || device.takeChanges().size > 0) await this.undo();
+          throw error;
+        }
+        if (await this.save(device)) return result;
+      }
+    });
+  }
+
+  /** Forgets the device, for good. */
+  clear(): Promise<void> {
+    return this.queue(async () => {
+      try {
+        await this.store.clear();
+      } catch (error) {
+        throw failed(error);
+      }
+      this.current = undefined;
+      this.stale = true;
+      this.onChange();
+    });
+  }
+
+  close(): Promise<void> {
+    return this.queue(async () => this.store.close());
+  }
+
+  private queue<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.last.then(run);
+    this.last = result.catch(() => {});
+    return result;
+  }
+
+  private async save(device: Device): Promise<boolean> {
+    const changes = device.takeChanges();
+    if (changes.size === 0) return true;
+    // Shown at once. If it cannot be stored, it disappears again.
+    this.current = device;
+    let stored: boolean;
+    try {
+      stored = await this.store.commit(this.revision, changes);
+    } catch (error) {
+      await this.undo();
+      throw failed(error);
+    }
+    if (stored) {
+      this.revision++;
+      this.onChange();
+    } else {
+      this.stale = true;
+    }
+    return stored;
+  }
+
+  private async undo() {
+    this.stale = true;
+    try {
+      await this.reload();
+      this.onChange();
+    } catch {
+      // The next step tries again.
+    }
+  }
+
+  private async reload(): Promise<boolean> {
+    if (!this.stale) return false;
+    // First, because somebody may write again while this reads.
+    this.stale = false;
+    try {
+      const { revision, entries } = await this.store.load();
+      this.current = Device.load(entries);
+      this.revision = revision;
+      return true;
+    } catch (error) {
+      this.stale = true;
+      throw failed(error);
+    }
+  }
+}
