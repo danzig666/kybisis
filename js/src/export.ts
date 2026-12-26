@@ -6,9 +6,9 @@ import { Decrypter, Encrypter } from "age-encryption";
 
 import { readArchive, writeArchive } from "./archive.ts";
 import { compareBytes, type Bytes } from "./bytes.ts";
-import { encode, type Value } from "./cbor.ts";
+import { encode } from "./cbor.ts";
 import { EditError, sizeOf, type Change, type Replica } from "./replica.ts";
-import type { RecordState } from "./record.ts";
+import { valuesOf } from "./record.ts";
 import { damaged, invalid } from "./service.ts";
 import type { Session } from "./session.ts";
 
@@ -102,13 +102,6 @@ export interface Import {
   deletedThere: number;
   /** About how much the added records take. */
   addedBytes: number;
-}
-
-function valuesOf(state: RecordState): Map<string, Value> | undefined {
-  if (!state.fields) return undefined;
-  const values = new Map<string, Value>();
-  for (const [name, { op }] of state.fields) if (op !== "clear") values.set(name, op.set);
-  return values;
 }
 
 /** Compares an archive with what is here. */

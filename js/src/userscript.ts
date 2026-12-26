@@ -20,6 +20,7 @@
 import { compareBytes, type Bytes } from "./bytes.ts";
 import { decode, encode } from "./cbor.ts";
 import { Device, type Extra } from "./device.ts";
+import { remember } from "./history.ts";
 import { base64, fromBase64, toText } from "./http.ts";
 import type { Host } from "./service.ts";
 import type { Changes, Contents, Store } from "./store.ts";
@@ -136,6 +137,7 @@ export class UserscriptStore implements Store {
         if (number < this.since || this.merged.has(name)) continue;
         this.merged.add(name);
         replica.absorb(Device.editsIn(entries).map((e) => e.pending), id);
+        device.history = remember(device.history, Device.historyIn(entries));
         // Without a service, there may be more in one copy than in the next.
         if (device.isConnected || entries.has("identity")) continue;
         const records = [...Device.recordsIn(entries).values()];

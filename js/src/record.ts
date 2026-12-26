@@ -18,6 +18,14 @@ export interface RecordState {
   fields: Map<string, FieldWrite> | undefined;
 }
 
+/** The fields that have a value. Undefined for a deleted record. */
+export function valuesOf(state: RecordState): Map<string, Value> | undefined {
+  if (!state.fields) return undefined;
+  const values = new Map<string, Value>();
+  for (const [name, { op }] of state.fields) if (op !== "clear") values.set(name, op.set);
+  return values;
+}
+
 /** How deep arrays and maps in one field may be nested. */
 const MAX_VALUE_DEPTH = 16;
 
