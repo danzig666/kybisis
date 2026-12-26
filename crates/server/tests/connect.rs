@@ -335,6 +335,28 @@ fn a_device_that_got_no_answer_is_on_the_list() {
     assert_eq!(names(&mut a), ["a", "Phone"]);
 }
 
+/// The service refuses without reading the body. The device is still sending it.
+#[test]
+fn a_refusal_arrives_while_the_body_is_on_its_way() {
+    use std::io::{Read, Write};
+    let server = Server::new();
+    let path = format!("/v1/connect/{}/display/0", to_text(&[7; 16]));
+    for size in [1, 200_000] {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        let head = format!("POST {path} HTTP/1.1\r\nhost: test\r\ncontent-length: {size}\r\n\r\n");
+        stream.write_all(head.as_bytes()).unwrap();
+        // By now it has answered.
+        thread::sleep(Duration::from_millis(200));
+        stream.write_all(&vec![0; size]).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let mut answer = Vec::new();
+        let begun = Instant::now();
+        stream.read_to_end(&mut answer).unwrap();
+        assert!(answer.starts_with(b"HTTP/1.1 404"), "{size} bytes");
+        assert!(begun.elapsed() < Duration::from_secs(1));
+    }
+}
+
 #[test]
 fn digits_connect_without_a_camera() {
     let server = Server::new();

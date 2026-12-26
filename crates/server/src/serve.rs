@@ -21,6 +21,7 @@ use crate::config::{Config, Creation, Tls};
 use crate::control;
 use crate::files::{Lock, lock, private_dir};
 use crate::http::{App, Waiters, now_ms, random};
+use crate::linger::Lingering;
 use crate::store::{self, Identity, StoreError};
 use crate::tls::{ACME_ALPN, Acme, Certificates, server_config};
 use crate::writer::{Shared, Writer};
@@ -502,7 +503,7 @@ async fn serve_connection(
         .max_concurrent_streams(32)
         .max_header_list_size(16 * 1024);
     let service = service_fn(move |request| app.clone().handle(request, peer));
-    let connection = builder.serve_connection(TokioIo::new(stream), service);
+    let connection = builder.serve_connection(TokioIo::new(Lingering::new(stream)), service);
     tokio::pin!(connection);
     tokio::select! {
         _ = connection.as_mut() => {}

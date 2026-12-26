@@ -11,6 +11,7 @@ pub mod files;
 pub mod http;
 pub mod install;
 pub mod limiter;
+mod linger;
 pub mod relay;
 pub mod serve;
 pub mod store;
