@@ -25,7 +25,7 @@ use kybisis_core::wire::{
 };
 
 use crate::data::{Data, Held, Shared};
-use crate::http::{Error, Http, random};
+use crate::http::{Dial, Error, Http, random};
 use crate::local::{Local, Touched};
 use crate::place::{Identity, Place};
 
@@ -76,16 +76,23 @@ pub struct Session {
 impl Session {
     /// Creates a vault with a setup link from the operator. `name` is what the other devices call
     /// this one.
-    pub fn create(path: &Path, link: &str, app: &str, name: &str) -> Result<Session, Error> {
+    pub fn create(
+        dial: &Dial,
+        path: &Path,
+        link: &str,
+        app: &str,
+        name: &str,
+    ) -> Result<Session, Error> {
         let bad = || Error::Invalid("this is not a setup link".to_owned());
         let (origin, token) = link.trim().split_once("/c#setup=").ok_or_else(bad)?;
         let token = from_text(token).ok_or_else(bad)?;
         let delivery = DeliveryKey::new(random());
-        Session::found(path, origin, app, name, delivery, Some(token))
+        Session::found(dial, path, origin, app, name, delivery, Some(token))
     }
 
     /// Creates a vault at a service that lets anyone do so, or with the `token` of a setup link.
     pub(crate) fn found(
+        dial: &Dial,
         path: &Path,
         origin: &str,
         app: &str,
@@ -93,7 +100,7 @@ impl Session {
         delivery: DeliveryKey,
         token: Option<[u8; 16]>,
     ) -> Result<Session, Error> {
-        let mut http = Http::new(origin)?;
+        let mut http = dial.http(origin)?;
         let info = http.info()?;
         if info.create == "closed" || (token.is_none() && info.create != "open") {
             return Err(Error::Refused(Code::NotAllowed.into()));
@@ -145,12 +152,13 @@ impl Session {
     ///
     /// `delivery` is the key whose public half was given to the administrator.
     pub fn join(
+        dial: &Dial,
         path: &Path,
         app: &str,
         delivery: DeliveryKey,
         granted: &Granted,
     ) -> Result<Session, Error> {
-        let http = Http::new(&granted.origin)?;
+        let http = dial.http(&granted.origin)?;
         let identity = Identity {
             origin: granted.origin.clone(),
             app: app.to_owned(),
@@ -180,7 +188,12 @@ impl Session {
         Ok(Session::with(data, Arc::default(), http, identity, place))
     }
 
+    /// With the network stack of this library.
     pub fn open(path: &Path) -> Result<Session, Error> {
+        Session::open_by(&Dial::system()?, path)
+    }
+
+    pub fn open_by(dial: &Dial, path: &Path) -> Result<Session, Error> {
         let mut local = Local::open(path)?;
         let incomplete = || Error::Local("it is incomplete".to_owned());
         let (identity, place) = Identity::decode(&local.get("identity")?.ok_or_else(incomplete)?)?;
@@ -192,7 +205,7 @@ impl Session {
         }
         // The allowance may have changed since. Asking once more costs one request.
         client.retry_space();
-        let http = Http::new(&identity.origin)?;
+        let http = dial.http(&identity.origin)?;
         let mut session = Session::with(
             Data { client, local },
             Arc::default(),

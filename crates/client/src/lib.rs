@@ -14,7 +14,7 @@ mod recovery;
 mod session;
 mod transport;
 
-pub use crate::http::{Error, Http};
+pub use crate::http::{Dial, Error, Http, Interrupt, Reason};
 #[cfg(feature = "archive")]
 pub use archive::{Import, read_archive};
 pub use connect::{Display, Met, NewDevice, read, read_digits};

@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Server, field, text};
+use common::{Server, dial, field, text};
 use kybisis_client::{Error, Http, Lost, Outcome, Session, read_sheet};
 use kybisis_core::cbor::Value;
 use kybisis_core::recovery::RecoveryCode;
@@ -19,7 +19,14 @@ fn names(session: &mut Session) -> Vec<String> {
 }
 
 fn recover(server: &Server, name: &str, code: &RecoveryCode) -> Result<Session, Lost> {
-    Session::recover(&server.path(name), &server.origin, code, name, false)
+    Session::recover(
+        &dial(),
+        &server.path(name),
+        &server.origin,
+        code,
+        name,
+        false,
+    )
 }
 
 /// The service has nothing for this sheet.
@@ -140,7 +147,7 @@ fn a_restored_service_needs_the_users_word() {
     assert!(matches!(refused, Err(Lost::Restored)));
     assert!(!server.path("new").exists());
     let path = server.path("new");
-    let mut new = Session::recover(&path, &server.origin, &code, "new", true).unwrap();
+    let mut new = Session::recover(&dial(), &path, &server.origin, &code, "new", true).unwrap();
     assert_eq!(new.sync().unwrap(), Outcome::Current);
     assert_eq!(text(&new, "1").unwrap(), "hello");
     assert!(text(&new, "2").is_none(), "it was only on the lost device");

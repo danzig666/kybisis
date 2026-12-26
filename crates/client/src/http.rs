@@ -2,8 +2,8 @@
 
 use std::fmt;
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http::{Method, Request, Response};
 use kybisis_core::cbor;
@@ -36,7 +36,9 @@ pub enum Error {
     Damaged(&'static str),
     Local(String),
     Edit(EditError),
-    /// A wait ended because this device has something else to do.
+    /// Connecting devices did not work, for a reason that the user can do something about.
+    Connecting(Reason),
+    /// Someone ended it on purpose.
     Interrupted,
 }
 
@@ -54,6 +56,7 @@ impl fmt::Display for Error {
             Error::Invalid(why) => write!(f, "invalid data: {why}"),
             Error::Damaged(what) => write!(f, "{what} cannot be trusted"),
             Error::Local(why) => write!(f, "local copy: {why}"),
+            Error::Connecting(reason) => reason.fmt(f),
             Error::Interrupted => f.write_str("interrupted"),
             Error::Edit(EditError::NotLive) => f.write_str("there is no such record"),
             Error::Edit(EditError::NotDeleted) => f.write_str("the record is not deleted"),
@@ -66,6 +69,40 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Why devices were not connected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// Nothing that leads to a device, a service or a recovery sheet.
+    NotACode,
+    /// Too old, or the other device stopped.
+    Expired,
+    Used,
+    WrongDigits,
+    Declined,
+    /// Digits need to be looked up somewhere.
+    NoRelay,
+    /// The code or sheet is for another app.
+    OtherApp,
+    OldSheet,
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Reason::NotACode => "this does not lead to a device or a service",
+            Reason::Expired => "the code has expired, or the other device stopped; show a new one",
+            Reason::Used => "another device has used this code; show a new one",
+            Reason::WrongDigits => "the digits were not the same; show new ones",
+            Reason::Declined => "the other device declined",
+            Reason::NoRelay => "a service where the devices can meet is missing",
+            Reason::OtherApp => "it belongs to another application",
+            Reason::OldSheet => {
+                "the service does not know this sheet; it may have been replaced by a newer one"
+            }
+        })
+    }
+}
 
 impl From<cbor::Error> for Error {
     fn from(error: cbor::Error) -> Error {
@@ -102,7 +139,11 @@ impl From<RosterError> for Error {
 
 impl From<Broken> for Error {
     fn from(error: Broken) -> Error {
-        Error::Invalid(error.to_string())
+        match error {
+            Broken::WrongDigits => Error::Connecting(Reason::WrongDigits),
+            Broken::Declined => Error::Connecting(Reason::Declined),
+            other => Error::Invalid(other.to_string()),
+        }
     }
 }
 
@@ -135,15 +176,18 @@ impl fmt::Debug for Keys {
     }
 }
 
-/// Ends a request that waits for news, from another thread.
+/// Ends requests and pauses from another thread.
 #[derive(Clone, Default)]
-pub struct Interrupt(Arc<Mutex<Waiting>>);
+pub struct Interrupt(Arc<(Mutex<Running>, Condvar)>);
 
 #[derive(Default)]
-struct Waiting {
-    /// Interruptions so far. One that comes before the wait has begun counts too.
+struct Running {
+    /// Interruptions so far. One that comes before a wait has begun counts too.
     count: u64,
-    waits: Option<Sender<Option<Answer>>>,
+    /// Nothing may begin any more.
+    stopped: bool,
+    /// The request that is on its way, and whether it only waits for news.
+    request: Option<(Sender<Option<Answer>>, bool)>,
 }
 
 type Answer = Result<Response<Vec<u8>>, String>;
@@ -155,56 +199,133 @@ impl fmt::Debug for Interrupt {
 }
 
 impl Interrupt {
-    pub fn count(&self) -> u64 {
-        self.0.lock().expect("nobody panics holding it").count
+    fn running(&self) -> MutexGuard<'_, Running> {
+        self.0.0.lock().expect("nobody panics holding it")
     }
 
+    pub fn count(&self) -> u64 {
+        self.running().count
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.running().stopped
+    }
+
+    /// Ends a wait for news. Everything else goes on.
     pub fn interrupt(&self) {
-        let mut waiting = self.0.lock().expect("nobody panics holding it");
-        waiting.count += 1;
-        if let Some(waits) = waiting.waits.take() {
-            let _ = waits.send(None);
+        let mut running = self.running();
+        running.count += 1;
+        if let Some((request, true)) = &running.request {
+            let _ = request.send(None);
         }
     }
 
-    /// Runs a request on a thread of its own, and gives up on it when there was an interruption
-    /// after the first `since`. Nothing stops the request. It ends by itself at the latest when the
-    /// service is tired of waiting, and at once if this device writes something.
-    fn run(&self, network: &Network, request: Request<Vec<u8>>, since: u64) -> Option<Answer> {
+    /// Ends everything, for good.
+    pub fn stop(&self) {
+        let mut running = self.running();
+        running.stopped = true;
+        if let Some((request, _)) = &running.request {
+            let _ = request.send(None);
+        }
+        self.0.1.notify_all();
+    }
+
+    /// Pauses. Returns false if it was stopped.
+    pub fn pause(&self, time: Duration) -> bool {
+        let running = self.running();
+        let goes_on = |running: &mut Running| !running.stopped;
+        let result = self.0.1.wait_timeout_while(running, time, goes_on);
+        !result.expect("nobody panics holding it").0.stopped
+    }
+
+    /// Runs a request on a thread of its own, and gives up on it when it was stopped. One that waits
+    /// for news also ends if there was an interruption after the first `since`.
+    ///
+    /// Nothing stops the request itself. It ends at the latest when the service is tired of
+    /// waiting, and at once if this device writes something.
+    fn run(
+        &self,
+        network: &Network,
+        request: Request<Vec<u8>>,
+        since: Option<u64>,
+    ) -> Option<Answer> {
         let (answers, answer) = channel();
-        let _alive = answers.clone();
         {
-            let mut waiting = self.0.lock().expect("nobody panics holding it");
-            if waiting.count != since {
+            let mut running = self.running();
+            if running.stopped || since.is_some_and(|since| running.count != since) {
                 return None;
             }
-            waiting.waits = Some(answers.clone());
+            running.request = Some((answers.clone(), since.is_some()));
         }
         let network = network.clone();
         let started = std::thread::Builder::new()
-            .name("kybisis-wait".to_owned())
+            .name("kybisis-request".to_owned())
             .spawn(move || {
                 let run = std::panic::AssertUnwindSafe(|| network.run(request));
                 let answer = std::panic::catch_unwind(run);
                 let failed = |_| Err("the network stack failed".to_owned());
                 let _ = answers.send(Some(answer.unwrap_or_else(failed)));
             });
-        if let Err(error) = started {
-            return Some(Err(error.to_string()));
-        }
-        let answer = answer.recv().expect("this function has a sender");
-        self.0.lock().expect("nobody panics holding it").waits = None;
+        let answer = match started {
+            Ok(_) => answer.recv().unwrap_or_default(),
+            Err(error) => Some(Err(error.to_string())),
+        };
+        self.running().request = None;
         answer
     }
 }
 
 /// The service's clock minus this device's, once an answer has told.
-pub type Offset = Arc<Mutex<Option<i64>>>;
+type Offset = Arc<Mutex<Option<i64>>>;
 
-pub fn time(offset: &Offset) -> TimeSource {
+fn time(offset: &Offset) -> TimeSource {
     TimeSource {
         wall_ms: wall_ms(),
         offset_ms: *offset.lock().expect("nobody panics holding it"),
+    }
+}
+
+/// How this program connects to services.
+#[derive(Clone, Debug)]
+pub struct Dial {
+    network: Network,
+    offset: Offset,
+    interrupt: Option<Interrupt>,
+}
+
+impl Dial {
+    pub fn new(network: Network) -> Dial {
+        Dial {
+            network,
+            offset: Offset::default(),
+            interrupt: None,
+        }
+    }
+
+    pub fn system() -> Result<Dial, Error> {
+        Ok(Dial::new(default_transport()?))
+    }
+
+    /// The same, for requests that end when `interrupt` says so.
+    pub fn until(&self, interrupt: &Interrupt) -> Dial {
+        Dial {
+            interrupt: Some(interrupt.clone()),
+            ..self.clone()
+        }
+    }
+
+    /// The time, as the service that answered last sees it.
+    pub fn time(&self) -> TimeSource {
+        time(&self.offset)
+    }
+
+    pub fn http(&self, origin: &str) -> Result<Http, Error> {
+        Http::check(origin)?;
+        Ok(Http {
+            offset: self.offset.clone(),
+            interrupt: self.interrupt.clone(),
+            ..Http::unchecked(origin, self.network.clone())
+        })
     }
 }
 
@@ -213,8 +334,9 @@ pub fn time(offset: &Offset) -> TimeSource {
 pub struct Http {
     network: Network,
     origin: String,
-    pub(crate) offset: Offset,
-    pub(crate) interrupt: Interrupt,
+    offset: Offset,
+    /// Without it, requests cannot be ended early.
+    pub(crate) interrupt: Option<Interrupt>,
     /// Set for a request that may wait: the interruptions that were taken into account already.
     pub(crate) since: Option<u64>,
     pub restore_id: Option<u64>,
@@ -228,6 +350,22 @@ impl Http {
     }
 
     pub fn with(origin: &str, network: Arc<dyn Transport>) -> Result<Http, Error> {
+        Dial::new(network).http(origin)
+    }
+
+    fn unchecked(origin: &str, network: Network) -> Http {
+        Http {
+            network,
+            origin: origin.to_owned(),
+            offset: Offset::default(),
+            interrupt: None,
+            since: None,
+            restore_id: None,
+            policy: None,
+        }
+    }
+
+    fn check(origin: &str) -> Result<(), Error> {
         let (scheme, rest) = origin
             .split_once("://")
             .ok_or_else(|| Error::Invalid(format!("{origin} is not an address")))?;
@@ -242,15 +380,7 @@ impl Http {
         if scheme != "https" && !(scheme == "http" && local) {
             return Err(Error::Invalid(format!("{origin} does not use https")));
         }
-        Ok(Http {
-            network,
-            origin: origin.to_owned(),
-            offset: Offset::default(),
-            interrupt: Interrupt::default(),
-            since: None,
-            restore_id: None,
-            policy: None,
-        })
+        Ok(())
     }
 
     pub fn origin(&self) -> &str {
@@ -259,10 +389,6 @@ impl Http {
 
     pub fn time(&self) -> TimeSource {
         time(&self.offset)
-    }
-
-    pub(crate) fn network(&self) -> Network {
-        self.network.clone()
     }
 
     pub fn info(&mut self) -> Result<Info, Error> {
@@ -391,10 +517,9 @@ impl Http {
             .body(body.unwrap_or_default().to_vec())
             .map_err(|e| Error::Invalid(e.to_string()))?;
         let sent = wall_ms();
-        let answer = match self.since {
-            Some(since) => self
-                .interrupt
-                .run(&self.network, request, since)
+        let answer = match &self.interrupt {
+            Some(interrupt) => interrupt
+                .run(&self.network, request, self.since)
                 .ok_or(Error::Interrupted)?,
             None => self.network.run(request),
         };

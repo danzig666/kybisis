@@ -8,7 +8,7 @@ use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::recovery::RecoveryCode;
 use kybisis_core::wire::Code;
 
-use crate::http::{Error, Http, random};
+use crate::http::{Dial, Error, Reason, random};
 use crate::members::{ATTEMPTS, blocked, too_busy};
 use crate::place::{Identity, Place, not_admin};
 use crate::session::{Outcome, Session};
@@ -133,6 +133,7 @@ impl Session {
     /// It becomes an administrator. `accept_restored` is the user's word that a service that was
     /// restored from a backup has the right copy.
     pub fn recover(
+        dial: &Dial,
         path: &Path,
         origin: &str,
         code: &RecoveryCode,
@@ -147,13 +148,13 @@ impl Session {
         draft.push(".recovering");
         let draft = PathBuf::from(draft);
         clear(&draft)?;
-        let result = connect(&draft, origin, code, name, accept_restored);
+        let result = connect(dial, &draft, origin, code, name, accept_restored);
         if let Err(error) = result {
             clear(&draft)?;
             return Err(error);
         }
         std::fs::rename(&draft, path).map_err(|e| Error::Local(e.to_string()))?;
-        Ok(Session::open(path)?)
+        Ok(Session::open_by(dial, path)?)
     }
 }
 
@@ -187,6 +188,7 @@ fn clear(draft: &Path) -> Result<(), Error> {
 }
 
 fn connect(
+    dial: &Dial,
     draft: &Path,
     origin: &str,
     code: &RecoveryCode,
@@ -194,14 +196,10 @@ fn connect(
     accept_restored: bool,
 ) -> Result<(), Lost> {
     for _ in 0..ATTEMPTS {
-        let mut http = Http::new(origin)?;
+        let mut http = dial.http(origin)?;
         let note = match http.recovery(code) {
             Err(Error::Refused(f)) if f.code == Code::NotFound => {
-                return Err(Error::Invalid(
-                    "the service does not know this sheet; it may have been replaced by a newer one"
-                        .to_owned(),
-                )
-                .into());
+                return Err(Error::Connecting(Reason::OldSheet).into());
             }
             other => other?,
         };

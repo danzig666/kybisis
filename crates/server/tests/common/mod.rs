@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use kybisis_client::Session;
+use kybisis_client::{Dial, Session};
 use kybisis_core::cbor::Value;
 use kybisis_core::connect::Granted;
 use kybisis_core::delivery::DeliveryKey;
@@ -118,7 +118,7 @@ impl Server {
     pub fn create(&self, name: &str) -> Session {
         let link = self.command(&["link"]).unwrap();
         let link = link.lines().next().unwrap();
-        Session::create(&self.path(name), link, "test", name).unwrap()
+        Session::create(&dial(), &self.path(name), link, "test", name).unwrap()
     }
 
     /// Adds a device without the relay.
@@ -129,7 +129,7 @@ impl Server {
     pub fn add(&self, name: &str, other: &mut Session, is_admin: bool) -> Session {
         let key = DeliveryKey::new(random());
         let granted = other.admit(name, key.public(), is_admin).unwrap();
-        Session::join(&self.path(name), "test", key, &granted).unwrap()
+        Session::join(&dial(), &self.path(name), "test", key, &granted).unwrap()
     }
 
     pub fn quota(&self, session: &Session, mib: &str) {
@@ -271,4 +271,9 @@ pub fn member_key(granted: &Granted) -> SigningKey {
     } else {
         MemberSecret::new(secret).signing_key()
     }
+}
+
+/// The network stack of the library.
+pub fn dial() -> Dial {
+    Dial::system().unwrap()
 }
