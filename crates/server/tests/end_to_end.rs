@@ -456,6 +456,9 @@ fn a_restored_server_waits_for_the_administrator() {
     a.put("notes", "1", field(Value::text("before"))).unwrap();
     a.sync().unwrap();
     b.sync().unwrap();
+    // Its position is in the backup, so the restored service still recognizes it.
+    let mut idle = server.join("idle.db", &a);
+    idle.sync().unwrap();
     let backups = server.path("backups");
     let made = server
         .command(&["backup", backups.to_str().unwrap()])
@@ -469,6 +472,10 @@ fn a_restored_server_waits_for_the_administrator() {
     server.kill();
     server.command(&from).unwrap();
     server.start();
+
+    // A device with nothing to send notices as well, in its first exchange.
+    assert_eq!(idle.sync().unwrap(), Outcome::ReadOnly);
+    assert_eq!(text(&idle, "1").unwrap(), "before");
 
     // The devices still have the later edit and offer it again after the confirmation.
     b.put("notes", "3", field(Value::text("meanwhile")))

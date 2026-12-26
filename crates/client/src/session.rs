@@ -466,7 +466,9 @@ impl Session {
             || self.client.is_out_of_space()
             || self.client.compaction_required();
         let sent = blocked || !self.client.replica.has_unsent();
-        Ok(at_head && sent && !self.client.is_downloading())
+        // An answer from a restored service makes the client forget its position and start again.
+        let settled = self.client.cursor().is_some() && !self.client.is_downloading();
+        Ok(at_head && sent && settled)
     }
 
     fn member(&mut self, method: &Method, rest: &str, body: &[u8]) -> Result<Vec<u8>, Error> {

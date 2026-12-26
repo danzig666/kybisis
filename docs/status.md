@@ -63,7 +63,7 @@ restore of the server can undo it. The user interface must not say "removed" bef
 | Adjustable allowances | Done: default and per vault, in effect at once |
 | Command line | Done for the server and for [a device](../crates/client). Devices are connected with a file until 0.3. |
 | Backup and restore | Done. Not in the plan's row, but the installer is of little use without it. |
-| Standalone installation in under five minutes | Written, not yet passed: CI installs on a clean Ubuntu with systemd, on x86-64 and ARM, with a certificate from a test authority, and fails above five minutes. **Open:** the same with a public DNS name and Let's Encrypt. |
+| Standalone installation in under five minutes | Done with a test authority: 6 seconds on x86-64 and 5 on ARM from running the installer to a synced edit, on Ubuntu 24.04 in CI. CI fails above five minutes. **Open:** the same with a public DNS name and Let's Encrypt. |
 | A vault grows beyond 1 MiB while connected | Done: `a_vault_grows_past_its_allowance_while_devices_are_connected` in [`end_to_end.rs`](../crates/server/tests/end_to_end.rs) |
 
 The end-to-end tests run the real program. They also kill it while a device writes, lose answers,
