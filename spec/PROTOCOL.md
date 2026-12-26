@@ -84,7 +84,8 @@ Bytes after the item are an error.
 
 ## 4. Records and merging
 
-*Tested: [`fixtures/merge.json`](fixtures/merge.json).*
+*Tested: [`fixtures/merge.json`](fixtures/merge.json), and whole histories of edits, sending and reading in
+[`fixtures/replica.json`](fixtures/replica.json).*
 
 ### State
 

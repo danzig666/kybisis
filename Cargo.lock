@@ -1344,6 +1344,7 @@ dependencies = [
  "kybisis-core",
  "kybisis-sim",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
