@@ -1339,6 +1339,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kybisis-ffi"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "kybisis-client",
+ "kybisis-core",
+ "tempfile",
+]
+
+[[package]]
 name = "kybisis-fixtures"
 version = "0.1.0"
 dependencies = [
@@ -1362,6 +1372,7 @@ name = "kybisis-server"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "cc",
  "clap",
  "fs4",
  "getrandom 0.4.4",

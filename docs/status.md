@@ -101,6 +101,15 @@ answers, also for the notes and repairs.
 | A private relay works without a shared service | Done: the web client uses the relay of the server it is told, and connects by link without any. |
 | Two devices without a vault make one while connecting | Done where the server has `create = "open"`, in the command line and the web client. Elsewhere one of them first needs a setup link from the server. **Open:** when a phone or computer joins a television's vault later, the offer to let it manage the vault instead. |
 
+## 0.5
+
+| Asked for | State |
+|---|---|
+| Native SDK | Done: [what an app calls](native.md), in Rust and in C. [Tests](../crates/server/tests/app.rs) with the real server cover editing before connecting and during open requests, connecting with every step, restarts, removal, a restored service and closing at any moment. A [program in C](../crates/ffi/tests/app.c) connects two apps with digits on Linux, Windows and macOS, on Linux with checks for wrong uses of memory. **Open:** Undo, recent changes, export and import, and a finished interface. |
+| Native code on televisions | Partly: the library builds for 32-bit ARM with an old glibc. **Open:** running it on one. |
+| A television pairs with a phone or the command line without typing, and with another television by digits | Done between programs on one computer. **Open:** an app, and two televisions. |
+| Favourites, `admin_pub` and membership survive reboots | Done for restarts of the app. **Open:** a real reboot. |
+
 ## Measurements
 
 Native probe (`tools/probe`), run from the command line on an LG C3 TV with webOS 10.2.2:

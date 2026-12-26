@@ -1,0 +1,293 @@
+/* Two apps in C that connect with digits. Run by crates/server/tests/c.rs with a real server:
+ *
+ *   app <address of the server> <folder for the local copies>
+ */
+#include <kybisis.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(condition)                                                                           \
+  do {                                                                                             \
+    if (!(condition)) {                                                                            \
+      KybText m = kyb_message();                                                                   \
+      fprintf(stderr, "line %d: %s (%.*s)\n", __LINE__, #condition, (int)m.length, m.data);        \
+      exit(1);                                                                                     \
+    }                                                                                              \
+  } while (0)
+
+static KybText text(const char *given) {
+  KybText out;
+  out.data = given;
+  out.length = strlen(given);
+  return out;
+}
+
+static bool is(KybText given, const char *expected) {
+  return given.length == strlen(expected) &&
+         (given.length == 0 || memcmp(given.data, expected, given.length) == 0);
+}
+
+static void changed(void *context) { *(volatile int *)context = 1; }
+
+static KybApp *open_app(const char *origin, const char *folder, const char *name, int *rang) {
+  char path[1024];
+  KybOptions options;
+  KybApp *app = NULL;
+  snprintf(path, sizeof path, "%s/%s", folder, name);
+  memset(&options, 0, sizeof options);
+  options.size = sizeof options;
+  options.path = text(path);
+  options.app = text("org.example.c");
+  options.device_name = text(name);
+  options.relay = text(origin);
+  options.is_shared = true;
+  options.changed = changed;
+  options.changed_context = rang;
+  CHECK(kyb_open(&options, &app) == KYB_OK);
+  CHECK(app != NULL);
+  return app;
+}
+
+static void put(KybApp *app, const char *id, const char *title) {
+  const uint8_t bytes[] = {1, 0, 255};
+  const uint8_t list[] = {0x82, 0x01, 0x02}; /* [1, 2] */
+  KybBytes some, cbor;
+  KybFields *fields = kyb_fields_new();
+  KybBatch *batch = kyb_batch_new();
+  some.data = bytes;
+  some.length = sizeof bytes;
+  cbor.data = list;
+  cbor.length = sizeof list;
+  CHECK(kyb_fields_text(fields, text("title"), text("replaced")) == KYB_OK);
+  CHECK(kyb_fields_text(fields, text("title"), text(title)) == KYB_OK);
+  CHECK(kyb_fields_integer(fields, text("year"), 1985) == KYB_OK);
+  CHECK(kyb_fields_number(fields, text("rating"), 8.5) == KYB_OK);
+  CHECK(kyb_fields_bool(fields, text("seen"), true) == KYB_OK);
+  CHECK(kyb_fields_null(fields, text("nothing")) == KYB_OK);
+  CHECK(kyb_fields_bytes(fields, text("bytes"), some) == KYB_OK);
+  CHECK(kyb_fields_cbor(fields, text("list"), cbor) == KYB_OK);
+  CHECK(kyb_batch_put(batch, text("films"), text(id), fields) == KYB_OK);
+  kyb_fields_free(fields); /* The batch has its own copy. */
+  CHECK(kyb_commit(app, batch) == KYB_OK);
+  CHECK(kyb_commit(app, batch) == KYB_OK); /* There is nothing left in it. */
+  kyb_batch_free(batch);
+}
+
+static void check_film(KybApp *app, const char *id, const char *title) {
+  KybList *list = kyb_list(app, text("films"));
+  KybBuffer *cbor;
+  KybText t;
+  KybBytes b;
+  int64_t n;
+  double d;
+  bool yes = false;
+  size_t at = 99;
+  CHECK(kyb_list_find(list, text(id), &at));
+  CHECK(!kyb_list_find(list, text("no such film"), &at));
+  CHECK(is(kyb_list_id(list, at), id));
+  CHECK(kyb_list_text(list, at, text("title"), &t) && is(t, title));
+  CHECK(kyb_list_integer(list, at, text("year"), &n) && n == 1985);
+  CHECK(kyb_list_number(list, at, text("year"), &d) && d == 1985);
+  CHECK(kyb_list_number(list, at, text("rating"), &d) && d == 8.5);
+  CHECK(!kyb_list_integer(list, at, text("rating"), &n));
+  CHECK(kyb_list_bool(list, at, text("seen"), &yes) && yes);
+  CHECK(kyb_list_bytes(list, at, text("bytes"), &b) && b.length == 3 && b.data[2] == 255);
+  CHECK(!kyb_list_text(list, at, text("unknown"), &t));
+  CHECK(kyb_list_kind(list, at, text("nothing")) == KYB_KIND_NULL);
+  CHECK(kyb_list_kind(list, at, text("list")) == KYB_KIND_ARRAY);
+  CHECK(kyb_list_kind(list, at, text("unknown")) == KYB_KIND_ABSENT);
+  CHECK(kyb_list_field_count(list, at) == 7);
+  CHECK(is(kyb_list_field_name(list, at, 0), "bytes"));
+  CHECK(kyb_list_field_name(list, at, 7).data == NULL);
+  cbor = kyb_list_cbor(list, at);
+  CHECK(kyb_buffer_bytes(cbor).length > 7 && kyb_buffer_bytes(cbor).data[0] == 0xa7);
+  kyb_buffer_free(cbor);
+  kyb_list_free(list);
+}
+
+static size_t count(KybApp *app) {
+  KybList *list = kyb_list(app, text("films"));
+  size_t n = kyb_list_count(list);
+  kyb_list_free(list);
+  return n;
+}
+
+/* Waits for a step, and gives it. */
+static KybStep *until(KybApp *app, KybConnecting *connecting, KybStepKind kind) {
+  uint64_t seen = 0;
+  int tries;
+  for (tries = 0; tries < 400; tries++) {
+    KybStep *step = kyb_connecting_step(connecting);
+    if (step->kind == kind) return step;
+    if (step->kind == KYB_STEP_FAILED) {
+      fprintf(stderr, "trouble %d: %.*s\n", (int)step->trouble, (int)step->message.length,
+              step->message.data);
+      exit(1);
+    }
+    kyb_step_free(step);
+    seen = kyb_wait(app, seen, 50);
+  }
+  fprintf(stderr, "step %d did not come\n", (int)kind);
+  exit(1);
+}
+
+static void until_count(KybApp *app, size_t wanted) {
+  uint64_t seen = 0;
+  int tries;
+  for (tries = 0; tries < 200 && count(app) != wanted; tries++) seen = kyb_wait(app, seen, 50);
+  CHECK(count(app) == wanted);
+}
+
+static KybStatus status_of(KybApp *app) {
+  KybStatus status;
+  memset(&status, 0, sizeof status);
+  status.size = sizeof status;
+  CHECK(kyb_status(app, &status) == KYB_OK);
+  return status;
+}
+
+/* None of this may do any harm. */
+static void misuse(KybApp *app) {
+  const char *broken = "\xff\xfe";
+  KybText bad;
+  KybOptions options;
+  KybStatus status;
+  KybFields *fields = kyb_fields_new();
+  KybBatch *batch = kyb_batch_new();
+  KybApp *none = NULL;
+  size_t index;
+  bad.data = broken;
+  bad.length = 2;
+  CHECK(kyb_open(NULL, &none) == KYB_INVALID && none == NULL);
+  memset(&options, 0, sizeof options);
+  CHECK(kyb_open(&options, &none) == KYB_INVALID && none == NULL);
+  options.size = sizeof options;
+  CHECK(kyb_open(&options, &none) == KYB_INVALID && none == NULL);
+  CHECK(kyb_message().length > 0);
+  CHECK(kyb_status(NULL, &status) == KYB_INVALID);
+  status.size = 3;
+  CHECK(kyb_status(app, &status) == KYB_INVALID);
+  CHECK(kyb_fields_text(fields, text("title"), bad) == KYB_INVALID);
+  bad.data = NULL;
+  CHECK(kyb_fields_text(fields, bad, text("title")) == KYB_INVALID);
+  CHECK(kyb_fields_integer(fields, text("n"), INT64_MAX) == KYB_INVALID);
+  CHECK(kyb_fields_integer(fields, text("n"), INT64_MIN) == KYB_INVALID);
+  CHECK(kyb_batch_put(batch, text("films"), text("x"), NULL) == KYB_INVALID);
+  CHECK(kyb_batch_delete(batch, text("films"), text("no such film")) == KYB_OK);
+  CHECK(kyb_commit(app, batch) == KYB_EDIT);
+  CHECK(kyb_message().length > 0);
+  CHECK(kyb_list(NULL, text("films")) == NULL);
+  CHECK(kyb_list_count(NULL) == 0);
+  CHECK(kyb_list_id(NULL, 0).length == 0);
+  CHECK(!kyb_list_find(NULL, text("x"), &index));
+  CHECK(kyb_connect(NULL) == NULL);
+  CHECK(kyb_sync(NULL) == KYB_INVALID);
+  CHECK(kyb_new_recovery_sheet(app, NULL) == KYB_INVALID);
+  kyb_fields_free(fields);
+  kyb_batch_free(batch);
+  kyb_fields_free(NULL);
+  kyb_batch_free(NULL);
+  kyb_list_free(NULL);
+  kyb_buffer_free(NULL);
+  kyb_step_free(NULL);
+  kyb_devices_free(NULL);
+  kyb_connecting_free(NULL);
+  kyb_close(NULL);
+}
+
+int main(int argc, char **argv) {
+  int rang[2] = {0, 0};
+  KybApp *one, *two;
+  KybConnecting *shows, *types;
+  KybStep *step, *other;
+  KybDevices *devices;
+  KybStatus status;
+  KybUsage usage;
+  KybBuffer *sheet;
+  size_t dark = 0, n;
+  CHECK(argc == 3);
+  CHECK(kyb_abi() == KYB_ABI);
+
+  one = open_app(argv[1], argv[2], "TV one", &rang[0]);
+  two = open_app(argv[1], argv[2], "TV two", &rang[1]);
+  put(one, "1", "Ran");
+  put(two, "2", "\xc3\x81lom"); /* Not only ASCII. */
+  CHECK(rang[0] && rang[1]);
+  check_film(one, "1", "Ran");
+  check_film(two, "2", "\xc3\x81lom");
+  misuse(one);
+  status = status_of(one);
+  CHECK(status.state == KYB_STATE_LOCAL && !status.is_connected && status.pending == 1);
+
+  shows = kyb_connect(one);
+  types = kyb_connect(two);
+  kyb_connecting_start(shows, false);
+  step = until(one, shows, KYB_STEP_CODE);
+  CHECK(step->trouble == KYB_TROUBLE_NONE && step->seconds_left > 60);
+  CHECK(step->digits.length > 8 && step->link.length > 20);
+  for (n = 0; n < (size_t)step->qr_width * step->qr_width; n++) dark += step->qr[n];
+  CHECK(step->qr_width > 20 && dark > n / 5 && dark < n / 2 + n / 5);
+  kyb_connecting_enter(types, step->digits);
+  kyb_step_free(step);
+  step = until(one, shows, KYB_STEP_CONFIRM);
+  other = until(two, types, KYB_STEP_CONFIRM);
+  CHECK(step->value.length > 0 && step->value.length == other->value.length);
+  CHECK(memcmp(step->value.data, other->value.data, step->value.length) == 0);
+  CHECK(is(step->other, "TV two") && is(other->other, "TV one"));
+  CHECK(!step->gives && other->gives && other->makes && step->count == 1);
+  kyb_step_free(step);
+  kyb_step_free(other);
+  kyb_connecting_confirm(shows, true);
+  kyb_connecting_confirm(types, true);
+  kyb_step_free(until(one, shows, KYB_STEP_DONE));
+  kyb_step_free(until(two, types, KYB_STEP_DONE));
+  until_count(one, 2);
+  until_count(two, 2);
+  check_film(one, "2", "\xc3\x81lom");
+  kyb_connecting_free(shows);
+
+  CHECK(kyb_sync(two) == KYB_OK);
+  status = status_of(two);
+  CHECK(status.state == KYB_STATE_CURRENT && status.is_connected && status.is_admin);
+  CHECK(status.pending == 0 && status.synced_ms > 0 && !status.has_recovery_sheet);
+  memset(&usage, 0, sizeof usage);
+  usage.size = sizeof usage;
+  CHECK(kyb_usage(two, &usage) == KYB_OK);
+  CHECK(usage.used_bytes > 0 && usage.used_bytes + usage.remaining_bytes == usage.limit_bytes);
+  CHECK(kyb_new_recovery_sheet(two, &sheet) == KYB_OK);
+  CHECK(kyb_buffer_bytes(sheet).length > 40);
+  kyb_buffer_free(sheet);
+  CHECK(status_of(two).has_recovery_sheet);
+  CHECK(kyb_new_recovery_sheet(one, &sheet) == KYB_REFUSED);
+
+  /* As after switching it off and on, with the connecting of the other one still there. */
+  kyb_close(one);
+  one = open_app(argv[1], argv[2], "TV one", &rang[0]);
+  CHECK(count(one) == 2 && status_of(one).is_connected);
+  devices = kyb_devices(two);
+  CHECK(kyb_devices_count(devices) == 2);
+  for (n = 0; n < 2; n++) {
+    KybDevice device = kyb_devices_get(devices, n);
+    CHECK(is(device.name, device.is_this ? "TV two" : "TV one"));
+    if (!device.is_this) CHECK(kyb_remove_device(two, device.key) == KYB_OK);
+  }
+  kyb_devices_free(devices);
+  for (n = 0; n < 200 && status_of(one).state != KYB_STATE_REMOVED; n++)
+    kyb_wait(one, kyb_version(one), 50);
+  CHECK(status_of(one).state == KYB_STATE_REMOVED);
+  CHECK(kyb_disconnect(one) == KYB_OK && kyb_disconnect(two) == KYB_OK);
+  CHECK(status_of(one).state == KYB_STATE_LOCAL && count(one) == 2);
+
+  /* Nothing rings after closing, and what is left over can still be used and freed. */
+  kyb_close(one);
+  kyb_close(two);
+  rang[1] = 0;
+  kyb_connecting_start(types, false);
+  kyb_step_free(kyb_connecting_step(types));
+  kyb_connecting_free(types);
+  CHECK(!rang[1]);
+  puts("fine");
+  return 0;
+}

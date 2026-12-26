@@ -606,6 +606,61 @@ fn a_recovery_sheet_connects_an_app() {
     assert_eq!(two.app.devices().len(), 2);
 }
 
+/// An administrator decides whether a service that was restored from a backup has the right copy.
+#[test]
+fn an_administrator_accepts_a_restored_service() {
+    restored(false);
+}
+
+#[test]
+fn whoever_has_the_sheet_accepts_a_restored_service() {
+    restored(true);
+}
+
+fn restored(by_sheet: bool) {
+    let mut server = open_server();
+    let one = Device::new(&server, "TV 1");
+    let two = Device::new(&server, "two");
+    one.put("1", "before the backup");
+    pair(&one, &two, true);
+    two.until("the note", SOON, |d| d.notes().len() == 1);
+    let sheet = two.app.new_recovery_sheet().unwrap();
+    let backups = server.path("elsewhere");
+    let made = server
+        .command(&["backup", backups.to_str().unwrap()])
+        .unwrap();
+    one.put("2", "after the backup");
+    two.until("the later note", SOON, |d| d.notes().len() == 2);
+    two.until_idle();
+    server.kill();
+    server.command(&["restore", "--from", made.trim()]).unwrap();
+    server.start();
+
+    one.until_state(State::Restored);
+    two.until_state(State::Restored);
+    // Nothing is lost here, and the app can still be used.
+    one.put("3", "meanwhile");
+    assert_eq!(one.notes().len(), 3);
+    assert!(matches!(one.app.confirm_restored(), Err(Error::Refused(_))));
+    // A sheet asks the same question, because its device never saw the vault.
+    let three = Device::new(&server, "three");
+    let connecting = three.app.connect();
+    connecting.enter(&sheet.link);
+    three.step(&connecting, |s| matches!(s, Step::Restored));
+    assert!(!three.app.status().is_connected);
+
+    if by_sheet {
+        connecting.accept_restored();
+        three.step(&connecting, is_done);
+    } else {
+        two.app.confirm_restored().unwrap();
+    }
+    for device in [&one, &two] {
+        device.until("all notes", SOON, |d| d.notes().len() == 3);
+        device.until_idle();
+    }
+}
+
 /// Closing does not wait for the service, and the file is free at once.
 #[test]
 fn an_app_can_be_closed_at_any_time() {

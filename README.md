@@ -18,12 +18,13 @@ Android and iOS apps, desktop programs, command line tools and TV apps. See
 | [`crates/core`](crates/core) | State transitions in Rust, without I/O: encoding, clocks, merge, sync, quotas, encryption |
 | [`crates/server`](crates/server) | The server: one program with SQLite, HTTPS, allowances and backups. [How to run it](docs/server.md) |
 | [`crates/client`](crates/client) | A device for Windows, macOS and Linux, as a library and a command line |
+| [`crates/ffi`](crates/ffi) | The same for apps in C and languages that can call C. [How to use it](docs/native.md) |
 | [`sim`](sim) | Deterministic simulator that runs the core through faults and shrinks what fails |
 | [`js`](js) | Independent TypeScript implementation for web pages, userscripts and TV apps, with an interface. [How to use it](docs/apps.md) |
 | [`spec`](spec) | [Draft protocol](spec/PROTOCOL.md) and the fixtures both implementations must match |
 | [`prototypes/connect`](prototypes/connect) | Clickable mock-up of connecting two devices |
 | [`prototypes/probe`](prototypes/probe), [`tools/probe`](tools/probe) | Checks whether an engine or device can run a client |
-| [`docs`](docs) | [Using it in an app](docs/apps.md), [plan](docs/implementation-plan.md), [review of the plan](docs/plan-review.md), [status](docs/status.md), [dependencies](docs/dependencies.md), [platforms](docs/platforms.md) |
+| [`docs`](docs) | [Using it in a web app](docs/apps.md), [in a native app](docs/native.md), [plan](docs/implementation-plan.md), [review of the plan](docs/plan-review.md), [status](docs/status.md), [dependencies](docs/dependencies.md), [platforms](docs/platforms.md) |
 
 ## Build and test
 
