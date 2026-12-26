@@ -66,16 +66,18 @@ class DevicesTest {
         return link
     }
 
-    private fun until(what: String, isSo: () -> Boolean) {
+    private fun until(what: String, isSo: () -> Boolean) = until({ what }, isSo)
+
+    private fun until(what: () -> String, isSo: () -> Boolean) {
         val end = System.nanoTime() + 15_000_000_000
         while (!isSo()) {
-            check(System.nanoTime() < end) { "not in time: $what" }
+            check(System.nanoTime() < end) { "not in time: ${what()}" }
             Thread.sleep(20)
         }
     }
 
     private inline fun <reified S : Step> Connecting.reach(crossinline isIt: (S) -> Boolean = { true }): S {
-        until("${S::class.simpleName}, but ${step()}") { step().let { it is S && isIt(it) } }
+        until({ "${S::class.simpleName}, but ${step()}" }) { step().let { it is S && isIt(it) } }
         return step() as S
     }
 
@@ -147,7 +149,6 @@ class DevicesTest {
         val phone = open("phone")
         val connecting = phone.connect()
         connecting.start(false)
-        val step = connecting.reach<Step.ShowCode> { it.trouble != null }
-        assertEquals(Trouble.OFFLINE, step.trouble)
+        assertEquals(Trouble.OFFLINE, connecting.reach<Step.Failed>().trouble)
     }
 }

@@ -854,7 +854,7 @@ impl Connecting {
 /// one byte for each pixel, such as the first plane of Android's YUV images, and `row` bytes from one
 /// line to the next. It takes a while, so it belongs on a thread of its own.
 #[uniffi::export]
-pub fn read_qr_code(light: &[u8], width: u32, height: u32, row: u32) -> Option<String> {
+pub fn read_qr_code(light: Vec<u8>, width: u32, height: u32, row: u32) -> Option<String> {
     let [width, height, row] = [width, height, row].map(|n| n as usize);
     // The last line may end with its last pixel.
     let needed = row
@@ -1007,7 +1007,7 @@ mod tests {
         let link = format!("https://sync.example.org/k#{}", "Ab3-_".repeat(30));
         let code = code_of(&link);
         let read = |(light, row): &(Vec<u8>, usize), size: u32| {
-            read_qr_code(light, size, size, *row as u32)
+            read_qr_code(light.to_vec(), size, size, *row as u32)
         };
         for (scale, degrees, noise) in [
             (5.0, 0.0, 1),
@@ -1023,11 +1023,11 @@ mod tests {
                 "{scale} {degrees} {noise}"
             );
         }
-        assert_eq!(read_qr_code(&vec![128; 720 * 720], 720, 720, 720), None);
+        assert_eq!(read_qr_code(vec![128; 720 * 720], 720, 720, 720), None);
         // Sizes that do not fit the picture.
         for (width, height, row) in [(0, 0, 0), (720, 0, 720), (720, 721, 720), (10, 10, 9)] {
-            assert_eq!(read_qr_code(&vec![0; 720 * 720], width, height, row), None);
+            assert_eq!(read_qr_code(vec![0; 720 * 720], width, height, row), None);
         }
-        assert_eq!(read_qr_code(&[], u32::MAX, u32::MAX, u32::MAX), None);
+        assert_eq!(read_qr_code(Vec::new(), u32::MAX, u32::MAX, u32::MAX), None);
     }
 }
