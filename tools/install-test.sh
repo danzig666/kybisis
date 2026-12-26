@@ -13,7 +13,7 @@ chmod 755 "$work"
 [ "${CI:-}" = true ] || { echo "Set CI=true to say that this machine can be thrown away." >&2; exit 1; }
 
 step() { printf '\n== %s\n' "$*"; }
-fail() { echo "FAILED: $*" >&2; journalctl -u kybisis --no-pager -n 40 >&2; tail -n 20 "$work/pebble.log" >&2; exit 1; }
+fail() { echo "FAILED: $*" >&2; journalctl -u kybisis --no-pager -n 40 >&2; tail -n 20 "$work/pebble.log" >&2; ss -ltnp >&2; exit 1; }
 client() { "$bin/kybisis-client" --data "$work/$1.db" "${@:2}"; }
 
 step "DNS and a certificate authority, which a real installation has already"
