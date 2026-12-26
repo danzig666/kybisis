@@ -71,7 +71,8 @@ struct Authored {
     device: usize,
     author: ReplicaId,
     change: Change,
-    after_removal: bool,
+    /// The removal that had already shut the device out, if any.
+    after_removal: Option<u32>,
 }
 
 /// Unique, reproducible identifiers.
@@ -111,8 +112,10 @@ pub struct World {
     sent: BTreeMap<OpId, Vec<Authored>>,
     deletions: BTreeSet<(RecordKey, ReplicaId, u64)>,
     stamps: BTreeMap<(RecordKey, String, Stamp), Vec<u8>>,
-    /// Devices an administrator knows to be removed. From then on their edits must stay out.
-    removed: BTreeSet<usize>,
+    /// Devices whose removal took effect, each with a number for that removal. From then on their
+    /// edits must stay out.
+    removed: BTreeMap<usize, u32>,
+    removals: u32,
 }
 
 fn record(r: u8) -> RecordKey {
@@ -204,7 +207,8 @@ impl World {
             sent: BTreeMap::new(),
             deletions: BTreeSet::new(),
             stamps: BTreeMap::new(),
-            removed: BTreeSet::new(),
+            removed: BTreeMap::new(),
+            removals: 0,
         }
     }
 
@@ -289,6 +293,7 @@ impl World {
                 if let Some(backup) = &self.backup {
                     let id = self.server.restore_id + 1;
                     self.server = Server::restored(backup, &self.journal, id);
+                    self.forget_undone_removals();
                 }
             }
             Action::SaveLocal(i) => {
@@ -354,10 +359,26 @@ impl World {
                 device: i,
                 author,
                 change,
-                after_removal: self.removed.contains(&i),
+                after_removal: self.removed.get(&i).copied(),
             },
         );
         Ok(())
+    }
+
+    /// A removal stands while the service or an administrator knows of it. A restore can undo one
+    /// that only members have heard of, some of them from a reply that was still on its way. The
+    /// administrator was never told that it was complete, still has the decision, and makes it
+    /// again. Edits written in between count as made before it.
+    fn forget_undone_removals(&mut self) {
+        let (server, devices) = (&self.server, &self.devices);
+        self.removed.retain(|gone, _| {
+            let known = |roster: &Roster| !roster.members.contains(gone);
+            server.transitions.values().any(|n| known(&n.roster))
+                || devices
+                    .iter()
+                    .enumerate()
+                    .any(|(i, d)| d.roster.admins.contains(&i) && known(&d.roster))
+        });
     }
 
     /// Moves one device's exchange forward by one stage.
@@ -598,12 +619,10 @@ impl World {
             device.caught_up = false;
             device.chain.push((device.client.vault(), note.clone()));
             let before = std::mem::replace(&mut device.roster, note.roster.clone());
-            // A lost reply is answered this way too, so an administrator can learn here that its
-            // removal is complete. A member learning of it first is not enough: a restore can
-            // still undo a commit no administrator knows about, and then it is made again.
-            if before.admins.contains(&i) {
-                self.removed
-                    .extend(before.members.difference(&device.roster.members));
+            // A lost reply is answered this way too, so this also is how a removal completes.
+            for gone in before.members.difference(&device.roster.members) {
+                self.removals += 1;
+                self.removed.entry(*gone).or_insert(self.removals);
             }
         }
 
@@ -621,8 +640,10 @@ impl World {
                         roster: plan.roster.clone(),
                     };
                     let before = std::mem::replace(&mut device.roster, plan.roster);
-                    self.removed
-                        .extend(before.members.difference(&device.roster.members));
+                    for gone in before.members.difference(&device.roster.members) {
+                        self.removals += 1;
+                        self.removed.entry(*gone).or_insert(self.removals);
+                    }
                     device.chain.push((plan.source, note));
                     device.plan = None;
                     device.caught_up = false;
@@ -660,6 +681,7 @@ impl World {
                 }
             }
         }
+        self.forget_undone_removals();
         self.check_local_edits(i)
     }
 
@@ -731,12 +753,12 @@ impl World {
 
         for (i, device) in self.devices.iter().enumerate() {
             if device.client.status() == Status::Disconnected {
-                if !self.removed.contains(&i) {
+                if !self.removed.contains_key(&i) {
                     return Err(Violation::LeftBehind { device: i });
                 }
                 continue;
             }
-            if self.removed.contains(&i) {
+            if self.removed.contains_key(&i) {
                 return Err(Violation::StillConnected { device: i });
             }
             if device.client.vault() != *current {
@@ -764,7 +786,13 @@ impl World {
     }
 
     fn check_removed_devices(&self, result: &Records) -> Result<(), Violation> {
-        for authored in self.sent.values().flatten().filter(|a| a.after_removal) {
+        for authored in self.sent.values().flatten() {
+            // Only if that removal still stands.
+            if authored.after_removal.is_none()
+                || authored.after_removal != self.removed.get(&authored.device).copied()
+            {
+                continue;
+            }
             let Some(state) = result.get(&authored.change.key) else {
                 continue;
             };
