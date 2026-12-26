@@ -29,7 +29,7 @@ export function fromValue(value: Value): Change {
   return { collection, id, state: record.fromValue(state!) };
 }
 
-const keyOf = (c: { collection: string; id: string }) => `${c.collection.length}:${c.collection}${c.id}`;
+export const keyOf = (c: { collection: string; id: string }) => `${c.collection.length}:${c.collection}${c.id}`;
 
 /** In the order of the UTF-8 bytes. JavaScript's own order differs above U+FFFF. */
 function compareText(a: string, b: string): number {

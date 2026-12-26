@@ -16,17 +16,17 @@ use crate::hex;
 
 const DEVICES: usize = 3;
 /// Keys that a careless separator or JavaScript's own text order would confuse.
-const KEYS: [(&str, &str); 5] = [
+pub const KEYS: [(&str, &str); 5] = [
     ("a", "bc"),
     ("ab", "c"),
     ("a", "\u{ffee}"),
     ("a", "\u{1d11e}"),
     ("", ""),
 ];
-const FIELDS: [&str; 5] = ["a", "bb", "\u{ffee}", "\u{1d11e}", "z"];
+pub const FIELDS: [&str; 5] = ["a", "bb", "\u{ffee}", "\u{1d11e}", "z"];
 
 /// The first bytes of the hash of everything a device stores and shows.
-fn digest(replica: &Replica) -> String {
+pub fn digest(replica: &Replica) -> String {
     let list = |changes: &mut dyn Iterator<Item = Change>| {
         Value::Array(changes.map(|c| c.to_value().expect("small")).collect())
     };
@@ -100,26 +100,74 @@ fn value(rng: &mut Rng, large: bool, levels: u64) -> Value {
     }
 }
 
+pub fn fields(rng: &mut Rng, large: bool) -> BTreeMap<String, Value> {
+    let mut fields = BTreeMap::new();
+    for name in FIELDS {
+        if rng.below(3) == 0 {
+            fields.insert(name.to_owned(), value(rng, large, 3));
+        }
+    }
+    if rng.below(40) == 0 {
+        let levels = 15 + rng.below(3);
+        let deep = (0..levels).fold(Value::Null, |inner, _| Value::Array(vec![inner]));
+        fields.insert("deep".to_owned(), deep);
+    }
+    fields
+}
+
+/// Mostly right. Sometimes not checked, before 2026, or wrong by `mistake` in spite of a check.
+pub fn time(rng: &mut Rng, now: u64, mistake: u64) -> TimeSource {
+    let skew = [0, 0, 0, 3_600_000][rng.below(4) as usize];
+    let (wall_ms, offset_ms) = match rng.below(10) {
+        0 => (now + skew, None),
+        1 => (5_000, None),
+        2 => (5_000, Some(-10_000)),
+        _ => (now + skew, Some(mistake as i64 - skew as i64)),
+    };
+    TimeSource { wall_ms, offset_ms }
+}
+
+/// Makes the edit with number `n` below 8.
+pub fn edit(
+    replica: &mut Replica,
+    n: u64,
+    (collection, id): (&str, &str),
+    fields: BTreeMap<String, Value>,
+    field: &str,
+    op: OpId,
+    time: TimeSource,
+) -> Json {
+    let key = RecordKey::new(collection, id);
+    let sent = cbor::encode(&Value::Map(fields.clone())).expect("not that deep");
+    let (name, result) = match n {
+        0..=2 => ("put", replica.put(key, fields, op, time)),
+        3 => ("patch", replica.patch(key, fields, op, time)),
+        4 => ("clear", replica.clear_field(key, field, op, time)),
+        5 => ("recreate", replica.recreate(key, fields, op, time)),
+        _ => ("delete", replica.delete(key, op)),
+    };
+    json!({
+        "do": name,
+        "key": [collection, id],
+        "fields": hex(sent),
+        "field": field,
+        "op": hex(op.0),
+        "time": [time.wall_ms, time.offset_ms],
+        "result": match result {
+            Ok(()) => "done",
+            Err(EditError::NotLive) => "not live",
+            Err(EditError::NotDeleted) => "not deleted",
+            Err(EditError::Unencodable(_)) => "unencodable",
+            Err(EditError::TooLarge { .. }) => "too large",
+        },
+    })
+}
+
 impl World<'_> {
     fn op(&mut self) -> OpId {
         self.operations += 1;
         let digest: [u8; 32] = Sha256::digest(self.operations.to_be_bytes()).into();
         OpId(digest[..16].try_into().expect("16 bytes"))
-    }
-
-    fn fields(&mut self) -> BTreeMap<String, Value> {
-        let mut fields = BTreeMap::new();
-        for name in FIELDS {
-            if self.rng.below(3) == 0 {
-                fields.insert(name.to_owned(), value(self.rng, self.large, 3));
-            }
-        }
-        if self.rng.below(40) == 0 {
-            let levels = 15 + self.rng.below(3);
-            let deep = (0..levels).fold(Value::Null, |inner, _| Value::Array(vec![inner]));
-            fields.insert("deep".to_owned(), deep);
-        }
-        fields
     }
 
     /// Fields that make a change as large as it may be, or one byte more.
@@ -138,17 +186,8 @@ impl World<'_> {
         field(guess + MAX_CHANGE_BYTES - size + self.rng.below(2) as usize)
     }
 
-    /// Mostly right. Sometimes not checked, before 2026, or wrong in spite of a check.
     fn time(&mut self, r: usize) -> TimeSource {
-        let skew = [0, 0, 0, 3_600_000][self.rng.below(4) as usize];
-        let mistake = self.mistake[r] as i64;
-        let (wall_ms, offset_ms) = match self.rng.below(10) {
-            0 => (self.now + skew, None),
-            1 => (5_000, None),
-            2 => (5_000, Some(-10_000)),
-            _ => (self.now + skew, Some(mistake - skew as i64)),
-        };
-        TimeSource { wall_ms, offset_ms }
+        time(self.rng, self.now, self.mistake[r])
     }
 
     fn step(&mut self) -> Json {
@@ -166,33 +205,18 @@ impl World<'_> {
                 let fields = if self.large && self.rng.below(8) == 0 {
                     self.just_about(r, &key)
                 } else {
-                    self.fields()
+                    fields(self.rng, self.large)
                 };
                 let field = FIELDS[self.rng.below(5) as usize];
-                let sent = cbor::encode(&Value::Map(fields.clone())).expect("not that deep");
-                let replica = &mut self.replicas[r];
-                let (name, result) = match n {
-                    0..=2 => ("put", replica.put(key, fields, op, time)),
-                    3 => ("patch", replica.patch(key, fields, op, time)),
-                    4 => ("clear", replica.clear_field(key, field, op, time)),
-                    5 => ("recreate", replica.recreate(key, fields, op, time)),
-                    _ => ("delete", replica.delete(key, op)),
-                };
-                json!({
-                    "do": name,
-                    "key": [collection, id],
-                    "fields": hex(sent),
-                    "field": field,
-                    "op": hex(op.0),
-                    "time": [time.wall_ms, time.offset_ms],
-                    "result": match result {
-                        Ok(()) => "done",
-                        Err(EditError::NotLive) => "not live",
-                        Err(EditError::NotDeleted) => "not deleted",
-                        Err(EditError::Unencodable(_)) => "unencodable",
-                        Err(EditError::TooLarge { .. }) => "too large",
-                    },
-                })
+                edit(
+                    &mut self.replicas[r],
+                    n,
+                    (collection, id),
+                    fields,
+                    field,
+                    op,
+                    time,
+                )
             }
             8 => {
                 let time = self.time(r);

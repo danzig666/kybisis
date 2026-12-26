@@ -1,17 +1,19 @@
 // Repeats random histories from the Rust implementation, one JSON object on each line of the input:
 //
 //   cargo run --release -p kybisis-fixtures -- --histories 2000 --seed 1 | node js/test/histories.ts
+//
+// With `--exchanges`, the devices also talk to a model of the service.
 
 import { createInterface } from "node:readline";
 
-import { replay } from "../src/fixtures.ts";
+import { replay, replayExchange } from "../src/fixtures.ts";
 
 let [histories, steps, failed] = [0, 0, 0];
 for await (const line of createInterface({ input: process.stdin })) {
   const history = JSON.parse(line);
   histories++;
   steps += history.steps.length;
-  const difference = replay(history);
+  const difference = history.vault ? replayExchange(history) : replay(history);
   if (difference === undefined) continue;
   failed++;
   if (failed <= 10) console.error(difference);
