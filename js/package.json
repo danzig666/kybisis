@@ -1,6 +1,7 @@
 {
   "name": "kybisis-js",
   "version": "0.1.0",
+  "license": "MPL-2.0",
   "private": true,
   "type": "module",
   "description": "Independent TypeScript implementation of the Kybisis formats. Shares no code with the Rust one.",

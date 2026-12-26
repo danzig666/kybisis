@@ -51,4 +51,14 @@ as a text file that `replay` runs again.
 
 ## Licence
 
-None chosen yet, so the usual copyright rules apply: you may read the code here, but not reuse it.
+| Part | Licence |
+|---|---|
+| Everything in this repository today: core, simulator, TypeScript client, tools, prototypes, specification and documents | [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`) |
+| The server, when it exists, in `crates/server` | [GNU Affero General Public License 3.0](LICENSE-AGPL) (`AGPL-3.0-only`) |
+
+In short, and without replacing the licence texts: you may use all of it for free, also commercially.
+An app of any kind, open or closed, may include the MPL parts. If you distribute changed versions of
+those files, you must publish the changes. If you change the server and let others use it over a
+network, you must offer them its source.
+
+Copyright 2026 Danzig. For other terms, or before sending code, see [CONTRIBUTING.md](CONTRIBUTING.md).
