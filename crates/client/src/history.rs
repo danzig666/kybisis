@@ -359,6 +359,17 @@ pub fn become_like(
             return Ok(());
         }
     }
+    put_all(replica, key, fields, op, time)
+}
+
+/// Writes these fields, in several edits if one cannot hold them.
+pub fn put_all(
+    replica: &mut Replica,
+    key: &RecordKey,
+    fields: Fields,
+    op: &mut dyn FnMut() -> OpId,
+    time: TimeSource,
+) -> Result<(), EditError> {
     match replica.put(key.clone(), fields.clone(), op(), time) {
         // A record can be larger than one edit may be.
         Err(EditError::TooLarge { .. }) if fields.len() > 1 => {
@@ -605,8 +616,10 @@ mod tests {
 
         // A file from before there were restore points.
         let db = Connection::open(&path).unwrap();
-        db.execute_batch("DROP TABLE points; DROP TABLE past; PRAGMA user_version = 1;")
-            .unwrap();
+        db.execute_batch(
+            "DROP TABLE points; DROP TABLE past; DROP TABLE steps; PRAGMA user_version = 1;",
+        )
+        .unwrap();
         drop(db);
         for _ in 0..2 {
             let mut data = Data::open(&path).unwrap();

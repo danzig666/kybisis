@@ -577,6 +577,57 @@ fn a_restore_takes_back_what_another_device_did() {
 }
 
 #[test]
+fn an_edit_that_lost_is_kept_and_can_be_brought_back() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    one.put("changed", "first");
+    one.put("deleted", "second");
+    let mut two = Device::new(&server, "two");
+    pair(&one, &two, true);
+    two.until("both", SOON, |d| d.notes().len() == 2);
+    two.until_idle();
+    two.wire.cut(true);
+    two.put("changed", "written offline");
+    two.put("deleted", "of no use");
+    two.put("new", "kept");
+    // Each device knows the service's clock only as exactly as its answers were fast.
+    std::thread::sleep(Duration::from_secs(1));
+    one.put("changed", "written later");
+    one.app.delete("notes", "deleted").unwrap();
+    one.until_idle();
+    assert_eq!(two.notes()["changed"], "written offline");
+    two.wire.cut(false);
+    two.app.sync().unwrap();
+    assert_eq!(two.notes()["changed"], "written later");
+    assert!(!two.notes().contains_key("deleted"));
+    two.restart();
+
+    let recent = two.app.recent(99).unwrap();
+    let lost: Vec<_> = recent.iter().filter(|r| r.is_replaced).collect();
+    assert_eq!(lost.len(), 1, "{recent:?}");
+    let value = |value: &str| Some(field(Value::text(value)));
+    let what = lost[0].changes.iter();
+    let what: Vec<_> = what
+        .map(|c| (c.key.id.as_str(), c.before.clone(), c.after.clone()))
+        .collect();
+    let expected = [
+        ("changed", value("written offline"), value("written later")),
+        ("deleted", value("of no use"), None),
+    ];
+    assert_eq!(what, expected);
+    assert!(one.app.recent(99).unwrap().iter().all(|r| !r.is_replaced));
+
+    two.app.undo(Some(lost[0].id)).unwrap();
+    one.until("it is back everywhere", SOON, |d| {
+        d.notes() == two.notes() && d.notes().len() == 3
+    });
+    assert_eq!(one.notes()["changed"], "written offline");
+    // Without a step, it is the newest edit.
+    two.app.undo(None).unwrap();
+    assert_eq!(two.notes()["changed"], "written later");
+}
+
+#[test]
 fn what_is_here_survives_a_vault_that_is_refused() {
     let server = Server::new();
     let mut device = Device::new(&server, "a");

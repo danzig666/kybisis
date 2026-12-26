@@ -5,6 +5,7 @@ import io.github.danzig666.kybisis.testing.until
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,6 +95,22 @@ class DevicesTest {
         val point = points.last()
         assertTrue(phone.differences(point.id).isNotEmpty())
         assertThrows(KybisisException::class.java) { phone.removeDevice(ByteArray(3)) }
+    }
+
+    @Test
+    fun `an edit can be taken back`() {
+        val phone = open("phone")
+        phone.edit(film("Ran"))
+        phone.edit(listOf(Edit.Delete("films", phone.list("films").single().id)))
+        assertEquals(emptyList<String>(), phone.films())
+        val (deleted, added) = phone.recent(9u)
+        assertNull(deleted.changes.single().after)
+        assertNull(added.changes.single().before)
+        phone.undo()
+        assertEquals(listOf("Ran"), phone.films())
+        phone.undo(added.id)
+        assertEquals(emptyList<String>(), phone.films())
+        assertThrows(KybisisException::class.java) { phone.undo(999) }
     }
 
     @Test

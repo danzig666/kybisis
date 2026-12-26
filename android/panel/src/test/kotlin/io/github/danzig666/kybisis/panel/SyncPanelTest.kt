@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -218,6 +219,22 @@ class SyncPanelTest {
         assertEquals(listOf("Heat", "Ran"), phone.kybisis.list("films").map { it.id })
         press("Back")
         assertEquals(emptyList<String>(), context.cacheDir.list().orEmpty().filter { it.endsWith(".age") })
+    }
+
+    @Test
+    fun `what was changed lately can be taken back`() {
+        val phone = open("Phone")
+        phone.kybisis.edit(film("Ran") + film("Heat"))
+        phone.kybisis.edit(listOf(Edit.Delete("films", "Ran")))
+        show(phone)
+        press("Recently changed")
+        see("Ran: deleted")
+        see("Heat and 1 more: added")
+        screen.onNode(hasContentDescription("Undo: Ran: deleted")).performScrollTo().performClick()
+        see("Ran: added")
+        assertEquals(listOf("Heat", "Ran"), phone.kybisis.list("films").map { it.id })
+        press("Back")
+        see("Not connected to other devices")
     }
 
     @Test

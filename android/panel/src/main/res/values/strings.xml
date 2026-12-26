@@ -85,6 +85,18 @@
     <string name="kybisis_recovery_new">Make a recovery code</string>
     <string name="kybisis_recovery_help">Write this down or print it, and keep it safe. It isn\'t shown again. Anyone who has it can open your data.</string>
     <string name="kybisis_recovery_lingers">The earlier code may still work until you make another one or remove a device.</string>
+    <string name="kybisis_recent">Recently changed</string>
+    <string name="kybisis_recent_none">Nothing was changed here lately.</string>
+    <string name="kybisis_undo">Undo</string>
+    <string name="kybisis_bring_back">Use this instead</string>
+    <string name="kybisis_added">added</string>
+    <string name="kybisis_deleted">deleted</string>
+    <string name="kybisis_changed">changed</string>
+    <string name="kybisis_replaced">replaced by another device</string>
+    <plurals name="kybisis_more">
+        <item quantity="one">and %d more</item>
+        <item quantity="other">and %d more</item>
+    </plurals>
     <string name="kybisis_earlier">Earlier versions</string>
     <string name="kybisis_earlier_none">There are no earlier versions on this device yet.</string>
     <string name="kybisis_earlier_help">Choose a time to see what was different then.</string>

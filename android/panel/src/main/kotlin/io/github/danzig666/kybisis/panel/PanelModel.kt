@@ -14,6 +14,7 @@ import io.github.danzig666.kybisis.Import
 import io.github.danzig666.kybisis.Kybisis
 import io.github.danzig666.kybisis.KybisisException
 import io.github.danzig666.kybisis.Point
+import io.github.danzig666.kybisis.Recent
 import io.github.danzig666.kybisis.Record
 import io.github.danzig666.kybisis.RecoverySheet
 import io.github.danzig666.kybisis.State
@@ -36,6 +37,8 @@ internal sealed interface Screen {
     data object Scan : Screen
 
     data object Recovery : Screen
+
+    data object Recently : Screen
 
     data object Points : Screen
 
@@ -91,6 +94,8 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
     var asAdmin by mutableStateOf(false)
         private set
     var sheet by mutableStateOf<RecoverySheet?>(null)
+        private set
+    var recent by mutableStateOf<List<Recent>>(emptyList())
         private set
     var points by mutableStateOf<List<Point>>(emptyList())
         private set
@@ -259,6 +264,19 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
     fun retry() = during({ kybisis.sync() }) { look() }
 
     fun newSheet() = during({ kybisis.newRecoverySheet() }) { sheet = it }
+
+    fun showRecent() {
+        go(Screen.Recently)
+        during({ kybisis.recent(30u) }) { recent = it }
+    }
+
+    fun undo(step: Recent) = during({
+        kybisis.undo(step.id)
+        kybisis.recent(30u)
+    }) { recent = it }
+
+    /** The record as it is now. */
+    fun now(record: Record) = kybisis.get(record.collection, record.id)?.fields
 
     fun showPoints() {
         go(Screen.Points)

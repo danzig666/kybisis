@@ -14,6 +14,7 @@ use kybisis_core::sync::Client;
 use crate::history::Why;
 use crate::http::{Error, random};
 use crate::local::{Local, Touched};
+use crate::steps::{self, Note};
 
 /// The vault of a device that is not connected.
 pub const NOWHERE: VaultId = VaultId([0; 16]);
@@ -90,14 +91,22 @@ impl Data {
     ) -> Result<(), Error> {
         // Only those that are stored already. The new ones may have to be taken back.
         self.client.replica.join_drafts();
+        let known = self.client.replica.outbox().len();
         let mut ops = Vec::new();
         let edited = write(&mut self.client.replica, &mut || {
             ops.push(OpId(random()));
             ops[ops.len() - 1]
         });
-        let stored = edited
-            .map_err(Error::from)
-            .and_then(|()| self.save(Touched::Keys(BTreeSet::new())));
+        let stored = edited.map_err(Error::from).and_then(|()| {
+            let replica = &self.client.replica;
+            // Edits are only added at the end.
+            let (earlier, new) = replica.outbox().split_at(known);
+            let keys: BTreeSet<_> = new.iter().map(|p| p.change.key.clone()).collect();
+            let after = steps::seen(replica, replica.outbox(), keys.clone());
+            let changes = steps::compare(steps::seen(replica, earlier, keys), &after, None);
+            self.local.note(Note::Edited(changes));
+            self.save(Touched::Keys(BTreeSet::new()))
+        });
         if stored.is_err() {
             // An edit that was reported as failed must not be saved with the next one.
             for op in ops.into_iter().rev() {
@@ -125,6 +134,7 @@ impl Data {
         self.local.mark(Some(Why::Connect));
         let before = self.client.clone();
         if afresh {
+            self.local.note(Note::Forget);
             self.client = Client::new(Replica::new(ReplicaId(random())), vault);
         } else {
             if !is_back {

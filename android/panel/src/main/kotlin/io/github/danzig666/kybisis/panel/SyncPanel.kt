@@ -71,6 +71,7 @@ import io.github.danzig666.kybisis.Code
 import io.github.danzig666.kybisis.KybisisException
 import io.github.danzig666.kybisis.Point
 import io.github.danzig666.kybisis.Progress
+import io.github.danzig666.kybisis.Recent
 import io.github.danzig666.kybisis.State
 import io.github.danzig666.kybisis.Step
 import io.github.danzig666.kybisis.Sync
@@ -99,6 +100,7 @@ fun SyncPanel(sync: Sync, modifier: Modifier = Modifier, describe: Describe = ::
                 Screen.Connect -> Connect(model, remote)
                 Screen.Scan -> Scan(model)
                 Screen.Recovery -> Recovery(model, remote)
+                Screen.Recently -> Recently(model, remote, describe)
                 Screen.Points -> Points(model, remote)
                 Screen.Files -> Files(model)
                 is Screen.Differences -> Differences(model, screen.point, remote, describe)
@@ -326,7 +328,8 @@ private fun Home(model: PanelModel, remote: Boolean) {
     Buttons {
         if (manages) Other(model, stringResource(R.string.kybisis_recovery)) { model.go(Screen.Recovery) }
         val first = if (canConnect) Modifier else Modifier.first(remote)
-        Other(model, stringResource(R.string.kybisis_earlier), first) { model.showPoints() }
+        Other(model, stringResource(R.string.kybisis_recent), first) { model.showRecent() }
+        Other(model, stringResource(R.string.kybisis_earlier)) { model.showPoints() }
         // Televisions have nothing to choose files with.
         if (!remote) Other(model, stringResource(R.string.kybisis_file)) { model.go(Screen.Files) }
         if (status.isConnected) {
@@ -576,6 +579,50 @@ private fun Recovery(model: PanelModel, remote: Boolean) {
     }
     if (sheet.earlierLingers) Dim(stringResource(R.string.kybisis_recovery_lingers))
     Main(model, stringResource(R.string.kybisis_close), Modifier.first(remote)) { model.go(Screen.Home) }
+}
+
+@Composable
+private fun Recently(model: PanelModel, remote: Boolean, describe: Describe) {
+    val context = LocalContext.current
+    Title(stringResource(R.string.kybisis_recent))
+    Busy(model)
+    if (!model.isBusy && model.problem == null && model.recent.isEmpty()) {
+        Text(stringResource(R.string.kybisis_recent_none))
+    }
+    // It is always there, so it can have the focus.
+    Back(model, Modifier.first(remote))
+    for (step in model.recent) {
+        val text = textOf(model, step, describe)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(text)
+                Dim(time(context, step.atMs))
+            }
+            val undo = stringResource(if (step.isReplaced) R.string.kybisis_bring_back else R.string.kybisis_undo)
+            Other(model, undo, Modifier.semantics { contentDescription = "$undo: $text" }) { model.undo(step) }
+        }
+    }
+}
+
+@Composable
+private fun textOf(model: PanelModel, step: Recent, describe: Describe): String {
+    val (record, before, after) = step.changes.first()
+    val what = when {
+        step.isReplaced -> R.string.kybisis_replaced
+        before == null -> R.string.kybisis_added
+        after == null -> R.string.kybisis_deleted
+        else -> R.string.kybisis_changed
+    }
+    // A step has only the fields that are different.
+    val fields = model.now(record) ?: (after.orEmpty() + before.orEmpty())
+    val name = describe(record.collection, record.id, fields)
+    val others = step.changes.size - 1
+    val more = if (others > 0) " ${items(R.plurals.kybisis_more, others)}" else ""
+    return "$name$more: ${stringResource(what)}"
 }
 
 @Composable

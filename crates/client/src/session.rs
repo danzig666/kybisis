@@ -12,7 +12,7 @@ use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::envelope::Kind;
 use kybisis_core::ids::{OpId, SnapshotId, VaultId};
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
-use kybisis_core::replica::{Change, EditError, RecordKey, Replica, View};
+use kybisis_core::replica::{Change, EditError, Pending, RecordKey, Replica, View};
 use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::Role;
 use kybisis_core::sync::{Batch, Changes, Cursor, Entry, PAGE, Reply, Request, Response, Status};
@@ -26,6 +26,7 @@ use crate::history::{Difference, Point};
 use crate::http::{Dial, Error, Http, Reason, random};
 use crate::local::Touched;
 use crate::place::{Identity, Place};
+use crate::steps::{self, Note};
 
 /// Pins last ten minutes.
 const RENEW_PIN: Duration = Duration::from_secs(5 * 60);
@@ -643,6 +644,21 @@ impl Session {
             }
             _ => Touched::Keys(BTreeSet::new()),
         };
+        // Edits from here that this answer may replace.
+        let replica = &self.data.client.replica;
+        let at_stake: Vec<Pending> = match (&reply, &touched) {
+            (Reply::Changes { .. }, Touched::Keys(keys)) => {
+                let edits = replica.outbox().iter();
+                edits
+                    .filter(|p| was_downloading || keys.contains(&p.change.key))
+                    .cloned()
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let written = steps::written(&at_stake);
+        let keys: BTreeSet<_> = written.keys().cloned().collect();
+        let before = steps::seen(replica, &at_stake, keys.clone());
         let time = self.http.time();
         let response = Response { restore_id, reply };
         self.data
@@ -654,6 +670,12 @@ impl Session {
         }
         if was_downloading && !self.data.client.is_downloading() {
             touched = Touched::All;
+        }
+        if !keys.is_empty() {
+            let replica = &self.data.client.replica;
+            let after = steps::seen(replica, replica.outbox(), keys);
+            let lost = steps::compare(before, &after, Some(&written));
+            self.data.local.note(Note::Replaced(lost));
         }
         self.save(touched)?;
         let blocked = self.data.client.is_read_only()

@@ -467,6 +467,26 @@ pub struct Difference {
     pub now: Option<Fields>,
 }
 
+/// What a step did to a record. Absent fields: there was no such record. If it was there before and after,
+/// only the fields that are different.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Changed {
+    pub record: Record,
+    pub before: Option<Fields>,
+    pub after: Option<Fields>,
+}
+
+/// Edits that were made in one step on this device, or that lost together.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Recent {
+    pub id: i64,
+    /// By this device's clock.
+    pub at_ms: u64,
+    /// Edits from here were replaced by those of another device. Otherwise they were made here.
+    pub is_replaced: bool,
+    pub changes: Vec<Changed>,
+}
+
 /// One of several edits that are stored together, or not at all.
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum Edit {
@@ -668,6 +688,34 @@ impl Kybisis {
 
     pub fn has_recovery_sheet(&self) -> bool {
         self.0.has_recovery_sheet()
+    }
+
+    /// The last steps of this device, the newest first. The library keeps up to 100 of them.
+    pub fn recent(&self, limit: u32) -> Result<Vec<Recent>> {
+        let all = self.0.recent(limit as usize)?.into_iter().map(|step| {
+            let changes = step.changes.into_iter().map(|c| Changed {
+                record: Record {
+                    collection: c.key.collection,
+                    id: c.key.id,
+                },
+                before: c.before.as_ref().map(shown),
+                after: c.after.as_ref().map(shown),
+            });
+            Recent {
+                id: step.id,
+                at_ms: step.at_ms,
+                is_replaced: step.is_replaced,
+                changes: changes.collect(),
+            }
+        });
+        Ok(all.collect())
+    }
+
+    /// Takes back one step, or the newest edit. This is a new edit like any other, so it can be taken
+    /// back too.
+    #[uniffi::method(default(step = None))]
+    pub fn undo(&self, step: Option<i64>) -> Result<()> {
+        Ok(self.0.undo(step)?)
     }
 
     /// The times that can be restored, the newest first.

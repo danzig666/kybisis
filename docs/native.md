@@ -151,6 +151,25 @@ televisions, one shows digits and the other one enters them with the remote cont
 On a server without [`create = "open"`](server.md), one device first needs a setup link. It can be entered like
 any other code.
 
+## Recently changed
+
+```rust
+for step in app.recent(30)? {                            // the newest first
+    draw_step(step.at_ms, step.is_replaced, &step.changes);
+}
+app.undo(None)?;                                         // the newest edit
+app.undo(Some(step.id))?;                                // or one step from the list
+```
+
+In C these are `kyb_recent` and `kyb_undo`.
+
+- A batch is one step. Undo takes back all of it or nothing, and only the fields that it changed.
+- `is_replaced` means that edits from here lost against those of another device. Undo brings them back.
+- Undo is a new edit. It reaches the other devices and can be taken back too.
+- A changed field cannot be taken back while its record is deleted. Undo then fails and changes nothing.
+- The list belongs to the device. It has up to 100 steps and 128 KB. After a step that is larger than that, such as
+  a big import, it is empty. The restore points still have what was there before.
+
 ## Earlier times
 
 A device remembers what its content was. Before the first change in an hour, wherever that comes from, and
@@ -245,7 +264,3 @@ It has not run on a television yet.
 The file belongs into the app's own data folder, and with it the files next to it that end in `-wal` and
 `-shm`. It contains the vault's keys. On devices where every app can read every file, other apps can read
 the content.
-
-## Not there yet
-
-These are only in the [TypeScript library](apps.md): Undo and the list of recent changes.
