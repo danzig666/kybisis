@@ -174,7 +174,7 @@ export class Session {
       };
       // Stored before it is sent, so an answer that gets lost does not lose the vault.
       await this.enter((device) => {
-        device.connect(identity, place);
+        device.connect(identity, place, this.id());
         keepMembers(device, members, random);
         device.extras.set("create", encodeCreate(create));
       });
@@ -194,8 +194,7 @@ export class Session {
       checkOrigin(origin);
       const place = new Place(vault, generation, adminPub, access);
       const identity = { origin, app: this.app, delivery, chain: [] };
-      const fresh = merge ? undefined : this.id();
-      await this.enter((device) => device.connect(identity, place, fresh));
+      await this.enter((device) => device.connect(identity, place, this.id(), !merge));
     });
   }
 

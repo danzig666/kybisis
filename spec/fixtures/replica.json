@@ -58,46 +58,63 @@
       {
         "do": "recreate",
         "key": [
-          "a",
-          "bc"
+          "ab",
+          "c"
         ],
-        "fields": "a161617824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "field": "a",
+        "fields": "a0",
+        "field": "z",
         "op": "d5688a52d55a02ec4aea5ec1eadfffe1",
         "time": [
-          1767227019835,
-          0
+          5000,
+          null
         ],
         "result": "not deleted",
-        "device": 0,
-        "state": "60f96126b0df"
+        "device": 2,
+        "state": "95e1fa6974ab"
       },
       {
         "do": "recreate",
         "key": [
-          "ab",
-          "c"
+          "a",
+          "￮"
         ],
-        "fields": "a164f09d849e581921212121212121212121212121212121212121212121212121",
-        "field": "a",
+        "fields": "a1617a581921212121212121212121212121212121212121212121212121",
+        "field": "￮",
         "op": "8005f02d43fa06e7d0585fb64c961d57",
         "time": [
-          1767227222683,
-          0
+          5000,
+          -10000
         ],
         "result": "not deleted",
+        "device": 2,
+        "state": "95e1fa6974ab"
+      },
+      {
+        "do": "clear",
+        "key": [
+          "",
+          ""
+        ],
+        "fields": "a26161781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849ef5",
+        "field": "bb",
+        "op": "5dee4dd60ff8d0ba9900fe91e90e0dcf",
+        "time": [
+          1767226968330,
+          0
+        ],
+        "result": "not live",
         "device": 1,
         "state": "705105f31d4d"
       },
       {
         "do": "send",
         "time": [
-          1767227222683,
+          1767227153500,
           0
         ],
         "max": [
-          3,
-          20773
+          2,
+          43085
         ],
         "accepted": true,
         "result": "",
@@ -105,16 +122,33 @@
         "state": "95e1fa6974ab"
       },
       {
+        "do": "put",
+        "key": [
+          "a",
+          "￮"
+        ],
+        "fields": "a26161a0617a781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "field": "￮",
+        "op": "14ac577cdb2ef6d986078b4054cc9893",
+        "time": [
+          1767227183824,
+          0
+        ],
+        "result": "done",
+        "device": 1,
+        "state": "26fd70907e0a"
+      },
+      {
         "do": "clear",
         "key": [
           "a",
-          "bc"
+          "𝄞"
         ],
-        "fields": "a0",
-        "field": "￮",
-        "op": "5dee4dd60ff8d0ba9900fe91e90e0dcf",
+        "fields": "a16161f4",
+        "field": "𝄞",
+        "op": "a3eb8db89fc5123ccfd49585059f292b",
         "time": [
-          1767227263210,
+          5000,
           null
         ],
         "result": "not live",
@@ -124,62 +158,26 @@
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767227589001,
-        "device": 2,
-        "state": "95e1fa6974ab"
-      },
-      {
-        "do": "join",
-        "device": 1,
-        "state": "705105f31d4d"
-      },
-      {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767227597820,
-        "device": 1,
-        "state": "705105f31d4d"
-      },
-      {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767227597820,
-        "device": 1,
-        "state": "705105f31d4d"
-      },
-      {
-        "do": "delete",
-        "key": [
-          "a",
-          "￮"
-        ],
-        "fields": "a0",
-        "field": "𝄞",
-        "op": "14ac577cdb2ef6d986078b4054cc9893",
-        "time": [
-          1767227297820,
-          0
-        ],
-        "result": "not live",
+        "horizon": 1767227585781,
         "device": 0,
         "state": "60f96126b0df"
       },
       {
-        "do": "clear",
+        "do": "put",
         "key": [
-          "a",
-          "𝄞"
+          "",
+          ""
         ],
-        "fields": "a36161572424242424242424242424242424242424242424242424617af4626262f4",
+        "fields": "a2617af4626262f4",
         "field": "a",
-        "op": "a3eb8db89fc5123ccfd49585059f292b",
+        "op": "4c0e071832d527694adea57b50dd7b21",
         "time": [
-          1767227464534,
-          0
+          5000,
+          null
         ],
-        "result": "not live",
+        "result": "done",
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "cae57cb04c3d"
       },
       {
         "do": "clear",
@@ -189,14 +187,14 @@
         ],
         "fields": "a261618064f09d849e80",
         "field": "𝄞",
-        "op": "4c0e071832d527694adea57b50dd7b21",
+        "op": "5924513516a5993435ec4a240610304a",
         "time": [
           5000,
           null
         ],
         "result": "not live",
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "cae57cb04c3d"
       },
       {
         "do": "recreate",
@@ -206,7 +204,7 @@
         ],
         "fields": "a0",
         "field": "𝄞",
-        "op": "5924513516a5993435ec4a240610304a",
+        "op": "8d85f8467240628a94819b26bee26e3a",
         "time": [
           5000,
           -10000
@@ -223,14 +221,14 @@
         ],
         "fields": "a1617aa161617820c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "𝄞",
-        "op": "8d85f8467240628a94819b26bee26e3a",
+        "op": "0b5000b73a53f0916c93c68f4b9b6ba8",
         "time": [
-          1767227725425,
-          1200000
+          1767227704528,
+          0
         ],
         "result": "not live",
         "device": 1,
-        "state": "705105f31d4d"
+        "state": "26fd70907e0a"
       },
       {
         "do": "clear",
@@ -240,14 +238,14 @@
         ],
         "fields": "a361614eb2b2b2b2b2b2b2b2b2b2b2b2b2b2617a056262628274c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9f6",
         "field": "￮",
-        "op": "0b5000b73a53f0916c93c68f4b9b6ba8",
+        "op": "d27a8d9a8d38c7a37c922450a7a1961f",
         "time": [
-          1767231431507,
-          -2400000
+          1767231410610,
+          -3600000
         ],
-        "result": "not live",
+        "result": "done",
         "device": 1,
-        "state": "705105f31d4d"
+        "state": "21a157389378"
       },
       {
         "do": "patch",
@@ -257,14 +255,14 @@
         ],
         "fields": "a163efbfae3b0000001c7e039af8",
         "field": "z",
-        "op": "d27a8d9a8d38c7a37c922450a7a1961f",
+        "op": "1f5edc6f1efb165d45a654798d4baaa5",
         "time": [
-          1767227886817,
+          1767227865920,
           0
         ],
         "result": "not live",
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "cae57cb04c3d"
       },
       {
         "do": "put",
@@ -274,14 +272,14 @@
         ],
         "fields": "a56161517d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d617af94830626262f663efbfaef464f09d849e827822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a93b000000389307fdcc",
         "field": "a",
-        "op": "1f5edc6f1efb165d45a654798d4baaa5",
+        "op": "76b1ff1a6cb1b23738647eb1ea40d8f1",
         "time": [
-          1767227923280,
+          1767227902383,
           0
         ],
         "result": "done",
         "device": 2,
-        "state": "daa0995b6158"
+        "state": "e1689268934a"
       },
       {
         "do": "patch",
@@ -291,37 +289,37 @@
         ],
         "fields": "a2626262f563efbfae3b000000605e630368",
         "field": "z",
-        "op": "76b1ff1a6cb1b23738647eb1ea40d8f1",
+        "op": "e66c57014a6156061ae669809ec5d735",
         "time": [
-          1767231523280,
-          -2400000
+          1767231502383,
+          -3600000
         ],
         "result": "not live",
         "device": 1,
-        "state": "705105f31d4d"
+        "state": "21a157389378"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767228259036,
+        "horizon": 1767228238139,
         "fresh": [],
         "device": 1,
-        "state": "705105f31d4d"
+        "state": "21a157389378"
       },
       {
         "do": "send",
         "time": [
-          1767227980217,
-          1200000
+          1767227959320,
+          0
         ],
         "max": [
           1,
           69523
         ],
         "accepted": true,
-        "result": "",
+        "result": "14ac577cdb2ef6d986078b4054cc9893",
         "device": 1,
-        "state": "705105f31d4d"
+        "state": "eb78c5d708ee"
       },
       {
         "do": "recreate",
@@ -331,14 +329,14 @@
         ],
         "fields": "a163efbfae6cc3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "￮",
-        "op": "e66c57014a6156061ae669809ec5d735",
+        "op": "998e907bfbb34f71c66b6dc6c40fe98c",
         "time": [
-          1767228017907,
-          1200000
+          1767227997010,
+          0
         ],
         "result": "not deleted",
         "device": 1,
-        "state": "705105f31d4d"
+        "state": "eb78c5d708ee"
       },
       {
         "do": "put",
@@ -348,29 +346,29 @@
         ],
         "fields": "a16161f93d80",
         "field": "𝄞",
-        "op": "998e907bfbb34f71c66b6dc6c40fe98c",
+        "op": "a348621a527709a7d3a71eec18de7bb2",
         "time": [
-          1767228017907,
+          1767227997010,
           0
         ],
         "result": "done",
         "device": 2,
-        "state": "cca2cfa0c280"
+        "state": "e850b0492d79"
       },
       {
         "do": "receive",
-        "changes": "80",
-        "horizon": 1767228317907,
+        "changes": "8183616163efbfae8280a26161841b0000019b76f2d2d000500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a0617a841b0000019b76f2d2d000500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "horizon": 1767228297010,
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "d310d6211e7b"
       },
       {
         "do": "replace",
-        "changes": "80",
-        "horizon": 1767228317907,
+        "changes": "8183616163efbfae8280a26161841b0000019b76f2d2d000500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a0617a841b0000019b76f2d2d000500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "horizon": 1767228297010,
         "fresh": [],
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "d310d6211e7b"
       },
       {
         "do": "put",
@@ -380,19 +378,19 @@
         ],
         "fields": "a46161a0617aa2616170c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262f94a2064f09d849e3b000000249a6dc53c",
         "field": "￮",
-        "op": "a348621a527709a7d3a71eec18de7bb2",
+        "op": "5bc67471c189d78c76461dcab6141a73",
         "time": [
           5000,
           null
         ],
         "result": "done",
         "device": 1,
-        "state": "a969eb8ddf12"
+        "state": "80f2efe01858"
       },
       {
         "do": "send",
         "time": [
-          1767228017907,
+          1767227997010,
           0
         ],
         "max": [
@@ -400,15 +398,15 @@
           15019
         ],
         "accepted": true,
-        "result": "1f5edc6f1efb165d45a654798d4baaa5",
+        "result": "76b1ff1a6cb1b23738647eb1ea40d8f1",
         "device": 2,
-        "state": "bb821724c4e0"
+        "state": "95b6f91639b5"
       },
       {
         "do": "advance",
-        "horizon": 1767228317907,
+        "horizon": 1767228297010,
         "device": 1,
-        "state": "a969eb8ddf12"
+        "state": "80f2efe01858"
       },
       {
         "do": "put",
@@ -418,19 +416,19 @@
         ],
         "fields": "a16262621b00000046a32156c0",
         "field": "a",
-        "op": "5bc67471c189d78c76461dcab6141a73",
+        "op": "1b8d0103e3a8d9ce8bda3bff71225be4",
         "time": [
-          1767228101539,
+          1767228080642,
           600000
         ],
         "result": "done",
         "device": 2,
-        "state": "7692133b5117"
+        "state": "d43160789a90"
       },
       {
         "do": "join",
         "device": 1,
-        "state": "a969eb8ddf12"
+        "state": "80f2efe01858"
       },
       {
         "do": "patch",
@@ -440,21 +438,21 @@
         ],
         "fields": "a16161f940c0",
         "field": "z",
-        "op": "1b8d0103e3a8d9ce8bda3bff71225be4",
+        "op": "22a264ee63bc826a6df778800a62ca8f",
         "time": [
-          1767228256422,
+          1767228235525,
           600000
         ],
         "result": "not live",
         "device": 2,
-        "state": "7692133b5117"
+        "state": "d43160789a90"
       },
       {
         "do": "receive",
-        "changes": "8183616164f09d849e8280a56161841b0000019b76fe1b500050ffffffffffffffffffffffffffffffff8201517d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d617a841b0000019b76fe1b500050ffffffffffffffffffffffffffffffff8201f94830626262841b0000019b76fe1b500050ffffffffffffffffffffffffffffffff8201f663efbfae841b0000019b76fe1b500050ffffffffffffffffffffffffffffffff8201f464f09d849e841b0000019b76fe1b500050ffffffffffffffffffffffffffffffff8201827822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a93b000000389307fdcc",
-        "horizon": 1767228659078,
+        "changes": "8183616164f09d849e8280a56161841b0000019b76fdc9af0050ffffffffffffffffffffffffffffffff8201517d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d617a841b0000019b76fdc9af0050ffffffffffffffffffffffffffffffff8201f94830626262841b0000019b76fdc9af0050ffffffffffffffffffffffffffffffff8201f663efbfae841b0000019b76fdc9af0050ffffffffffffffffffffffffffffffff8201f464f09d849e841b0000019b76fdc9af0050ffffffffffffffffffffffffffffffff8201827822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a93b000000389307fdcc",
+        "horizon": 1767228638181,
         "device": 0,
-        "state": "1bc93c01de8d"
+        "state": "253dcb67db65"
       },
       {
         "do": "patch",
@@ -464,14 +462,14 @@
         ],
         "fields": "a2617af664f09d849ea1616147f4f4f4f4f4f4f4",
         "field": "a",
-        "op": "22a264ee63bc826a6df778800a62ca8f",
+        "op": "e85f440b865d705e30c4e50635ffb888",
         "time": [
-          1767228359078,
+          1767228338181,
           600000
         ],
         "result": "done",
         "device": 2,
-        "state": "d3d5a27774f1"
+        "state": "69b24aeab658"
       },
       {
         "do": "recreate",
@@ -481,19 +479,19 @@
         ],
         "fields": "a2626262f663efbfaef5",
         "field": "𝄞",
-        "op": "e85f440b865d705e30c4e50635ffb888",
+        "op": "7a42e3892368f826928202014a6ca95a",
         "time": [
           5000,
           -10000
         ],
         "result": "not deleted",
         "device": 1,
-        "state": "a969eb8ddf12"
+        "state": "80f2efe01858"
       },
       {
         "do": "join",
         "device": 0,
-        "state": "1bc93c01de8d"
+        "state": "253dcb67db65"
       },
       {
         "do": "delete",
@@ -503,27 +501,27 @@
         ],
         "fields": "a263efbfaef94a1064f09d849ef5",
         "field": "bb",
-        "op": "7a42e3892368f826928202014a6ca95a",
+        "op": "aed2b8245fdc8acc45eda51abc7d07e6",
         "time": [
-          1767228396465,
+          1767228375568,
           600000
         ],
         "result": "done",
         "device": 2,
-        "state": "6a534b0a6639"
+        "state": "5fd4d42660f8"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767228696465,
+        "horizon": 1767228675568,
         "fresh": [],
         "device": 2,
-        "state": "ef5c3279e3e3"
+        "state": "194fde36da94"
       },
       {
         "do": "send",
         "time": [
-          1767228488929,
+          1767228468032,
           600000
         ],
         "max": [
@@ -531,21 +529,21 @@
           140025
         ],
         "accepted": false,
-        "result": "1f5edc6f1efb165d45a654798d4baaa5998e907bfbb34f71c66b6dc6c40fe98c",
+        "result": "76b1ff1a6cb1b23738647eb1ea40d8f1a348621a527709a7d3a71eec18de7bb2",
         "device": 2,
-        "state": "d97a798cd4f3"
+        "state": "d21af6834d77"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767228876483,
+        "horizon": 1767228855586,
         "device": 0,
-        "state": "1bc93c01de8d"
+        "state": "253dcb67db65"
       },
       {
         "do": "send",
         "time": [
-          1767228576483,
+          1767228555586,
           0
         ],
         "max": [
@@ -553,9 +551,9 @@
           198163
         ],
         "accepted": false,
-        "result": "",
+        "result": "4c0e071832d527694adea57b50dd7b21",
         "device": 0,
-        "state": "1bc93c01de8d"
+        "state": "b781c473e088"
       },
       {
         "do": "recreate",
@@ -565,24 +563,24 @@
         ],
         "fields": "a1617af6",
         "field": "z",
-        "op": "aed2b8245fdc8acc45eda51abc7d07e6",
+        "op": "b16efe34e810d8f791443efa2519fea6",
         "time": [
-          1767228674089,
+          1767228653192,
           0
         ],
         "result": "not deleted",
         "device": 0,
-        "state": "1bc93c01de8d"
+        "state": "b781c473e088"
       },
       {
         "do": "join",
         "device": 1,
-        "state": "a969eb8ddf12"
+        "state": "80f2efe01858"
       },
       {
         "do": "send",
         "time": [
-          1767228826750,
+          1767228805853,
           0
         ],
         "max": [
@@ -590,14 +588,14 @@
           127614
         ],
         "accepted": true,
-        "result": "",
+        "result": "4c0e071832d527694adea57b50dd7b21",
         "device": 0,
-        "state": "1bc93c01de8d"
+        "state": "bfe12c23c88a"
       },
       {
         "do": "join",
         "device": 0,
-        "state": "1bc93c01de8d"
+        "state": "bfe12c23c88a"
       },
       {
         "do": "delete",
@@ -607,29 +605,29 @@
         ],
         "fields": "a2626262f563efbfae06",
         "field": "￮",
-        "op": "b16efe34e810d8f791443efa2519fea6",
+        "op": "561f627b4213258dc8863498bb9b07c9",
         "time": [
-          1767232426750,
+          1767232405853,
           -3000000
         ],
         "result": "not live",
         "device": 2,
-        "state": "d97a798cd4f3"
+        "state": "d21af6834d77"
       },
       {
         "do": "send",
         "time": [
-          1767228945000,
-          1200000
+          1767228924103,
+          0
         ],
         "max": [
           3,
           195750
         ],
         "accepted": true,
-        "result": "a348621a527709a7d3a71eec18de7bb2",
+        "result": "d27a8d9a8d38c7a37c922450a7a1961f5bc67471c189d78c76461dcab6141a73",
         "device": 1,
-        "state": "8159b56dcc7a"
+        "state": "58bcec40f793"
       },
       {
         "do": "delete",
@@ -639,14 +637,14 @@
         ],
         "fields": "a361614efbfbfbfbfbfbfbfbfbfbfbfbfbfb6262621b0000002d5fb3df4764f09d849e1b00000047f4e017f8",
         "field": "a",
-        "op": "561f627b4213258dc8863498bb9b07c9",
+        "op": "1209fe3bc3497e47376dfbd9df0600a1",
         "time": [
           5000,
           null
         ],
         "result": "done",
         "device": 0,
-        "state": "92f52b03da1b"
+        "state": "38d2b3e85b32"
       },
       {
         "do": "delete",
@@ -656,14 +654,14 @@
         ],
         "fields": "a163efbfae1b00000042c610e81c",
         "field": "￮",
-        "op": "1209fe3bc3497e47376dfbd9df0600a1",
+        "op": "42f28a46039f894d3a0179d090851ba7",
         "time": [
           5000,
           null
         ],
         "result": "not live",
         "device": 2,
-        "state": "d97a798cd4f3"
+        "state": "d21af6834d77"
       },
       {
         "do": "patch",
@@ -673,24 +671,25 @@
         ],
         "fields": "a0",
         "field": "a",
-        "op": "42f28a46039f894d3a0179d090851ba7",
+        "op": "1d7968ffc995d6a495071668f4a957be",
         "time": [
           5000,
           null
         ],
         "result": "not live",
         "device": 0,
-        "state": "92f52b03da1b"
+        "state": "38d2b3e85b32"
       },
       {
         "do": "replace",
-        "changes": "818360608280a46161841b0000019b772001e800500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a0617a841b0000019b772001e800500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a2616170c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262841b0000019b772001e800500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f94a2064f09d849e841b0000019b772001e800500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82013b000000249a6dc53c",
-        "horizon": 1767229645908,
+        "changes": "828360608280a46161841b0000019b76fc633201500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a0617a841b0000019b7707c1420050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f4626262841b0000019b7707c1420050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f464f09d849e841b0000019b76fc633201500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82013b000000249a6dc53c83616163efbfae8280a163efbfae841b0000019b76fc633200500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8100",
+        "horizon": 1767229625011,
         "fresh": [
-          "1d7968ffc995d6a495071668f4a957be"
+          "539b4c4c41a13f1f0452f5a35a6743c4",
+          "48a97e421546f8d4cae1cf88c51a459a"
         ],
         "device": 0,
-        "state": "f21321b48b8b"
+        "state": "2ddc397cc4a8"
       },
       {
         "do": "delete",
@@ -700,21 +699,21 @@
         ],
         "fields": "a2617af462626262c3a9",
         "field": "𝄞",
-        "op": "539b4c4c41a13f1f0452f5a35a6743c4",
+        "op": "1664a6e0ea12d234b4911d011800bb0f",
         "time": [
-          1767229345908,
+          1767229325011,
           0
         ],
         "result": "not live",
         "device": 0,
-        "state": "f21321b48b8b"
+        "state": "2ddc397cc4a8"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229866100,
+        "horizon": 1767229845203,
         "device": 0,
-        "state": "f21321b48b8b"
+        "state": "2ddc397cc4a8"
       },
       {
         "do": "delete",
@@ -724,26 +723,26 @@
         ],
         "fields": "a0",
         "field": "bb",
-        "op": "48a97e421546f8d4cae1cf88c51a459a",
+        "op": "707d56f1f282aee234577e650bea2e7b",
         "time": [
           5000,
           null
         ],
         "result": "not live",
         "device": 0,
-        "state": "f21321b48b8b"
+        "state": "2ddc397cc4a8"
       },
       {
         "do": "join",
         "device": 1,
-        "state": "8159b56dcc7a"
+        "state": "58bcec40f793"
       },
       {
         "do": "receive",
-        "changes": "818360608280a46161841b0000019b772001e800500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a0617a841b0000019b772001e800500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a2616170c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262841b0000019b772001e800500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f94a2064f09d849e841b0000019b772001e800500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82013b000000249a6dc53c",
-        "horizon": 1767229989716,
+        "changes": "848360608280a2617a841b0000019b7707c1420050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f4626262841b0000019b7707c1420050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f48360608280a2617a841b0000019b7707c1420050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f4626262841b0000019b7707c1420050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f483616163efbfae8280a163efbfae841b0000019b76fc633200500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b81008360608280a46161841b0000019b76fc633201500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a0617a841b0000019b76fc633201500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a2616170c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262841b0000019b76fc633201500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f94a2064f09d849e841b0000019b76fc633201500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82013b000000249a6dc53c",
+        "horizon": 1767229968819,
         "device": 2,
-        "state": "b2465b80178b"
+        "state": "72c54eae1d75"
       },
       {
         "do": "patch",
@@ -753,14 +752,14 @@
         ],
         "fields": "a0",
         "field": "￮",
-        "op": "1664a6e0ea12d234b4911d011800bb0f",
+        "op": "ea676268c71eb961cae5f1a68dc8717b",
         "time": [
           5000,
           null
         ],
         "result": "not live",
         "device": 2,
-        "state": "b2465b80178b"
+        "state": "72c54eae1d75"
       },
       {
         "do": "put",
@@ -770,19 +769,32 @@
         ],
         "fields": "a2617a0264f09d849ef949f0",
         "field": "bb",
-        "op": "707d56f1f282aee234577e650bea2e7b",
+        "op": "4d75f61869104baa4ccff5be73311be9",
         "time": [
-          1767233346086,
+          1767233325189,
           -3000000
         ],
         "result": "done",
         "device": 2,
-        "state": "4c75e8dc39b2"
+        "state": "2f09fd844bc6"
       },
       {
         "do": "join",
         "device": 0,
-        "state": "f21321b48b8b"
+        "state": "2ddc397cc4a8"
+      },
+      {
+        "do": "advance",
+        "horizon": 1767230101020,
+        "device": 2,
+        "state": "2f09fd844bc6"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767230152842,
+        "device": 0,
+        "state": "2ddc397cc4a8"
       }
     ]
   },
@@ -872,73 +884,56 @@
         "state": "0787aefbc9b5"
       },
       {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767227390531,
+        "device": 2,
+        "state": "89277c741cce"
+      },
+      {
         "do": "put",
         "key": [
-          "",
-          ""
+          "a",
+          "𝄞"
         ],
-        "fields": "a0",
-        "field": "a",
+        "fields": "a263efbfaea16161f66464656570818181818181818181818181818181f6",
+        "field": "𝄞",
         "op": "68ffb13f636b6801461d8d248727a033",
         "time": [
-          5000,
-          -10000
+          1767227196991,
+          0
         ],
         "result": "done",
+        "device": 2,
+        "state": "b864a7f5ab6f"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767227576791,
         "device": 1,
-        "state": "23c9ca7c8ba8"
+        "state": "705105f31d4d"
       },
       {
         "do": "send",
         "time": [
-          1767227259421,
+          1767227495133,
           0
         ],
         "max": [
           1,
-          171291
-        ],
-        "accepted": true,
-        "result": "68ffb13f636b6801461d8d248727a033",
-        "device": 1,
-        "state": "30b8560f07b6"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767227259421,
-          0
-        ],
-        "max": [
-          2,
-          198160
-        ],
-        "accepted": true,
-        "result": "410d7275288d964c007821bff40d6429",
-        "device": 2,
-        "state": "74cfc2576968"
-      },
-      {
-        "do": "receive",
-        "changes": "828360608280a08361616262638280a26161841b0000019b76f3fa1d0050ffffffffffffffffffffffffffffffff8201f664f09d849e841b0000019b76f3fa1d0050ffffffffffffffffffffffffffffffff8201a161616ec3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "horizon": 1767227559421,
-        "device": 2,
-        "state": "7a9f0147dbe2"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767227259421,
-          0
-        ],
-        "max": [
-          3,
-          148140
+          20131
         ],
         "accepted": true,
         "result": "",
-        "device": 2,
-        "state": "7a9f0147dbe2"
+        "device": 1,
+        "state": "705105f31d4d"
+      },
+      {
+        "do": "adopt",
+        "id": "bb9f5f5f8fc592524ba74ee60477d1ce",
+        "device": 1,
+        "state": "cc42b5758c5b"
       },
       {
         "do": "recreate",
@@ -946,76 +941,60 @@
           "ab",
           "c"
         ],
-        "fields": "a263efbfae530b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b64f09d849ef6",
-        "field": "𝄞",
-        "op": "bb9f5f5f8fc592524ba74ee60477d1ce",
+        "fields": "a26161530b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b626262f6",
+        "field": "￮",
+        "op": "6db2cbaae009e3fbfcef649371440df4",
         "time": [
-          5000,
-          -10000
+          1767227552000,
+          0
         ],
         "result": "not deleted",
-        "device": 0,
-        "state": "0787aefbc9b5"
+        "device": 1,
+        "state": "cc42b5758c5b"
       },
       {
-        "do": "send",
+        "do": "recreate",
+        "key": [
+          "",
+          ""
+        ],
+        "fields": "a5616180617af949406262628063efbfaea064f09d849e781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "field": "bb",
+        "op": "77e37579afe4980d9ba9c5bd87c2a491",
         "time": [
-          1767227351295,
+          1767227611990,
           0
         ],
-        "max": [
-          4,
-          50502
-        ],
-        "accepted": false,
-        "result": "",
+        "result": "not deleted",
         "device": 2,
-        "state": "7a9f0147dbe2"
+        "state": "b864a7f5ab6f"
       },
       {
-        "do": "replace",
-        "changes": "80",
-        "horizon": 1767227677313,
-        "fresh": [
-          "6db2cbaae009e3fbfcef649371440df4",
-          "77e37579afe4980d9ba9c5bd87c2a491"
-        ],
-        "device": 2,
-        "state": "c3afa742fb93"
-      },
-      {
-        "do": "delete",
+        "do": "put",
         "key": [
-          "a",
-          "𝄞"
+          "ab",
+          "c"
         ],
-        "fields": "a3617af563efbfaef9452064f09d849e80",
-        "field": "𝄞",
+        "fields": "a2617a823b0000006ea7fc3ce11b0000003abcd0919563efbfae4c1d1d1d1d1d1d1d1d1d1d1d1d",
+        "field": "￮",
         "op": "9c0d9e70a162fd7abe2f32e0312c742e",
         "time": [
-          1767227377989,
-          0
+          1767227611990,
+          1200000
         ],
-        "result": "not live",
-        "device": 0,
-        "state": "0787aefbc9b5"
+        "result": "done",
+        "device": 1,
+        "state": "9b77da79f19b"
       },
       {
-        "do": "delete",
-        "key": [
-          "a",
-          "𝄞"
-        ],
-        "fields": "a46161f6617af945406262627822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849ea0",
-        "field": "￮",
-        "op": "a8700369eb07272704a464896caa0283",
+        "do": "settle",
         "time": [
-          1767230977989,
-          -3600000
+          1767227611990,
+          0
         ],
-        "result": "not live",
+        "result": true,
         "device": 0,
-        "state": "0787aefbc9b5"
+        "state": "60f96126b0df"
       },
       {
         "do": "put",
@@ -1025,44 +1004,44 @@
         ],
         "fields": "a461617818c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a96262627822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae80646465657081818181818181818181818181818181f6",
         "field": "￮",
-        "op": "3ee7b202759472828858e09aaa72f846",
+        "op": "a8700369eb07272704a464896caa0283",
         "time": [
-          1767227458852,
+          1767227692853,
           0
         ],
         "result": "done",
         "device": 0,
-        "state": "1e1dc61e793d"
+        "state": "83dc5255bca3"
       },
       {
         "do": "join",
         "device": 1,
-        "state": "30b8560f07b6"
+        "state": "9b77da79f19b"
       },
       {
         "do": "send",
         "time": [
-          1767227491306,
-          0
+          1767227725307,
+          1200000
         ],
         "max": [
           1,
           69663
         ],
         "accepted": false,
-        "result": "",
+        "result": "9c0d9e70a162fd7abe2f32e0312c742e",
         "device": 1,
-        "state": "30b8560f07b6"
+        "state": "e45b94dc79aa"
       },
       {
         "do": "settle",
         "time": [
-          1767227507959,
+          1767227741960,
           0
         ],
         "result": true,
         "device": 2,
-        "state": "c3afa742fb93"
+        "state": "2489fbabd51d"
       },
       {
         "do": "clear",
@@ -1072,14 +1051,14 @@
         ],
         "fields": "a26161f93c80617af94660",
         "field": "a",
-        "op": "594f39ab9f576a937a9633d6fc564575",
+        "op": "3ee7b202759472828858e09aaa72f846",
         "time": [
-          1767227610931,
+          1767227844932,
           0
         ],
         "result": "done",
         "device": 0,
-        "state": "d7669da5a1b7"
+        "state": "dc154b77d297"
       },
       {
         "do": "clear",
@@ -1089,14 +1068,14 @@
         ],
         "fields": "a1626262781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "￮",
-        "op": "b31ce7ce55991b58c36017579fabc072",
+        "op": "594f39ab9f576a937a9633d6fc564575",
         "time": [
-          1767227610931,
+          1767227844932,
           0
         ],
         "result": "not live",
         "device": 0,
-        "state": "d7669da5a1b7"
+        "state": "dc154b77d297"
       },
       {
         "do": "put",
@@ -1106,14 +1085,14 @@
         ],
         "fields": "a16161499e9e9e9e9e9e9e9e9e",
         "field": "𝄞",
-        "op": "1397e1aca51443c90a986bbf6238450f",
+        "op": "b31ce7ce55991b58c36017579fabc072",
         "time": [
-          1767227610931,
+          1767227844932,
           null
         ],
         "result": "done",
         "device": 1,
-        "state": "589547ae0bd9"
+        "state": "543389707aca"
       },
       {
         "do": "delete",
@@ -1123,168 +1102,123 @@
         ],
         "fields": "a164f09d849e70c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "𝄞",
-        "op": "b9de93148eba058d7f80cea31f2cf13e",
+        "op": "1397e1aca51443c90a986bbf6238450f",
         "time": [
-          1767227673036,
+          1767227907037,
           0
         ],
         "result": "not live",
         "device": 2,
-        "state": "c3afa742fb93"
+        "state": "2489fbabd51d"
       },
       {
         "do": "withdraw",
-        "op": "594f39ab9f576a937a9633d6fc564575",
+        "op": "3ee7b202759472828858e09aaa72f846",
         "device": 0,
-        "state": "dcf4809885b0"
-      },
-      {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767228207394,
-        "device": 0,
-        "state": "dcf4809885b0"
+        "state": "9537b5fe92fa"
       },
       {
         "do": "send",
         "time": [
-          1767227907394,
-          1200000
+          1767227945877,
+          0
         ],
         "max": [
-          3,
-          1930
+          1,
+          73856
         ],
         "accepted": false,
-        "result": "1397e1aca51443c90a986bbf6238450f",
-        "device": 1,
-        "state": "8bb7e9c01cbc"
+        "result": "410d7275288d964c007821bff40d6429",
+        "device": 2,
+        "state": "f590449df9f6"
+      },
+      {
+        "do": "put",
+        "key": [
+          "a",
+          "￮"
+        ],
+        "fields": "a1616180",
+        "field": "z",
+        "op": "b9de93148eba058d7f80cea31f2cf13e",
+        "time": [
+          1767227945877,
+          null
+        ],
+        "result": "done",
+        "device": 2,
+        "state": "1259facd9b26"
       },
       {
         "do": "replace",
-        "changes": "80",
-        "horizon": 1767228207394,
+        "changes": "818362616261638280a2617a841b0000019b770baad60050bb9f5f5f8fc592524ba74ee60477d1ce8201823b0000006ea7fc3ce11b0000003abcd0919563efbfae841b0000019b770baad60050bb9f5f5f8fc592524ba74ee60477d1ce82014c1d1d1d1d1d1d1d1d1d1d1d1d",
+        "horizon": 1767228278847,
         "fresh": [],
-        "device": 2,
-        "state": "c3afa742fb93"
+        "device": 1,
+        "state": "72116977cae7"
       },
       {
         "do": "send",
         "time": [
-          1767227915396,
+          1767228048546,
           0
         ],
         "max": [
           4,
-          134973
+          52887
         ],
         "accepted": true,
-        "result": "6db2cbaae009e3fbfcef649371440df477e37579afe4980d9ba9c5bd87c2a491",
-        "device": 2,
-        "state": "0809b375bbfc"
-      },
-      {
-        "do": "receive",
-        "changes": "828360608280a08361616262638280a26161841b0000019b76f3fa1d0050ffffffffffffffffffffffffffffffff8201f664f09d849e841b0000019b76f3fa1d0050ffffffffffffffffffffffffffffffff8201a161616ec3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "horizon": 1767228268885,
-        "device": 1,
-        "state": "6443f35300b8"
-      },
-      {
-        "do": "clear",
-        "key": [
-          "a",
-          "𝄞"
-        ],
-        "fields": "a161611b0000004a2f87cbc3",
-        "field": "z",
-        "op": "8a2a59f94bf9c123a677b00294e46d25",
-        "time": [
-          1767228081109,
-          0
-        ],
-        "result": "not live",
+        "result": "a8700369eb07272704a464896caa0283",
         "device": 0,
-        "state": "dcf4809885b0"
+        "state": "fbcf5dd42bc8"
       },
       {
-        "do": "settle",
-        "time": [
-          1767228139773,
-          null
-        ],
-        "result": false,
-        "device": 1,
-        "state": "6443f35300b8"
-      },
-      {
-        "do": "replace",
-        "changes": "828360608280a08361616262638280a26161841b0000019b76f3fa1d0050ffffffffffffffffffffffffffffffff8201f664f09d849e841b0000019b76f3fa1d0050ffffffffffffffffffffffffffffffff8201a161616ec3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "horizon": 1767228439773,
-        "fresh": [],
-        "device": 0,
-        "state": "7e0e8c81ea40"
-      },
-      {
-        "do": "put",
-        "key": [
-          "ab",
-          "c"
-        ],
-        "fields": "a0",
-        "field": "z",
-        "op": "782736367a12917816433fae97a53527",
-        "time": [
-          1767231761307,
-          -2400000
-        ],
-        "result": "done",
-        "device": 1,
-        "state": "d3fdba6caca5"
-      },
-      {
-        "do": "put",
+        "do": "delete",
         "key": [
           "a",
           "bc"
         ],
-        "fields": "a163efbfae3b000000569c95ed2a",
-        "field": "bb",
-        "op": "179c79ab279a2ccf272b50832879b64c",
+        "fields": "a0",
+        "field": "￮",
+        "op": "8a2a59f94bf9c123a677b00294e46d25",
         "time": [
-          5000,
-          -10000
+          1767231697420,
+          -3600000
+        ],
+        "result": "not live",
+        "device": 0,
+        "state": "fbcf5dd42bc8"
+      },
+      {
+        "do": "put",
+        "key": [
+          "a",
+          "𝄞"
+        ],
+        "fields": "a16161f6",
+        "field": "￮",
+        "op": "782736367a12917816433fae97a53527",
+        "time": [
+          1767228155425,
+          1200000
         ],
         "result": "done",
-        "device": 0,
-        "state": "af7381823709"
+        "device": 1,
+        "state": "5fe15f2dce04"
       },
       {
         "do": "advance",
-        "horizon": 1767228461307,
+        "horizon": 1767228521739,
         "device": 0,
-        "state": "af7381823709"
+        "state": "fbcf5dd42bc8"
       },
       {
-        "do": "send",
-        "time": [
-          1767228318099,
-          0
-        ],
-        "max": [
-          2,
-          171574
-        ],
-        "accepted": true,
-        "result": "3ee7b202759472828858e09aaa72f846179c79ab279a2ccf272b50832879b64c",
-        "device": 0,
-        "state": "98639e1b8e13"
-      },
-      {
-        "do": "adopt",
-        "id": "07ce2725d432d081a95ae852daeabeea",
-        "device": 0,
-        "state": "391058c5b578"
+        "do": "replace",
+        "changes": "80",
+        "horizon": 1767228571693,
+        "fresh": [],
+        "device": 2,
+        "state": "1259facd9b26"
       },
       {
         "do": "recreate",
@@ -1292,16 +1226,65 @@
           "a",
           "bc"
         ],
-        "fields": "a2617a7820c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e81f5",
-        "field": "𝄞",
-        "op": "243a580726284121f49ad8282e14baf4",
+        "fields": "a161613b000000569c95ed2a",
+        "field": "a",
+        "op": "179c79ab279a2ccf272b50832879b64c",
         "time": [
-          5000,
-          -10000
+          1767231871693,
+          -3600000
         ],
         "result": "not deleted",
+        "device": 0,
+        "state": "fbcf5dd42bc8"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767228571693,
+        "device": 2,
+        "state": "1259facd9b26"
+      },
+      {
+        "do": "replace",
+        "changes": "80",
+        "horizon": 1767228595767,
+        "fresh": [
+          "07ce2725d432d081a95ae852daeabeea"
+        ],
         "device": 1,
-        "state": "d3fdba6caca5"
+        "state": "ace2111c40c9"
+      },
+      {
+        "do": "recreate",
+        "key": [
+          "",
+          ""
+        ],
+        "fields": "a2626262f663efbfae68c3a9c3a9c3a9c3a9",
+        "field": "a",
+        "op": "243a580726284121f49ad8282e14baf4",
+        "time": [
+          1767228295767,
+          0
+        ],
+        "result": "not deleted",
+        "device": 0,
+        "state": "fbcf5dd42bc8"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767228386979,
+          0
+        ],
+        "max": [
+          4,
+          75691
+        ],
+        "accepted": true,
+        "result": "",
+        "device": 0,
+        "state": "fbcf5dd42bc8"
       },
       {
         "do": "put",
@@ -1313,12 +1296,12 @@
         "field": "a",
         "op": "09c1742a299a88388b2062e8b06d63c3",
         "time": [
-          1767228390985,
+          1767228392537,
           null
         ],
         "result": "done",
         "device": 2,
-        "state": "ed8f128ffdf0"
+        "state": "5f2b67118a10"
       },
       {
         "do": "recreate",
@@ -1330,12 +1313,12 @@
         "field": "𝄞",
         "op": "d8767d94289d054f35e962f10a43dabf",
         "time": [
-          1767228569561,
+          1767228571113,
           0
         ],
         "result": "not deleted",
         "device": 2,
-        "state": "ed8f128ffdf0"
+        "state": "5f2b67118a10"
       },
       {
         "do": "recreate",
@@ -1347,12 +1330,12 @@
         "field": "𝄞",
         "op": "3bdc2a56cc77ec8bb019860050c708c0",
         "time": [
-          1767228746431,
+          1767228747983,
           null
         ],
         "result": "not deleted",
         "device": 0,
-        "state": "391058c5b578"
+        "state": "fbcf5dd42bc8"
       },
       {
         "do": "put",
@@ -1364,12 +1347,12 @@
         "field": "￮",
         "op": "0fbbf0c329a14eb525781c1f229315fd",
         "time": [
-          1767228774307,
+          1767228775859,
           0
         ],
         "result": "done",
         "device": 2,
-        "state": "a59b2fcba946"
+        "state": "fdc9501ce77d"
       },
       {
         "do": "recreate",
@@ -1381,18 +1364,18 @@
         "field": "𝄞",
         "op": "1711be04d01b4bfec6e86942ac8033b9",
         "time": [
-          1767228851257,
+          1767228852809,
           0
         ],
         "result": "not deleted",
         "device": 0,
-        "state": "391058c5b578"
+        "state": "fbcf5dd42bc8"
       },
       {
         "do": "advance",
-        "horizon": 1767229254955,
+        "horizon": 1767229256507,
         "device": 2,
-        "state": "a59b2fcba946"
+        "state": "fdc9501ce77d"
       },
       {
         "do": "put",
@@ -1404,31 +1387,31 @@
         "field": "𝄞",
         "op": "a693048244a339dcb99e87209abdedaf",
         "time": [
-          1767232574848,
+          1767232576400,
           -3600000
         ],
         "result": "done",
         "device": 0,
-        "state": "7ff929eb7da2"
+        "state": "78f7a771665b"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229274848,
+        "horizon": 1767229276400,
         "device": 2,
-        "state": "a59b2fcba946"
+        "state": "fdc9501ce77d"
       },
       {
         "do": "receive",
-        "changes": "828360608280a46161841b0000019b76f705240050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017818c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262841b0000019b76f705240050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae841b0000019b76f705240050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201806464656570841b0000019b76f705240050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820181818181818181818181818181818181f68361616262638280a163efbfae841b0000019b76f957330150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082013b000000569c95ed2a",
-        "horizon": 1767229274848,
+        "changes": "80",
+        "horizon": 1767229276400,
         "device": 0,
-        "state": "9a66a85cc49f"
+        "state": "78f7a771665b"
       },
       {
         "do": "send",
         "time": [
-          1767228974848,
+          1767228976400,
           0
         ],
         "max": [
@@ -1438,7 +1421,7 @@
         "accepted": true,
         "result": "a693048244a339dcb99e87209abdedaf",
         "device": 0,
-        "state": "c3c987f08fd6"
+        "state": "2fb4b4110232"
       },
       {
         "do": "put",
@@ -1450,12 +1433,12 @@
         "field": "z",
         "op": "333ec8b860388586c4c9f79f85804f44",
         "time": [
-          1767229037444,
+          1767229038996,
           0
         ],
         "result": "done",
         "device": 0,
-        "state": "b00e35395813"
+        "state": "4c239652a051"
       },
       {
         "do": "delete",
@@ -1470,9 +1453,9 @@
           5000,
           -10000
         ],
-        "result": "done",
+        "result": "not live",
         "device": 1,
-        "state": "c9020d745d7a"
+        "state": "ace2111c40c9"
       },
       {
         "do": "put",
@@ -1484,12 +1467,12 @@
         "field": "𝄞",
         "op": "6874c6618712cc5d9311c7a792d2bfb9",
         "time": [
-          1767229101072,
+          1767229102624,
           600000
         ],
         "result": "done",
         "device": 2,
-        "state": "c3032e876313"
+        "state": "657f8ec6203e"
       },
       {
         "do": "patch",
@@ -1501,12 +1484,12 @@
         "field": "𝄞",
         "op": "b734dd15eb1fd11c3f002fc0c78caff5",
         "time": [
-          1767229233658,
+          1767229235210,
           1200000
         ],
         "result": "not live",
         "device": 1,
-        "state": "c9020d745d7a"
+        "state": "ace2111c40c9"
       },
       {
         "do": "delete",
@@ -1518,12 +1501,12 @@
         "field": "𝄞",
         "op": "9b85f252f26cc240af15cfd4057d85e6",
         "time": [
-          1767229233658,
+          1767229235210,
           0
         ],
         "result": "done",
         "device": 0,
-        "state": "572b8974dd51"
+        "state": "283241d7d1f0"
       },
       {
         "do": "put",
@@ -1535,30 +1518,27 @@
         "field": "a",
         "op": "263efbdb9fdb9484d35cfc62e179b036",
         "time": [
-          1767229338533,
+          1767229340085,
           1200000
         ],
         "result": "done",
         "device": 1,
-        "state": "1a5e6840c23b"
+        "state": "f12655e0d5d4"
       },
       {
         "do": "receive",
-        "changes": "818360608280a0",
-        "horizon": 1767229705041,
+        "changes": "818362616261638280a2617a841b0000019b770e2d100050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f564f09d849e841b0000019b770e2d100050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201781cc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "horizon": 1767229706593,
         "device": 2,
-        "state": "f9f5912fb7d0"
+        "state": "dd3175fd4334"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767229791679,
-        "fresh": [
-          "593d93f2c5d57e63219af01a9989bb3c",
-          "c59bf1056cdb47c256843dbc03943a3f"
-        ],
+        "horizon": 1767229793231,
+        "fresh": [],
         "device": 1,
-        "state": "e262785790af"
+        "state": "f12655e0d5d4"
       },
       {
         "do": "delete",
@@ -1568,14 +1548,14 @@
         ],
         "fields": "a16161f4",
         "field": "a",
-        "op": "a3d047192b484cfdbd4da8bd2ac271d4",
+        "op": "593d93f2c5d57e63219af01a9989bb3c",
         "time": [
-          1767229491679,
+          1767229493231,
           600000
         ],
         "result": "done",
         "device": 2,
-        "state": "509ae7812dca"
+        "state": "4e5e6d203fff"
       },
       {
         "do": "patch",
@@ -1585,14 +1565,46 @@
         ],
         "fields": "a26161f663efbfaef6",
         "field": "z",
-        "op": "62b031c7be997aa4d7285e1c953c16f3",
+        "op": "c59bf1056cdb47c256843dbc03943a3f",
         "time": [
           5000,
           null
         ],
-        "result": "not live",
+        "result": "done",
         "device": 2,
-        "state": "509ae7812dca"
+        "state": "fd873043f0b4"
+      },
+      {
+        "do": "patch",
+        "key": [
+          "ab",
+          "c"
+        ],
+        "fields": "a26262626ec3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e7824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "field": "𝄞",
+        "op": "a3d047192b484cfdbd4da8bd2ac271d4",
+        "time": [
+          1767229493231,
+          1200000
+        ],
+        "result": "done",
+        "device": 2,
+        "state": "23997c7e5c77"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229516256,
+          0
+        ],
+        "max": [
+          3,
+          123054
+        ],
+        "accepted": true,
+        "result": "07ce2725d432d081a95ae852daeabeeab31ce7ce55991b58c36017579fabc072782736367a12917816433fae97a53527",
+        "device": 1,
+        "state": "1f6c4f417609"
       }
     ]
   },
@@ -2145,141 +2157,68 @@
         "state": "b03b61b60a8b"
       },
       {
-        "do": "clear",
-        "key": [
-          "a",
-          "𝄞"
-        ],
-        "fields": "a4616166c3a9c3a9c3a9617a5631313131313131313131313131313131313131313131626262f464f09d849e8266c3a9c3a9c3a968c3a9c3a9c3a9c3a9",
-        "field": "bb",
-        "op": "7d22120037312cde7644ba949fd05ab8",
-        "time": [
-          1767233224435,
-          -3000000
-        ],
-        "result": "not live",
-        "device": 2,
-        "state": "fce3cc4592f4"
-      },
-      {
-        "do": "put",
-        "key": [
-          "",
-          ""
-        ],
-        "fields": "a1616153e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8",
-        "field": "z",
-        "op": "f8efc9a1b84b4ef19b434cdc5054c842",
-        "time": [
-          1767229649265,
-          0
-        ],
-        "result": "done",
+        "do": "replace",
+        "changes": "838361616262638280a2617a841b0000019b76f522440050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820176c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e841b0000019b76f522440050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201567878787878787878787878787878787878787878787883616163efbfae8280a08362616261638280a16161841b0000019b771281ac00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82010a",
+        "horizon": 1767229954998,
+        "fresh": [],
         "device": 1,
-        "state": "be8c38757439"
-      },
-      {
-        "do": "advance",
-        "horizon": 1767229949265,
-        "device": 0,
-        "state": "49b1d358ff5d"
-      },
-      {
-        "do": "put",
-        "key": [
-          "ab",
-          "c"
-        ],
-        "fields": "a4626262781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a96464656570818181818181818181818181818181f664f09d849e60",
-        "field": "𝄞",
-        "op": "cd69b0fcadf5dd335b301003595c1b14",
-        "time": [
-          1767229649265,
-          0
-        ],
-        "result": "done",
-        "device": 1,
-        "state": "5de28c32f6e5"
+        "state": "678d6fa02f9f"
       },
       {
         "do": "send",
         "time": [
-          1767229870999,
-          600000
+          1767229654998,
+          1200000
         ],
         "max": [
           4,
-          25972
+          52163
         ],
-        "accepted": false,
-        "result": "",
-        "device": 2,
-        "state": "fce3cc4592f4"
+        "accepted": true,
+        "result": "f4ca6fb6fdd1d1e424c43250e4b4785683aec48ed01e1aa810dce25cd103435507b565a2431389d302d3dcde6a1c3d34ef3f9f74787ba38bcf6b18664c10f1db",
+        "device": 0,
+        "state": "25af3a724700"
       },
       {
         "do": "put",
         "key": [
-          "",
-          ""
+          "ab",
+          "c"
         ],
-        "fields": "a36161f463efbfaef946a064f09d849ea26161f945a0626262f4",
-        "field": "z",
-        "op": "55d7747dc4e8165139b0e6d6bcc8025d",
+        "fields": "a2617a8063efbfaef94100",
+        "field": "￮",
+        "op": "7d22120037312cde7644ba949fd05ab8",
         "time": [
-          1767233532521,
-          -2400000
+          5000,
+          null
         ],
         "result": "done",
         "device": 0,
-        "state": "11cd543d4ce7"
+        "state": "d5609529083b"
+      },
+      {
+        "do": "receive",
+        "changes": "8483616163efbfae8280a08362616261638280a16161841b0000019b771281ac00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82010a8361616262638280a263efbfae841b0000019b770bb17c0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f564f09d849e841b0000019b770bb17c0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820168c3a9c3a9c3a9c3a98362616261638280a16161841b0000019b770bb17c0150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f5",
+        "horizon": 1767230095682,
+        "device": 2,
+        "state": "8464abccfc5a"
       },
       {
         "do": "put",
         "key": [
           "a",
-          "bc"
+          "￮"
         ],
-        "fields": "a1626262a1616164c3a9c3a9",
-        "field": "a",
-        "op": "6e5eec202c672c6628b77723a9dc0e6d",
+        "fields": "a4617a781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262f9444063efbfaef9360064f09d849e7818c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "field": "𝄞",
+        "op": "f8efc9a1b84b4ef19b434cdc5054c842",
         "time": [
-          1767230013918,
-          1200000
-        ],
-        "result": "done",
-        "device": 0,
-        "state": "b52b76d8c7e0"
-      },
-      {
-        "do": "receive",
-        "changes": "8183616163efbfae8280a0",
-        "horizon": 1767230488164,
-        "device": 1,
-        "state": "afc729f34788"
-      },
-      {
-        "do": "clear",
-        "key": [
-          "ab",
-          "c"
-        ],
-        "fields": "a2616151c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c963efbfae3b0000002c5a1af424",
-        "field": "bb",
-        "op": "2c954abb03a9a52c60350185e8573f75",
-        "time": [
-          1767233890344,
+          5000,
           null
         ],
         "result": "done",
-        "device": 0,
-        "state": "6cb95a73ee9c"
-      },
-      {
-        "do": "receive",
-        "changes": "818362616261638280a16161841b0000019b771281ac00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82010a",
-        "horizon": 1767230682008,
-        "device": 1,
-        "state": "e994cbcee2c3"
+        "device": 2,
+        "state": "13fe3519f801"
       },
       {
         "do": "delete",
@@ -2289,72 +2228,135 @@
         ],
         "fields": "a0",
         "field": "a",
-        "op": "73572337a0f7b2f840d3c775c4e2610c",
+        "op": "cd69b0fcadf5dd335b301003595c1b14",
         "time": [
-          1767230495102,
-          1200000
+          1767233491750,
+          -2400000
         ],
         "result": "done",
-        "device": 0,
-        "state": "e3d7a5c8262d"
+        "device": 1,
+        "state": "cb9929faab90"
+      },
+      {
+        "do": "replace",
+        "changes": "8383616162626382818250a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a001f683616163efbfae8280a08362616261638280a26161841b0000019b771281ac00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82010a64f09d849e841b0000019b771e85560050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820168c3a9c3a9c3a9c3a9",
+        "horizon": 1767230256750,
+        "fresh": [],
+        "device": 1,
+        "state": "93421f5beb7e"
       },
       {
         "do": "put",
         "key": [
-          "a",
-          "𝄞"
+          "",
+          ""
         ],
-        "fields": "a163efbfaef948e0",
-        "field": "𝄞",
-        "op": "b9b7dee6646d3a539f69f45d4266dcfd",
+        "fields": "a16161a26161f945a0626262f4",
+        "field": "bb",
+        "op": "55d7747dc4e8165139b0e6d6bcc8025d",
         "time": [
-          1767234095102,
-          -3600000
+          1767229977808,
+          1200000
         ],
         "result": "done",
-        "device": 1,
-        "state": "c5f0e0a3b46f"
+        "device": 0,
+        "state": "58f6cb8b426b"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767230893121,
-        "device": 2,
-        "state": "fce3cc4592f4"
+        "horizon": 1767230295663,
+        "device": 0,
+        "state": "58f6cb8b426b"
       },
       {
-        "do": "join",
+        "do": "receive",
+        "changes": "8283616162626382818250a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a001f68362616261638280a164f09d849e841b0000019b771e85560050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820168c3a9c3a9c3a9c3a9",
+        "horizon": 1767230454115,
         "device": 2,
-        "state": "fce3cc4592f4"
+        "state": "d77cf80b9fd8"
       },
       {
-        "do": "join",
+        "do": "replace",
+        "changes": "8383616162626382818250a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a001f683616163efbfae8280a08362616261638280a26161841b0000019b771281ac00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82010a64f09d849e841b0000019b771e85560050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820168c3a9c3a9c3a9c3a9",
+        "horizon": 1767230454115,
+        "fresh": [],
         "device": 2,
-        "state": "fce3cc4592f4"
+        "state": "d77cf80b9fd8"
       },
       {
-        "do": "delete",
-        "key": [
-          "",
-          ""
-        ],
-        "fields": "a36161a26161781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262606464656570818181818181818181818181818181f664f09d849ef6",
-        "field": "bb",
-        "op": "a2ee4e4e6c1710d1868ff417a1b3f698",
+        "do": "settle",
         "time": [
           5000,
           null
         ],
-        "result": "not live",
+        "result": false,
+        "device": 1,
+        "state": "93421f5beb7e"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767230220497,
+          1200000
+        ],
+        "max": [
+          3,
+          16952
+        ],
+        "accepted": false,
+        "result": "103bd1a916859169e705cedd10012b7b7d22120037312cde7644ba949fd05ab855d7747dc4e8165139b0e6d6bcc8025d",
+        "device": 0,
+        "state": "93f3d34c3325"
+      },
+      {
+        "do": "settle",
+        "time": [
+          1767233820497,
+          -3000000
+        ],
+        "result": true,
         "device": 2,
-        "state": "fce3cc4592f4"
+        "state": "d77cf80b9fd8"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767230241141,
+          600000
+        ],
+        "max": [
+          2,
+          165759
+        ],
+        "accepted": false,
+        "result": "f8efc9a1b84b4ef19b434cdc5054c842",
+        "device": 2,
+        "state": "03ccc37f20bc"
       },
       {
         "do": "receive",
-        "changes": "80",
-        "horizon": 1767231084119,
+        "changes": "8283616164f09d849e8280a08362616261638280a2617a841b0000019b771e85560150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082018063efbfae841b0000019b771e85560150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f94100",
+        "horizon": 1767230541141,
+        "device": 1,
+        "state": "78ebdeb64c96"
+      },
+      {
+        "do": "delete",
+        "key": [
+          "ab",
+          "c"
+        ],
+        "fields": "a16161827818c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9f6",
+        "field": "𝄞",
+        "op": "6e5eec202c672c6628b77723a9dc0e6d",
+        "time": [
+          1767230325288,
+          1200000
+        ],
+        "result": "done",
         "device": 0,
-        "state": "e3d7a5c8262d"
+        "state": "5f097290d96c"
       }
     ]
   },
@@ -2819,7 +2821,7 @@
         "state": "233a39c035eb"
       },
       {
-        "do": "adopt",
+        "do": "leave",
         "id": "62c015f74c24ab17264cb89f5bd3d573",
         "device": 0,
         "state": "af7718f5f541"
@@ -2853,161 +2855,118 @@
         "state": "af7718f5f541"
       },
       {
-        "do": "withdraw",
-        "op": "00000000000000000000000000000000",
+        "do": "adopt",
+        "id": "32df38617a168326bb93a6c91d3b1e5a",
         "device": 0,
-        "state": "af7718f5f541"
+        "state": "2a9f0e89843b"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229475703,
+        "horizon": 1767229421022,
+        "device": 1,
+        "state": "233a39c035eb"
+      },
+      {
+        "do": "replace",
+        "changes": "80",
+        "horizon": 1767229421022,
+        "fresh": [],
         "device": 0,
-        "state": "af7718f5f541"
+        "state": "2a9f0e89843b"
+      },
+      {
+        "do": "delete",
+        "key": [
+          "ab",
+          "c"
+        ],
+        "fields": "a1617a76c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "field": "bb",
+        "op": "cea113aff21d69cc7ecc9f5514c5b8f3",
+        "time": [
+          1767229179521,
+          0
+        ],
+        "result": "not live",
+        "device": 0,
+        "state": "2a9f0e89843b"
       },
       {
         "do": "put",
         "key": [
           "a",
-          "𝄞"
+          "bc"
         ],
-        "fields": "a163efbfae4a5b5b5b5b5b5b5b5b5b5b",
-        "field": "bb",
-        "op": "32df38617a168326bb93a6c91d3b1e5a",
+        "fields": "a163efbfae487c7c7c7c7c7c7c7c",
+        "field": "￮",
+        "op": "bf76eed00d6a81ece590135f4c8dd8f9",
         "time": [
-          1767232777207,
+          1767232779521,
           -3600000
         ],
         "result": "done",
         "device": 0,
-        "state": "caa0135f4c38"
+        "state": "a0e5af355016"
       },
       {
-        "do": "send",
-        "time": [
-          1767229352457,
-          0
-        ],
-        "max": [
-          1,
-          66164
-        ],
-        "accepted": true,
-        "result": "32df38617a168326bb93a6c91d3b1e5a",
-        "device": 0,
-        "state": "896250b56fa5"
-      },
-      {
-        "do": "receive",
-        "changes": "8183616164f09d849e8280a163efbfae841b0000019b77113d77005062c015f74c24ab17264cb89f5bd3d57382014a5b5b5b5b5b5b5b5b5b5b",
-        "horizon": 1767229652457,
-        "device": 0,
-        "state": "f24339a99f97"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767229352457,
-          0
-        ],
-        "max": [
-          3,
-          118993
-        ],
-        "accepted": false,
-        "result": "19bb5e1a15de3cb4486017b90c5395eb27d5f093a935cf1b8f84a049ae541435f0989ae0e3015cc8b2831a0b92c841e5",
-        "device": 1,
-        "state": "a89aba03d433"
-      },
-      {
-        "do": "receive",
-        "changes": "8183616164f09d849e8280a163efbfae841b0000019b77113d77005062c015f74c24ab17264cb89f5bd3d57382014a5b5b5b5b5b5b5b5b5b5b",
-        "horizon": 1767229652457,
-        "device": 1,
-        "state": "70608c5e7830"
-      },
-      {
-        "do": "recreate",
+        "do": "delete",
         "key": [
-          "ab",
-          "c"
+          "a",
+          "￮"
         ],
-        "fields": "a26161f947206262623b000000299bc9f516",
-        "field": "z",
-        "op": "cea113aff21d69cc7ecc9f5514c5b8f3",
+        "fields": "a36161a26161f56262623b0000000a84251cb163efbfaef9472064f09d849e3b000000299bc9f516",
+        "field": "𝄞",
+        "op": "0d4a49633ba3a7e37e1fdfd536d6689b",
         "time": [
-          1767229352457,
-          1200000
+          5000,
+          null
         ],
-        "result": "not deleted",
+        "result": "not live",
         "device": 2,
         "state": "8f74a5a54a51"
       },
       {
+        "do": "join",
+        "device": 1,
+        "state": "add91504484b"
+      },
+      {
         "do": "send",
         "time": [
-          1767229380677,
-          1200000
+          1767229319987,
+          0
         ],
         "max": [
           1,
-          38091
+          176483
         ],
-        "accepted": false,
-        "result": "",
+        "accepted": true,
+        "result": "bf76eed00d6a81ece590135f4c8dd8f9",
         "device": 0,
-        "state": "f24339a99f97"
-      },
-      {
-        "do": "receive",
-        "changes": "8183616164f09d849e8280a163efbfae841b0000019b77113d77005062c015f74c24ab17264cb89f5bd3d57382014a5b5b5b5b5b5b5b5b5b5b",
-        "horizon": 1767229710360,
-        "device": 2,
-        "state": "08bd4f3960bd"
+        "state": "f2c75fc0c080"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229810296,
+        "horizon": 1767229700297,
         "device": 1,
-        "state": "70608c5e7830"
+        "state": "add91504484b"
       },
       {
         "do": "send",
         "time": [
-          1767229604938,
+          1767229400297,
           0
         ],
         "max": [
-          2,
-          28169
+          3,
+          74353
         ],
-        "accepted": false,
-        "result": "27d5f093a935cf1b8f84a049ae541435f0989ae0e3015cc8b2831a0b92c841e5",
+        "accepted": true,
+        "result": "19bb5e1a15de3cb4486017b90c5395eb27d5f093a935cf1b8f84a049ae541435",
         "device": 1,
-        "state": "70608c5e7830"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767229698832,
-          1200000
-        ],
-        "max": [
-          2,
-          115258
-        ],
-        "accepted": false,
-        "result": "",
-        "device": 0,
-        "state": "f24339a99f97"
-      },
-      {
-        "do": "receive",
-        "changes": "828362616261638280a163efbfae841b0000019b76ea9d6800500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a16161f583616164f09d849e8280a36161841b0000019b770689ba00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201815819bdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbd617a841b0000019b770689ba00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a26161f4626262a063efbfae841b0000019b770689ba00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016cc3a9c3a9c3a9c3a9c3a9c3a9",
-        "horizon": 1767229998832,
-        "device": 2,
-        "state": "924dd48d2d16"
+        "state": "1a33e9a70e6f"
       },
       {
         "do": "clear",
@@ -3015,62 +2974,107 @@
           "a",
           "𝄞"
         ],
-        "fields": "a0",
-        "field": "z",
-        "op": "bf76eed00d6a81ece590135f4c8dd8f9",
-        "time": [
-          1767233318800,
-          null
-        ],
-        "result": "done",
-        "device": 1,
-        "state": "bd12a39774d6"
-      },
-      {
-        "do": "receive",
-        "changes": "828362616261638280a163efbfae841b0000019b76ea9d6800500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a16161f583616164f09d849e8280a36161841b0000019b770689ba00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201815819bdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbd617a841b0000019b770689ba00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201a26161f4626262a063efbfae841b0000019b770689ba00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016cc3a9c3a9c3a9c3a9c3a9c3a9",
-        "horizon": 1767230018800,
-        "device": 1,
-        "state": "24cd446e2420"
-      },
-      {
-        "do": "recreate",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a36262623b00000057ea3e7bf263efbfae6cc3a9c3a9c3a9c3a9c3a9c3a964f09d849ea26161f5626262f940c0",
-        "field": "z",
-        "op": "0d4a49633ba3a7e37e1fdfd536d6689b",
-        "time": [
-          5000,
-          null
-        ],
-        "result": "not deleted",
-        "device": 0,
-        "state": "f24339a99f97"
-      },
-      {
-        "do": "put",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a3617af93d0062626266c3a9c3a9c3a963efbfae1b00000039ab02ec44",
+        "fields": "a164f09d849ef6",
         "field": "￮",
         "op": "ba3f622d5e3da423c357a00d05e000c5",
         "time": [
-          1767229803066,
-          600000
+          1767229417138,
+          0
         ],
-        "result": "done",
-        "device": 1,
-        "state": "840e80883daf"
+        "result": "not live",
+        "device": 0,
+        "state": "f2c75fc0c080"
       },
       {
         "do": "send",
         "time": [
-          1767230039214,
+          1767229512096,
+          0
+        ],
+        "max": [
+          1,
+          116120
+        ],
+        "accepted": true,
+        "result": "",
+        "device": 1,
+        "state": "1a33e9a70e6f"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229512096,
+          0
+        ],
+        "max": [
+          3,
+          83405
+        ],
+        "accepted": false,
+        "result": "",
+        "device": 0,
+        "state": "f2c75fc0c080"
+      },
+      {
+        "do": "put",
+        "key": [
+          "ab",
+          "c"
+        ],
+        "fields": "a46161a0617af563efbfae3b0000004578f5a89664f09d849ef93900",
+        "field": "bb",
+        "op": "32ec43c151a41ce681994cd32858af5e",
+        "time": [
+          1767229574162,
+          1200000
+        ],
+        "result": "done",
+        "device": 2,
+        "state": "6e37cceb5b54"
+      },
+      {
+        "do": "settle",
+        "time": [
+          1767229574162,
+          1200000
+        ],
+        "result": true,
+        "device": 2,
+        "state": "6e37cceb5b54"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767229874162,
+        "device": 2,
+        "state": "6e37cceb5b54"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767229874162,
+        "device": 1,
+        "state": "1a33e9a70e6f"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229574162,
+          1200000
+        ],
+        "max": [
+          1,
+          119108
+        ],
+        "accepted": false,
+        "result": "395aa1a447e4293c5ab8f8ae3b4a2bf6",
+        "device": 2,
+        "state": "98c224117abe"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229810310,
           1200000
         ],
         "max": [
@@ -3078,9 +3082,9 @@
           58225
         ],
         "accepted": false,
-        "result": "395aa1a447e4293c5ab8f8ae3b4a2bf6",
+        "result": "395aa1a447e4293c5ab8f8ae3b4a2bf632ec43c151a41ce681994cd32858af5e",
         "device": 2,
-        "state": "0be0bd4f34dd"
+        "state": "4c496986574a"
       },
       {
         "do": "put",
@@ -3090,14 +3094,14 @@
         ],
         "fields": "a263efbfaef664f09d849e3b000000158e7349d3",
         "field": "￮",
-        "op": "32ec43c151a41ce681994cd32858af5e",
+        "op": "d4e3b60cc865fb51a763173a1f58d08e",
         "time": [
-          1767230109801,
-          600000
+          1767229880897,
+          0
         ],
         "result": "done",
         "device": 1,
-        "state": "7d3fda678c69"
+        "state": "87965d8a4322"
       }
     ]
   },
@@ -3437,7 +3441,7 @@
         "state": "49aa7d097746"
       },
       {
-        "do": "adopt",
+        "do": "leave",
         "id": "2acd24f0d8e16bfe92ebc49533c5fcca",
         "device": 1,
         "state": "3583aadbf94d"
@@ -3643,7 +3647,7 @@
         "state": "8df2c240896a"
       },
       {
-        "do": "adopt",
+        "do": "leave",
         "id": "6077fef51f40aab066cce67dd0def3d0",
         "device": 0,
         "state": "ff0d72deefa2"
@@ -3681,34 +3685,37 @@
         "state": "3623e03f2d61"
       },
       {
-        "do": "withdraw",
-        "op": "57660cc4f4e4319adb755cf1a7122484",
+        "do": "adopt",
+        "id": "2811585c78ec937d9248f84d9968f0e1",
         "device": 2,
-        "state": "c58c96132c65"
+        "state": "ab245a0df027"
       },
       {
-        "do": "put",
-        "key": [
-          "a",
-          "𝄞"
+        "do": "replace",
+        "changes": "838360608280a08361616262638280a2617a841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016ec3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82011b0000003866cf48fb8362616261638280a0",
+        "horizon": 1767229679067,
+        "fresh": [
+          "bcb29805b35db501c19227d23201f61b"
         ],
-        "fields": "a162626264c3a9c3a9",
-        "field": "a",
-        "op": "2811585c78ec937d9248f84d9968f0e1",
+        "device": 2,
+        "state": "6ce8788a41e2"
+      },
+      {
+        "do": "settle",
         "time": [
-          1767233018643,
-          -3600000
+          5000,
+          null
         ],
-        "result": "done",
+        "result": false,
         "device": 0,
-        "state": "69a16924f775"
+        "state": "ff0d72deefa2"
       },
       {
         "do": "receive",
-        "changes": "838361616262638280a2617a841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016ec3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82011b0000003866cf48fb8360608280a08362616261638280a2617a841b0000019b770bb98b00502acd24f0d8e16bfe92ebc49533c5fcca820180626262841b0000019b770bb98b00502acd24f0d8e16bfe92ebc49533c5fcca8201581aefefefefefefefefefefefefefefefefefefefefefefefefefef",
-        "horizon": 1767229759764,
+        "changes": "828361616262638280a2617a841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016ec3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82011b0000003866cf48fb8360608280a0",
+        "horizon": 1767229720188,
         "device": 0,
-        "state": "468bc4cad88f"
+        "state": "f53d5df40fac"
       },
       {
         "do": "clear",
@@ -3718,19 +3725,19 @@
         ],
         "fields": "a262626248383838383838383864f09d849ef94580",
         "field": "𝄞",
-        "op": "bcb29805b35db501c19227d23201f61b",
+        "op": "0d7fa45d444b182d305c6f5c930e7a8c",
         "time": [
-          1767229583082,
+          1767229543506,
           0
         ],
         "result": "done",
         "device": 1,
-        "state": "b703aeb48926"
+        "state": "af63f059f5a4"
       },
       {
         "do": "send",
         "time": [
-          1767229761112,
+          1767229721536,
           0
         ],
         "max": [
@@ -3738,28 +3745,28 @@
           94017
         ],
         "accepted": true,
-        "result": "bcb29805b35db501c19227d23201f61b",
+        "result": "0d7fa45d444b182d305c6f5c930e7a8c",
         "device": 1,
-        "state": "d83534836b2e"
+        "state": "b38b66d2e2b6"
       },
       {
         "do": "join",
         "device": 2,
-        "state": "c58c96132c65"
+        "state": "6ce8788a41e2"
       },
       {
-        "do": "adopt",
-        "id": "0d7fa45d444b182d305c6f5c930e7a8c",
+        "do": "leave",
+        "id": "17c706ad9371e54c8fedde175d586258",
         "device": 1,
-        "state": "7674057b5374"
+        "state": "826a7a2bd551"
       },
       {
         "do": "replace",
-        "changes": "838360608280a08361616262638280a2617a841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016ec3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82011b0000003866cf48fb8362616261638280a3617a841b0000019b770bb98b00502acd24f0d8e16bfe92ebc49533c5fcca820180626262841b0000019b770bb98b00502acd24f0d8e16bfe92ebc49533c5fcca8201581aefefefefefefefefefefefefefefefefefefefefefefefefefef64f09d849e841b0000019b77176eea00502acd24f0d8e16bfe92ebc49533c5fcca8100",
-        "horizon": 1767230175179,
+        "changes": "838360608280a08361616262638280a2617a841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016ec3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82011b0000003866cf48fb8362616261638280a164f09d849e841b0000019b7716d45200502acd24f0d8e16bfe92ebc49533c5fcca8100",
+        "horizon": 1767230135603,
         "fresh": [],
         "device": 2,
-        "state": "1229954da2ab"
+        "state": "9b2bcae06283"
       },
       {
         "do": "recreate",
@@ -3769,61 +3776,47 @@
         ],
         "fields": "a36161f563efbfae3b0000001106d48c5b64f09d849ef4",
         "field": "𝄞",
-        "op": "17c706ad9371e54c8fedde175d586258",
+        "op": "41ccc9e22da5185ee8924a5549da7885",
         "time": [
           5000,
           null
         ],
         "result": "not deleted",
         "device": 1,
-        "state": "7674057b5374"
+        "state": "826a7a2bd551"
       },
       {
         "do": "adopt",
-        "id": "41ccc9e22da5185ee8924a5549da7885",
+        "id": "8a26b2e4269c70ff579ed4c76c2c1c86",
         "device": 1,
-        "state": "ab4eaf0cca7a"
+        "state": "c370fdd18c5c"
       },
       {
-        "do": "replace",
-        "changes": "828361616262638280a2617a841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016ec3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae841b0000019b76f9de0100500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82011b0000003866cf48fb8362616261638280a0",
-        "horizon": 1767230323251,
-        "fresh": [
-          "8a26b2e4269c70ff579ed4c76c2c1c86",
-          "cc178aac37ef4b290e1194ce3de29f20"
-        ],
-        "device": 0,
-        "state": "35c6b09ea26d"
-      },
-      {
-        "do": "send",
+        "do": "settle",
         "time": [
-          1767230095486,
+          1767229914127,
           0
         ],
-        "max": [
-          1,
-          164212
-        ],
-        "accepted": false,
-        "result": "8a26b2e4269c70ff579ed4c76c2c1c86",
+        "result": true,
         "device": 0,
-        "state": "35c6b09ea26d"
+        "state": "f53d5df40fac"
       },
       {
-        "do": "send",
+        "do": "put",
+        "key": [
+          "a",
+          "￮"
+        ],
+        "fields": "a164f09d849ef4",
+        "field": "𝄞",
+        "op": "cc178aac37ef4b290e1194ce3de29f20",
         "time": [
-          1767230193040,
-          0
+          1767233541676,
+          null
         ],
-        "max": [
-          4,
-          126198
-        ],
-        "accepted": false,
-        "result": "",
+        "result": "done",
         "device": 1,
-        "state": "ab4eaf0cca7a"
+        "state": "e39d4d6167fc"
       }
     ]
   },
@@ -3853,35 +3846,180 @@
         "state": "60f96126b0df"
       },
       {
-        "do": "adopt",
-        "id": "201de5d42a75f656efe3e13c0ac8f0a9",
+        "do": "withdraw",
+        "op": "00000000000000000000000000000000",
         "device": 2,
-        "state": "5e7ab65802fe"
+        "state": "95e1fa6974ab"
       },
       {
-        "do": "put",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a2626262781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfaea0",
-        "field": "bb",
-        "op": "2d3c8b56a8a2c25be8070d000b6abc4b",
+        "do": "send",
         "time": [
-          1767226860370,
+          1767226779732,
           0
         ],
-        "result": "done",
+        "max": [
+          3,
+          93288
+        ],
+        "accepted": false,
+        "result": "",
         "device": 1,
-        "state": "d72fdd81ecaf"
+        "state": "705105f31d4d"
+      },
+      {
+        "do": "settle",
+        "time": [
+          1767226871173,
+          null
+        ],
+        "result": false,
+        "device": 0,
+        "state": "60f96126b0df"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767227263515,
+        "device": 2,
+        "state": "95e1fa6974ab"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767227263515,
+        "device": 0,
+        "state": "60f96126b0df"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767227263515,
+        "device": 1,
+        "state": "705105f31d4d"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767226963515,
+          0
+        ],
+        "max": [
+          2,
+          189213
+        ],
+        "accepted": false,
+        "result": "",
+        "device": 0,
+        "state": "60f96126b0df"
+      },
+      {
+        "do": "join",
+        "device": 2,
+        "state": "95e1fa6974ab"
+      },
+      {
+        "do": "settle",
+        "time": [
+          1767230680890,
+          -3600000
+        ],
+        "result": true,
+        "device": 1,
+        "state": "705105f31d4d"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767227080890,
+          0
+        ],
+        "max": [
+          4,
+          74858
+        ],
+        "accepted": true,
+        "result": "",
+        "device": 2,
+        "state": "95e1fa6974ab"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767227379482,
+        "horizon": 1767227482362,
         "fresh": [],
         "device": 1,
-        "state": "d72fdd81ecaf"
+        "state": "705105f31d4d"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767227274502,
+          0
+        ],
+        "max": [
+          2,
+          109906
+        ],
+        "accepted": false,
+        "result": "",
+        "device": 2,
+        "state": "95e1fa6974ab"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767227277368,
+          0
+        ],
+        "max": [
+          4,
+          16757
+        ],
+        "accepted": true,
+        "result": "",
+        "device": 1,
+        "state": "705105f31d4d"
+      },
+      {
+        "do": "delete",
+        "key": [
+          "",
+          ""
+        ],
+        "fields": "a2617a6063efbfaef6",
+        "field": "bb",
+        "op": "201de5d42a75f656efe3e13c0ac8f0a9",
+        "time": [
+          1767230954164,
+          -3600000
+        ],
+        "result": "not live",
+        "device": 0,
+        "state": "60f96126b0df"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767227654164,
+        "device": 1,
+        "state": "705105f31d4d"
+      },
+      {
+        "do": "patch",
+        "key": [
+          "a",
+          "￮"
+        ],
+        "fields": "a163efbfaea0",
+        "field": "𝄞",
+        "op": "2d3c8b56a8a2c25be8070d000b6abc4b",
+        "time": [
+          1767227354164,
+          0
+        ],
+        "result": "not live",
+        "device": 1,
+        "state": "705105f31d4d"
       },
       {
         "do": "clear",
@@ -3889,146 +4027,37 @@
           "a",
           "￮"
         ],
-        "fields": "a1617a4400000000",
-        "field": "￮",
+        "fields": "a0",
+        "field": "𝄞",
         "op": "d8efcbb9daf08459af18600c244997cd",
         "time": [
-          1767227079482,
-          0
-        ],
-        "result": "not live",
-        "device": 0,
-        "state": "60f96126b0df"
-      },
-      {
-        "do": "join",
-        "device": 0,
-        "state": "60f96126b0df"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767227192949,
-          0
-        ],
-        "max": [
-          2,
-          167935
-        ],
-        "accepted": false,
-        "result": "",
-        "device": 2,
-        "state": "5e7ab65802fe"
-      },
-      {
-        "do": "join",
-        "device": 0,
-        "state": "60f96126b0df"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767227333595,
-          0
-        ],
-        "max": [
-          4,
-          70368
-        ],
-        "accepted": false,
-        "result": "",
-        "device": 2,
-        "state": "5e7ab65802fe"
-      },
-      {
-        "do": "settle",
-        "time": [
-          1767231018002,
+          1767231148054,
           -3600000
         ],
-        "result": true,
-        "device": 2,
-        "state": "5e7ab65802fe"
-      },
-      {
-        "do": "adopt",
-        "id": "089003f953f272c1ad5df8da7c6c0515",
-        "device": 1,
-        "state": "0ac8185c80b2"
-      },
-      {
-        "do": "put",
-        "key": [
-          "",
-          ""
-        ],
-        "fields": "a26161f664f09d849e82a261613b0000007d100dd25b626262f93e0060",
-        "field": "a",
-        "op": "9d8e9589cf270efd20fc5d81f20299cb",
-        "time": [
-          1767227533755,
-          0
-        ],
-        "result": "done",
-        "device": 1,
-        "state": "101236735cdb"
-      },
-      {
-        "do": "put",
-        "key": [
-          "a",
-          "𝄞"
-        ],
-        "fields": "a26161452929292929617aa0",
-        "field": "￮",
-        "op": "6f19f7e3677642c1a8e3236171316594",
-        "time": [
-          1767227584842,
-          600000
-        ],
-        "result": "done",
-        "device": 0,
-        "state": "9fab923c2b68"
-      },
-      {
-        "do": "replace",
-        "changes": "80",
-        "horizon": 1767228057516,
-        "fresh": [],
-        "device": 2,
-        "state": "5e7ab65802fe"
-      },
-      {
-        "do": "delete",
-        "key": [
-          "a",
-          "𝄞"
-        ],
-        "fields": "a0",
-        "field": "z",
-        "op": "0835acee048ce60cdf2b176b6ba34402",
-        "time": [
-          1767227911534,
-          null
-        ],
         "result": "not live",
-        "device": 2,
-        "state": "5e7ab65802fe"
+        "device": 1,
+        "state": "705105f31d4d"
+      },
+      {
+        "do": "advance",
+        "horizon": 1767227916983,
+        "device": 1,
+        "state": "705105f31d4d"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767228330816,
+        "horizon": 1767228036265,
         "device": 0,
-        "state": "9fab923c2b68"
+        "state": "60f96126b0df"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767228433886,
+        "horizon": 1767228139335,
         "fresh": [],
         "device": 1,
-        "state": "101236735cdb"
+        "state": "705105f31d4d"
       },
       {
         "do": "delete",
@@ -4038,41 +4067,41 @@
         ],
         "fields": "a26161f946a064f09d849e7822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "￮",
-        "op": "5226419d8e74c4087870ef9fd62031ed",
+        "op": "089003f953f272c1ad5df8da7c6c0515",
         "time": [
-          1767231754673,
+          1767231460122,
           -3600000
         ],
         "result": "not live",
         "device": 2,
-        "state": "5e7ab65802fe"
+        "state": "95e1fa6974ab"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767228463413,
+        "horizon": 1767228168862,
         "device": 1,
-        "state": "101236735cdb"
+        "state": "705105f31d4d"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767228469054,
+        "horizon": 1767228174503,
         "device": 1,
-        "state": "101236735cdb"
+        "state": "705105f31d4d"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767228632098,
+        "horizon": 1767228337547,
         "device": 1,
-        "state": "101236735cdb"
+        "state": "705105f31d4d"
       },
       {
-        "do": "adopt",
-        "id": "d996423d3df7f3dbf97a5145919d3343",
+        "do": "leave",
+        "id": "9d8e9589cf270efd20fc5d81f20299cb",
         "device": 1,
-        "state": "badd295c72ec"
+        "state": "56f742fabc49"
       },
       {
         "do": "put",
@@ -4082,39 +4111,39 @@
         ],
         "fields": "a2617a6ec3a9c3a9c3a9c3a9c3a9c3a9c3a962626270c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "𝄞",
-        "op": "2856c44dc79606b42965ac5323057292",
+        "op": "6f19f7e3677642c1a8e3236171316594",
         "time": [
-          1767231946758,
-          -3000000
+          1767231652207,
+          -3600000
         ],
         "result": "done",
         "device": 0,
-        "state": "fcd61e56fbe2"
+        "state": "166a1346df27"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767228657036,
+        "horizon": 1767228362485,
         "fresh": [],
         "device": 0,
-        "state": "fcd61e56fbe2"
+        "state": "166a1346df27"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767228761801,
+        "horizon": 1767228467250,
         "device": 0,
-        "state": "fcd61e56fbe2"
+        "state": "166a1346df27"
       },
       {
         "do": "join",
         "device": 1,
-        "state": "badd295c72ec"
+        "state": "56f742fabc49"
       },
       {
         "do": "send",
         "time": [
-          1767228466942,
+          1767228172391,
           0
         ],
         "max": [
@@ -4124,7 +4153,7 @@
         "accepted": false,
         "result": "",
         "device": 2,
-        "state": "5e7ab65802fe"
+        "state": "95e1fa6974ab"
       },
       {
         "do": "recreate",
@@ -4134,20 +4163,20 @@
         ],
         "fields": "a1617a43383838",
         "field": "￮",
-        "op": "e874e2d25c9c9c01a6f4aa775c17892a",
+        "op": "0835acee048ce60cdf2b176b6ba34402",
         "time": [
-          1767228471649,
-          600000
+          1767228177098,
+          0
         ],
         "result": "not deleted",
         "device": 0,
-        "state": "fcd61e56fbe2"
+        "state": "166a1346df27"
       },
       {
         "do": "advance",
-        "horizon": 1767228796757,
+        "horizon": 1767228502206,
         "device": 2,
-        "state": "5e7ab65802fe"
+        "state": "95e1fa6974ab"
       },
       {
         "do": "put",
@@ -4157,14 +4186,14 @@
         ],
         "fields": "a161617818c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "a",
-        "op": "ca8a408aecf2e7f8da50ba303e902a18",
+        "op": "5226419d8e74c4087870ef9fd62031ed",
         "time": [
-          1767228502727,
-          600000
+          1767228208176,
+          0
         ],
         "result": "done",
         "device": 0,
-        "state": "f05f38683678"
+        "state": "df999fecc474"
       },
       {
         "do": "settle",
@@ -4174,15 +4203,15 @@
         ],
         "result": false,
         "device": 0,
-        "state": "f05f38683678"
+        "state": "df999fecc474"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767228982873,
+        "horizon": 1767228688322,
         "fresh": [],
         "device": 1,
-        "state": "badd295c72ec"
+        "state": "56f742fabc49"
       },
       {
         "do": "recreate",
@@ -4192,20 +4221,20 @@
         ],
         "fields": "a0",
         "field": "bb",
-        "op": "77e5c8f4c8540ba242d0706a4ef42afa",
+        "op": "d996423d3df7f3dbf97a5145919d3343",
         "time": [
-          1767228682873,
+          1767228388322,
           0
         ],
         "result": "not deleted",
         "device": 2,
-        "state": "5e7ab65802fe"
+        "state": "95e1fa6974ab"
       },
       {
         "do": "advance",
-        "horizon": 1767228987293,
+        "horizon": 1767228692742,
         "device": 0,
-        "state": "f05f38683678"
+        "state": "df999fecc474"
       },
       {
         "do": "recreate",
@@ -4215,14 +4244,14 @@
         ],
         "fields": "a263efbfaef664f09d849ef5",
         "field": "￮",
-        "op": "e5b573d8499e724cf6a63c86fe1d5f63",
+        "op": "2856c44dc79606b42965ac5323057292",
         "time": [
-          1767228687293,
+          1767228392742,
           600000
         ],
         "result": "not deleted",
         "device": 1,
-        "state": "badd295c72ec"
+        "state": "56f742fabc49"
       },
       {
         "do": "delete",
@@ -4232,21 +4261,21 @@
         ],
         "fields": "a36161f662626272c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849ef6",
         "field": "bb",
-        "op": "6875c23eba5c219287904c15235e2024",
+        "op": "e874e2d25c9c9c01a6f4aa775c17892a",
         "time": [
-          1767232321955,
+          1767232027404,
           -3000000
         ],
         "result": "not live",
         "device": 1,
-        "state": "badd295c72ec"
+        "state": "56f742fabc49"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229221729,
+        "horizon": 1767228927178,
         "device": 2,
-        "state": "5e7ab65802fe"
+        "state": "95e1fa6974ab"
       },
       {
         "do": "put",
@@ -4256,14 +4285,14 @@
         ],
         "fields": "a2617af664f09d849ef948a0",
         "field": "𝄞",
-        "op": "e4aa23163a74d3869929f74734226bc4",
+        "op": "ca8a408aecf2e7f8da50ba303e902a18",
         "time": [
           5000,
           -10000
         ],
         "result": "done",
         "device": 2,
-        "state": "a68370af5234"
+        "state": "f0059c26aa13"
       },
       {
         "do": "put",
@@ -4273,24 +4302,24 @@
         ],
         "fields": "a361617824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9617a74c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849ef6",
         "field": "a",
-        "op": "3f0d752a8e7d34519186c80a15cbff6f",
+        "op": "77e5c8f4c8540ba242d0706a4ef42afa",
         "time": [
           5000,
           null
         ],
         "result": "done",
         "device": 0,
-        "state": "7d3a11761f58"
+        "state": "23fc93f76e9f"
       },
       {
         "do": "settle",
         "time": [
-          1767229087763,
-          600000
+          1767228793212,
+          0
         ],
         "result": true,
         "device": 0,
-        "state": "7d3a11761f58"
+        "state": "23fc93f76e9f"
       },
       {
         "do": "put",
@@ -4300,19 +4329,19 @@
         ],
         "fields": "a56161f945e0617a3b00000066db7402a2626262465e5e5e5e5e5e63efbfae483e3e3e3e3e3e3e3e64f09d849e781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "𝄞",
-        "op": "2a42556ead4d6f6760c7d27e22442c00",
+        "op": "e5b573d8499e724cf6a63c86fe1d5f63",
         "time": [
-          1767229309989,
-          600000
+          1767229015438,
+          0
         ],
         "result": "done",
         "device": 0,
-        "state": "f51c7764b6ed"
+        "state": "fc54705777b8"
       },
       {
         "do": "send",
         "time": [
-          1767229325560,
+          1767229031009,
           0
         ],
         "max": [
@@ -4320,51 +4349,51 @@
           5496
         ],
         "accepted": true,
-        "result": "e4aa23163a74d3869929f74734226bc4",
+        "result": "ca8a408aecf2e7f8da50ba303e902a18",
         "device": 2,
-        "state": "4a7bfdf499c2"
+        "state": "55ab740c40e2"
       },
       {
         "do": "send",
         "time": [
-          1767229472086,
-          600000
+          1767229177535,
+          0
         ],
         "max": [
           4,
           54099
         ],
         "accepted": false,
-        "result": "6f19f7e3677642c1a8e32361713165942856c44dc79606b42965ac5323057292ca8a408aecf2e7f8da50ba303e902a183f0d752a8e7d34519186c80a15cbff6f",
+        "result": "6f19f7e3677642c1a8e32361713165945226419d8e74c4087870ef9fd62031ed77e5c8f4c8540ba242d0706a4ef42afae5b573d8499e724cf6a63c86fe1d5f63",
         "device": 0,
-        "state": "656e8df94b4a"
+        "state": "b4c3d99f6d7a"
       },
       {
         "do": "join",
         "device": 1,
-        "state": "badd295c72ec"
+        "state": "56f742fabc49"
       },
       {
         "do": "receive",
-        "changes": "818361616262638280a2617a841b0000019b771380f80050201de5d42a75f656efe3e13c0ac8f0a98201f664f09d849e841b0000019b771380f80050201de5d42a75f656efe3e13c0ac8f0a98201f948a0",
-        "horizon": 1767229920704,
+        "changes": "818361616262638280a2617a841b0000019b770f02610050ffffffffffffffffffffffffffffffff8201f664f09d849e841b0000019b770f02610050ffffffffffffffffffffffffffffffff8201f948a0",
+        "horizon": 1767229626153,
         "device": 2,
-        "state": "623bdbd96111"
+        "state": "699c44f3ac03"
       },
       {
         "do": "replace",
-        "changes": "818361616262638280a2617a841b0000019b771380f80050201de5d42a75f656efe3e13c0ac8f0a98201f664f09d849e841b0000019b771380f80050201de5d42a75f656efe3e13c0ac8f0a98201f948a0",
-        "horizon": 1767229920704,
+        "changes": "818361616262638280a2617a841b0000019b770f02610050ffffffffffffffffffffffffffffffff8201f664f09d849e841b0000019b770f02610050ffffffffffffffffffffffffffffffff8201f948a0",
+        "horizon": 1767229626153,
         "fresh": [],
         "device": 2,
-        "state": "623bdbd96111"
+        "state": "699c44f3ac03"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767230022878,
+        "horizon": 1767229728327,
         "device": 1,
-        "state": "badd295c72ec"
+        "state": "56f742fabc49"
       },
       {
         "do": "settle",
@@ -4374,27 +4403,27 @@
         ],
         "result": false,
         "device": 2,
-        "state": "623bdbd96111"
+        "state": "699c44f3ac03"
       },
       {
         "do": "send",
         "time": [
-          1767230010730,
-          600000
+          1767229716179,
+          0
         ],
         "max": [
           3,
           100553
         ],
         "accepted": true,
-        "result": "6f19f7e3677642c1a8e32361713165942856c44dc79606b42965ac5323057292ca8a408aecf2e7f8da50ba303e902a18",
+        "result": "6f19f7e3677642c1a8e32361713165945226419d8e74c4087870ef9fd62031ed77e5c8f4c8540ba242d0706a4ef42afa",
         "device": 0,
-        "state": "eb4529a3e48d"
+        "state": "f9baa6b1e642"
       },
       {
         "do": "send",
         "time": [
-          1767230038560,
+          1767229744009,
           0
         ],
         "max": [
@@ -4402,137 +4431,49 @@
           59992
         ],
         "accepted": false,
-        "result": "3f0d752a8e7d34519186c80a15cbff6f2a42556ead4d6f6760c7d27e22442c00",
+        "result": "e5b573d8499e724cf6a63c86fe1d5f63",
         "device": 0,
-        "state": "e48991c7d2e0"
+        "state": "f9baa6b1e642"
       },
       {
         "do": "withdraw",
         "op": "00000000000000000000000000000000",
         "device": 2,
-        "state": "623bdbd96111"
+        "state": "699c44f3ac03"
       },
       {
         "do": "join",
-        "device": 1,
-        "state": "badd295c72ec"
-      },
-      {
-        "do": "put",
-        "key": [
-          "ab",
-          "c"
-        ],
-        "fields": "a162626274c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "field": "bb",
-        "op": "d5ce74df9e2033929a337dccd3da22a6",
-        "time": [
-          1767234106410,
-          null
-        ],
-        "result": "done",
-        "device": 1,
-        "state": "ff386fcd00a2"
-      },
-      {
-        "do": "put",
-        "key": [
-          "",
-          ""
-        ],
-        "fields": "a0",
-        "field": "￮",
-        "op": "7453c0a6fcbd875a8e7c23d72757c309",
-        "time": [
-          1767230618431,
-          0
-        ],
-        "result": "done",
         "device": 0,
-        "state": "9b7eb38526e3"
-      },
-      {
-        "do": "put",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a3616181f662626276c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae5819d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2",
-        "field": "bb",
-        "op": "e637dd42514b5ca9ac1f3273f31c8345",
-        "time": [
-          1767230794013,
-          600000
-        ],
-        "result": "done",
-        "device": 1,
-        "state": "c024d5f3ebce"
-      },
-      {
-        "do": "clear",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a26161f563efbfaea1616176c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "field": "𝄞",
-        "op": "cbfb38cd98e15fcf239c667c5fad2242",
-        "time": [
-          1767230794013,
-          null
-        ],
-        "result": "done",
-        "device": 1,
-        "state": "5067acbaca1a"
-      },
-      {
-        "do": "receive",
-        "changes": "858361616262638280a2617a841b0000019b771380f80050201de5d42a75f656efe3e13c0ac8f0a98201f664f09d849e841b0000019b771380f80050201de5d42a75f656efe3e13c0ac8f0a98201f948a083616164f09d849e8280a26161841b0000019b7702190a0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201452929292929617a841b0000019b7702190a0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201a08360608280a2617a841b0000019b770db9460050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082016ec3a9c3a9c3a9c3a9c3a9c3a9c3a9626262841b0000019b770db9460050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820170c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a98362616261638280a16161841b0000019b77101a870050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017818c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a98362616261638280a36161841b0000019b77101a870150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9617a841b0000019b77101a870150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820174c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e841b0000019b77101a870150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6",
-        "horizon": 1767231094013,
-        "device": 1,
-        "state": "ddc4c0d14f93"
+        "state": "f9baa6b1e642"
       },
       {
         "do": "replace",
-        "changes": "848360608280a2617a841b0000019b770db9460050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082016ec3a9c3a9c3a9c3a9c3a9c3a9c3a9626262841b0000019b770db9460050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820170c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a98361616262638280a56161841b0000019b771c6be50050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f945e0617a841b0000019b771c6be50050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082013b00000066db7402a2626262841b0000019b771c6be50050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201465e5e5e5e5e5e63efbfae841b0000019b771c6be50050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201483e3e3e3e3e3e3e3e64f09d849e841b0000019b771c6be50050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a983616164f09d849e8280a26161841b0000019b7702190a0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201452929292929617a841b0000019b7702190a0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201a08362616261638280a36161841b0000019b77101a870150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9617a841b0000019b77101a870150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820174c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e841b0000019b77101a870150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6",
-        "horizon": 1767231094013,
+        "changes": "838360608280a2617a841b0000019b770012ef0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082016ec3a9c3a9c3a9c3a9c3a9c3a9c3a9626262841b0000019b770012ef0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820170c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a98361616262638280a2617a841b0000019b770f02610050ffffffffffffffffffffffffffffffff8201f664f09d849e841b0000019b770f02610050ffffffffffffffffffffffffffffffff8201f948a08362616261638280a36161841b0000019b770274300150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9617a841b0000019b770274300150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820174c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e841b0000019b770274300150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6",
+        "horizon": 1767230370125,
         "fresh": [],
+        "device": 0,
+        "state": "5c154afff20f"
+      },
+      {
+        "do": "replace",
+        "changes": "838360608280a2617a841b0000019b770012ef0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082016ec3a9c3a9c3a9c3a9c3a9c3a9c3a9626262841b0000019b770012ef0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820170c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a98361616262638280a2617a841b0000019b770f02610050ffffffffffffffffffffffffffffffff8201f664f09d849e841b0000019b770f02610050ffffffffffffffffffffffffffffffff8201f948a08362616261638280a36161841b0000019b770274300150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9617a841b0000019b770274300150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820174c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e841b0000019b770274300150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6",
+        "horizon": 1767230370125,
+        "fresh": [],
+        "device": 1,
+        "state": "677b3f72ada1"
+      },
+      {
+        "do": "advance",
+        "horizon": 1767230370125,
         "device": 2,
-        "state": "5469b20bdbc5"
+        "state": "699c44f3ac03"
       },
       {
-        "do": "clear",
-        "key": [
-          "a",
-          "𝄞"
-        ],
-        "fields": "a4616160617af66262621b0000004c7304c8a964f09d849ef93f00",
-        "field": "z",
-        "op": "b768802d4cbd2f29adcd72b85489cccc",
-        "time": [
-          1767230828589,
-          0
-        ],
-        "result": "done",
-        "device": 1,
-        "state": "08360f8fe092"
-      },
-      {
-        "do": "patch",
-        "key": [
-          "ab",
-          "c"
-        ],
-        "fields": "a2626262f663efbfae62c3a9",
-        "field": "z",
-        "op": "7ce4ab12a4833bd1c825858863b8e0b7",
-        "time": [
-          1767230858684,
-          0
-        ],
-        "result": "done",
-        "device": 1,
-        "state": "d94c2f094f2c"
+        "do": "receive",
+        "changes": "838360608280a2617a841b0000019b770012ef0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082016ec3a9c3a9c3a9c3a9c3a9c3a9c3a9626262841b0000019b770012ef0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820170c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a98362616261638280a16161841b0000019b770274300050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017818c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a98362616261638280a36161841b0000019b770274300150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9617a841b0000019b770274300150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820174c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e841b0000019b770274300150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6",
+        "horizon": 1767230370125,
+        "device": 2,
+        "state": "e4af590fefbe"
       }
     ]
   },
@@ -4572,16 +4513,14 @@
         "state": "705105f31d4d"
       },
       {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767227009894,
-        "device": 0,
-        "state": "60f96126b0df"
+        "do": "join",
+        "device": 1,
+        "state": "705105f31d4d"
       },
       {
         "do": "send",
         "time": [
-          1767226709894,
+          1767226707114,
           0
         ],
         "max": [
@@ -4596,7 +4535,7 @@
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767227130924,
+        "horizon": 1767227128144,
         "device": 1,
         "state": "705105f31d4d"
       },
@@ -4610,7 +4549,7 @@
         "field": "z",
         "op": "9f273acbb2896a50f1fb07aec8a4b94d",
         "time": [
-          1767227068024,
+          1767227065244,
           0
         ],
         "result": "not live",
@@ -4620,7 +4559,7 @@
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767227368024,
+        "horizon": 1767227365244,
         "fresh": [],
         "device": 0,
         "state": "60f96126b0df"
@@ -4635,12 +4574,12 @@
         "field": "a",
         "op": "33fa9d4afa99c7127296b071e6243049",
         "time": [
-          1767230768599,
+          1767230765819,
           -3600000
         ],
         "result": "done",
         "device": 1,
-        "state": "39927b8e5bd9"
+        "state": "49ab5f270f20"
       },
       {
         "do": "put",
@@ -4652,17 +4591,17 @@
         "field": "bb",
         "op": "84f03afb9509b02176f967e5ee24ef8c",
         "time": [
-          1767227262225,
+          1767227259445,
           0
         ],
         "result": "done",
         "device": 1,
-        "state": "e6be8e08c959"
+        "state": "74cedfd67c45"
       },
       {
         "do": "send",
         "time": [
-          1767227427213,
+          1767227424433,
           0
         ],
         "max": [
@@ -4684,7 +4623,7 @@
         "field": "bb",
         "op": "c09f1c8e3a4fce9ed2c381aaf0f0707a",
         "time": [
-          1767227427213,
+          1767227424433,
           0
         ],
         "result": "not live",
@@ -4701,18 +4640,18 @@
         "field": "bb",
         "op": "867b6919a9070da321a6d21d90d9e9a9",
         "time": [
-          1767227441647,
+          1767227438867,
           0
         ],
         "result": "done",
         "device": 0,
-        "state": "8cb98b5c9ebf"
+        "state": "730465859682"
       },
       {
         "do": "advance",
-        "horizon": 1767227742146,
+        "horizon": 1767227739366,
         "device": 0,
-        "state": "8cb98b5c9ebf"
+        "state": "730465859682"
       },
       {
         "do": "put",
@@ -4724,22 +4663,22 @@
         "field": "￮",
         "op": "e102db230ffdc9d00c60338599a45212",
         "time": [
-          1767231042146,
+          1767231039366,
           -3600000
         ],
         "result": "done",
         "device": 1,
-        "state": "9b8445aaba1a"
+        "state": "36cc0575aa00"
       },
       {
         "do": "settle",
         "time": [
-          1767227442146,
+          1767227439366,
           0
         ],
         "result": true,
         "device": 0,
-        "state": "8cb98b5c9ebf"
+        "state": "730465859682"
       },
       {
         "do": "put",
@@ -4751,31 +4690,31 @@
         "field": "z",
         "op": "b39502f6b462ba62df64aca1bdaa78f2",
         "time": [
-          1767227518478,
+          1767227515698,
           0
         ],
         "result": "done",
         "device": 2,
-        "state": "1e4032791297"
+        "state": "4e8f6444105d"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767227818478,
+        "horizon": 1767227815698,
         "device": 1,
-        "state": "9b8445aaba1a"
+        "state": "36cc0575aa00"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767227818478,
+        "horizon": 1767227815698,
         "device": 0,
-        "state": "8cb98b5c9ebf"
+        "state": "730465859682"
       },
       {
         "do": "send",
         "time": [
-          1767227518478,
+          1767227515698,
           0
         ],
         "max": [
@@ -4785,7 +4724,7 @@
         "accepted": true,
         "result": "b39502f6b462ba62df64aca1bdaa78f2",
         "device": 2,
-        "state": "6069b8737ddd"
+        "state": "62f82677535e"
       },
       {
         "do": "put",
@@ -4797,29 +4736,29 @@
         "field": "z",
         "op": "298cc7f0a15eadf3fc0fe4afb217f0c4",
         "time": [
-          1767227518478,
+          1767227515698,
           0
         ],
         "result": "done",
         "device": 2,
-        "state": "6fcd3f98ff9b"
+        "state": "ebb3c75736cb"
       },
       {
         "do": "receive",
-        "changes": "818360608280a1626262841b0000019b76f7ee0e0050ffffffffffffffffffffffffffffffff82016ec3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "horizon": 1767227972926,
+        "changes": "818360608280a1626262841b0000019b76f7e3320050ffffffffffffffffffffffffffffffff82016ec3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "horizon": 1767227970146,
         "device": 2,
-        "state": "21cd99e2385a"
+        "state": "9ba0d120b303"
       },
       {
         "do": "settle",
         "time": [
-          1767227672926,
+          1767227670146,
           0
         ],
         "result": true,
         "device": 2,
-        "state": "21cd99e2385a"
+        "state": "9ba0d120b303"
       },
       {
         "do": "patch",
@@ -4831,26 +4770,26 @@
         "field": "a",
         "op": "03b6f99672717f07d0889ee4ce506330",
         "time": [
-          1767227672926,
+          1767227670146,
           0
         ],
         "result": "not live",
         "device": 0,
-        "state": "8cb98b5c9ebf"
+        "state": "730465859682"
       },
       {
         "do": "receive",
-        "changes": "818360608280a1626262841b0000019b76f7ee0e0050ffffffffffffffffffffffffffffffff82016ec3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "horizon": 1767228011047,
+        "changes": "818360608280a1626262841b0000019b76f7e3320050ffffffffffffffffffffffffffffffff82016ec3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "horizon": 1767228008267,
         "device": 1,
-        "state": "65e0717aa2ee"
+        "state": "d9cd672bab19"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767228039458,
+        "horizon": 1767228036678,
         "device": 1,
-        "state": "65e0717aa2ee"
+        "state": "d9cd672bab19"
       },
       {
         "do": "delete",
@@ -4862,24 +4801,24 @@
         "field": "￮",
         "op": "8c464fd6ca681c35b6a1282ee183265b",
         "time": [
-          1767227854450,
+          1767227851670,
           0
         ],
         "result": "not live",
         "device": 0,
-        "state": "8cb98b5c9ebf"
+        "state": "730465859682"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767228154450,
+        "horizon": 1767228151670,
         "device": 1,
-        "state": "65e0717aa2ee"
+        "state": "d9cd672bab19"
       },
       {
         "do": "send",
         "time": [
-          1767228054158,
+          1767228051378,
           0
         ],
         "max": [
@@ -4889,12 +4828,12 @@
         "accepted": true,
         "result": "298cc7f0a15eadf3fc0fe4afb217f0c4",
         "device": 2,
-        "state": "2e6098b76ef0"
+        "state": "eb8c4de3cd67"
       },
       {
         "do": "send",
         "time": [
-          1767228054158,
+          1767228051378,
           0
         ],
         "max": [
@@ -4904,7 +4843,7 @@
         "accepted": true,
         "result": "867b6919a9070da321a6d21d90d9e9a9",
         "device": 0,
-        "state": "616205c18d62"
+        "state": "5e980d4dadbc"
       },
       {
         "do": "put",
@@ -4916,12 +4855,12 @@
         "field": "z",
         "op": "802b61d6aeb877099653140d77fd7ddf",
         "time": [
-          1767231816014,
+          1767231813234,
           -3600000
         ],
         "result": "done",
         "device": 2,
-        "state": "8ecfafcab4c1"
+        "state": "350c69770430"
       },
       {
         "do": "put",
@@ -4933,12 +4872,12 @@
         "field": "a",
         "op": "cf28ddb91676fcf53f435938e534312d",
         "time": [
-          1767228216014,
+          1767228213234,
           1200000
         ],
         "result": "done",
         "device": 1,
-        "state": "64fa6c15a3ed"
+        "state": "bae78e539e11"
       },
       {
         "do": "recreate",
@@ -4950,18 +4889,18 @@
         "field": "z",
         "op": "8ce2bc242299ad6606598a91c8565b3e",
         "time": [
-          1767228439564,
+          1767228436784,
           0
         ],
         "result": "not deleted",
         "device": 2,
-        "state": "8ecfafcab4c1"
+        "state": "350c69770430"
       },
       {
         "do": "advance",
-        "horizon": 1767228739564,
+        "horizon": 1767228736784,
         "device": 2,
-        "state": "8ecfafcab4c1"
+        "state": "350c69770430"
       },
       {
         "do": "clear",
@@ -4978,7 +4917,7 @@
         ],
         "result": "done",
         "device": 1,
-        "state": "e01c5fb3a7b3"
+        "state": "2c3a942acdea"
       },
       {
         "do": "put",
@@ -4990,19 +4929,19 @@
         "field": "bb",
         "op": "caae012809be7fa152c1b3472030ade2",
         "time": [
-          1767228516503,
+          1767228513723,
           1200000
         ],
         "result": "done",
         "device": 1,
-        "state": "307305271d3c"
+        "state": "cadf699c063c"
       },
       {
         "do": "receive",
-        "changes": "828361616262638280a163efbfae841b0000019b76f7ee0e0150ffffffffffffffffffffffffffffffff8201a16161f483616164f09d849e8280a163efbfae841b0000019b76f6c1ef0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082016cc3a9c3a9c3a9c3a9c3a9c3a9",
-        "horizon": 1767228816503,
+        "changes": "828361616262638280a163efbfae841b0000019b76f7e3320150ffffffffffffffffffffffffffffffff8201a16161f483616164f09d849e8280a163efbfae841b0000019b76f6b7130050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082016cc3a9c3a9c3a9c3a9c3a9c3a9",
+        "horizon": 1767228813723,
         "device": 1,
-        "state": "75b389093590"
+        "state": "5e1395181016"
       },
       {
         "do": "put",
@@ -5014,17 +4953,17 @@
         "field": "a",
         "op": "a9459b07160daf717765f0f7ae668904",
         "time": [
-          1767232142734,
+          1767232139954,
           -2400000
         ],
         "result": "done",
         "device": 1,
-        "state": "2ddfa4e51050"
+        "state": "13e6a6656c30"
       },
       {
         "do": "send",
         "time": [
-          1767228542734,
+          1767228539954,
           0
         ],
         "max": [
@@ -5034,12 +4973,12 @@
         "accepted": false,
         "result": "802b61d6aeb877099653140d77fd7ddf",
         "device": 2,
-        "state": "d7d7f6590b8b"
+        "state": "f53d7d70d556"
       },
       {
         "do": "send",
         "time": [
-          1767228542734,
+          1767228539954,
           0
         ],
         "max": [
@@ -5049,7 +4988,7 @@
         "accepted": true,
         "result": "802b61d6aeb877099653140d77fd7ddf",
         "device": 2,
-        "state": "13199b4b41a9"
+        "state": "fd05b674a53d"
       },
       {
         "do": "delete",
@@ -5066,18 +5005,18 @@
         ],
         "result": "done",
         "device": 2,
-        "state": "a8f565a3c388"
+        "state": "f2a857e9a448"
       },
       {
-        "do": "adopt",
+        "do": "leave",
         "id": "66fa4704097795cd7168b0c773b3d47a",
         "device": 0,
-        "state": "4ed5d10ba471"
+        "state": "f673668ed75f"
       },
       {
         "do": "send",
         "time": [
-          1767228750579,
+          1767228747799,
           0
         ],
         "max": [
@@ -5087,7 +5026,7 @@
         "accepted": false,
         "result": "5b1d1a30f2f4dea89ce6bc2111701024",
         "device": 2,
-        "state": "91ba827ee260"
+        "state": "d04c98f5534e"
       },
       {
         "do": "delete",
@@ -5099,12 +5038,12 @@
         "field": "𝄞",
         "op": "8573639849bccf6435ca4801705f87d1",
         "time": [
-          1767228750579,
+          1767228747799,
           0
         ],
         "result": "not live",
         "device": 2,
-        "state": "91ba827ee260"
+        "state": "d04c98f5534e"
       },
       {
         "do": "recreate",
@@ -5116,17 +5055,17 @@
         "field": "bb",
         "op": "f5981fc0c75d753a5cc00ca9cdeca0f4",
         "time": [
-          1767228806263,
+          1767228803483,
           1200000
         ],
         "result": "not deleted",
         "device": 1,
-        "state": "2ddfa4e51050"
+        "state": "13e6a6656c30"
       },
       {
         "do": "send",
         "time": [
-          1767228903641,
+          1767228900861,
           0
         ],
         "max": [
@@ -5136,37 +5075,37 @@
         "accepted": false,
         "result": "",
         "device": 0,
-        "state": "4ed5d10ba471"
+        "state": "f673668ed75f"
       },
       {
         "do": "join",
         "device": 1,
-        "state": "3a05ab8a6ede"
+        "state": "05f59fa99f63"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767229240395,
+        "horizon": 1767229237615,
         "fresh": [
           "27459e6b7339eda8d9ff25cde478268a"
         ],
         "device": 2,
-        "state": "8f051ebe3e8a"
+        "state": "cc7bcc2c2371"
       },
       {
         "do": "join",
         "device": 2,
-        "state": "8f051ebe3e8a"
+        "state": "cc7bcc2c2371"
       },
       {
         "do": "settle",
         "time": [
-          1767229276517,
+          1767229273737,
           1200000
         ],
         "result": true,
         "device": 1,
-        "state": "3a05ab8a6ede"
+        "state": "05f59fa99f63"
       },
       {
         "do": "put",
@@ -5183,14 +5122,14 @@
         ],
         "result": "done",
         "device": 0,
-        "state": "e0edffb19577"
+        "state": "7ead41bcb3ea"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229576517,
+        "horizon": 1767229573737,
         "device": 2,
-        "state": "8f051ebe3e8a"
+        "state": "cc7bcc2c2371"
       },
       {
         "do": "clear",
@@ -5202,12 +5141,12 @@
         "field": "𝄞",
         "op": "d41ea2026b8a4c303d8ae5a939bc1b74",
         "time": [
-          1767232876517,
+          1767232873737,
           -2400000
         ],
         "result": "done",
         "device": 1,
-        "state": "e4192c9ccc51"
+        "state": "727d95d024b6"
       },
       {
         "do": "delete",
@@ -5224,21 +5163,21 @@
         ],
         "result": "done",
         "device": 2,
-        "state": "608b3af1636c"
+        "state": "3a49bfd3552a"
       },
       {
-        "do": "adopt",
+        "do": "leave",
         "id": "ddc5fca1dc87af8e841c5a8ec6f093f4",
         "device": 2,
-        "state": "37b5c8c60f90"
+        "state": "0761ec50a858"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767229605488,
+        "horizon": 1767229602708,
         "fresh": [],
         "device": 2,
-        "state": "37b5c8c60f90"
+        "state": "0761ec50a858"
       },
       {
         "do": "patch",
@@ -5255,14 +5194,14 @@
         ],
         "result": "done",
         "device": 0,
-        "state": "50008c7aa171"
+        "state": "d4183b19c972"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229706563,
+        "horizon": 1767229703783,
         "device": 1,
-        "state": "e4192c9ccc51"
+        "state": "727d95d024b6"
       },
       {
         "do": "put",
@@ -5274,19 +5213,19 @@
         "field": "￮",
         "op": "f9dc0010e9cdcfc065d9e369f28b7b56",
         "time": [
-          1767233006563,
+          1767233003783,
           null
         ],
         "result": "done",
         "device": 0,
-        "state": "c6e3c024b9f5"
+        "state": "1adf6deeb94a"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229806604,
+        "horizon": 1767229803824,
         "device": 0,
-        "state": "c6e3c024b9f5"
+        "state": "1adf6deeb94a"
       }
     ]
   },
@@ -5361,85 +5300,35 @@
         "state": "95e1fa6974ab"
       },
       {
-        "do": "withdraw",
-        "op": "00000000000000000000000000000000",
+        "do": "adopt",
+        "id": "dde510c86cbd73178c51bc38931cfc20",
         "device": 1,
-        "state": "705105f31d4d"
+        "state": "c41ead4dbd09"
       },
       {
-        "do": "join",
-        "device": 1,
-        "state": "705105f31d4d"
-      },
-      {
-        "do": "delete",
+        "do": "clear",
         "key": [
-          "a",
-          "𝄞"
+          "",
+          ""
         ],
-        "fields": "a36161f46262628064f09d849ef949e0",
+        "fields": "a3617a8063efbfae6cc3a9c3a9c3a9c3a9c3a9c3a964f09d849ef4",
         "field": "a",
-        "op": "dde510c86cbd73178c51bc38931cfc20",
-        "time": [
-          1767230422164,
-          -3600000
-        ],
-        "result": "not live",
-        "device": 1,
-        "state": "705105f31d4d"
-      },
-      {
-        "do": "put",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a0",
-        "field": "bb",
         "op": "40a00738d8eb2804da941f686a2d67c9",
         "time": [
-          1767227062034,
+          1767226819159,
           0
         ],
-        "result": "done",
-        "device": 2,
-        "state": "c7deeed8f9b7"
-      },
-      {
-        "do": "adopt",
-        "id": "76b3cae6b31cb432ea24fd941c300510",
-        "device": 2,
-        "state": "01de3d1a9c7a"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767227204838,
-          0
-        ],
-        "max": [
-          1,
-          182266
-        ],
-        "accepted": true,
-        "result": "",
+        "result": "not live",
         "device": 1,
-        "state": "705105f31d4d"
-      },
-      {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767227551765,
-        "device": 2,
-        "state": "01de3d1a9c7a"
+        "state": "c41ead4dbd09"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767227551765,
+        "horizon": 1767227234031,
         "fresh": [],
-        "device": 1,
-        "state": "705105f31d4d"
+        "device": 2,
+        "state": "95e1fa6974ab"
       },
       {
         "do": "withdraw",
@@ -5448,113 +5337,78 @@
         "state": "60f96126b0df"
       },
       {
-        "do": "advance",
-        "horizon": 1767227628434,
-        "device": 2,
-        "state": "01de3d1a9c7a"
-      },
-      {
-        "do": "delete",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a36161a261614760606060606060626262a16161f663efbfaef9489064f09d849ef941c0",
-        "field": "z",
-        "op": "92e7a4a7eb25fc3e08a3ad9cda3d65f3",
-        "time": [
-          5000,
-          null
-        ],
-        "result": "not live",
-        "device": 0,
-        "state": "60f96126b0df"
-      },
-      {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767227694241,
-        "device": 2,
-        "state": "01de3d1a9c7a"
-      },
-      {
         "do": "send",
         "time": [
-          1767227499764,
-          0
-        ],
-        "max": [
-          4,
-          155680
-        ],
-        "accepted": false,
-        "result": "",
-        "device": 1,
-        "state": "705105f31d4d"
-      },
-      {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767227848092,
-        "device": 0,
-        "state": "60f96126b0df"
-      },
-      {
-        "do": "replace",
-        "changes": "80",
-        "horizon": 1767227848092,
-        "fresh": [],
-        "device": 2,
-        "state": "01de3d1a9c7a"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767227632223,
-          0
-        ],
-        "max": [
-          1,
-          6962
-        ],
-        "accepted": false,
-        "result": "",
-        "device": 1,
-        "state": "705105f31d4d"
-      },
-      {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767227932223,
-        "device": 1,
-        "state": "705105f31d4d"
-      },
-      {
-        "do": "advance",
-        "horizon": 1767227970078,
-        "device": 0,
-        "state": "60f96126b0df"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767227730847,
+          1767227304011,
           0
         ],
         "max": [
           3,
-          41627
+          186874
         ],
-        "accepted": false,
-        "result": "40a00738d8eb2804da941f686a2d67c9",
+        "accepted": true,
+        "result": "",
         "device": 2,
-        "state": "267dbdeba001"
+        "state": "95e1fa6974ab"
       },
       {
-        "do": "advance",
-        "horizon": 1767228141683,
+        "do": "send",
+        "time": [
+          1767227421811,
+          0
+        ],
+        "max": [
+          1,
+          126336
+        ],
+        "accepted": true,
+        "result": "",
         "device": 1,
-        "state": "705105f31d4d"
+        "state": "c41ead4dbd09"
+      },
+      {
+        "do": "adopt",
+        "id": "76b3cae6b31cb432ea24fd941c300510",
+        "device": 1,
+        "state": "592b6e8538b8"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767227597305,
+          0
+        ],
+        "max": [
+          1,
+          179560
+        ],
+        "accepted": false,
+        "result": "",
+        "device": 0,
+        "state": "60f96126b0df"
+      },
+      {
+        "do": "adopt",
+        "id": "92e7a4a7eb25fc3e08a3ad9cda3d65f3",
+        "device": 1,
+        "state": "5bd08c34f498"
+      },
+      {
+        "do": "recreate",
+        "key": [
+          "",
+          ""
+        ],
+        "fields": "a26262623b0000003aa1bfc95f63efbfae1b000000737bd4be6a",
+        "field": "bb",
+        "op": "4ccda5a93f27ae4f6a255c8ee273af94",
+        "time": [
+          5000,
+          -10000
+        ],
+        "result": "not deleted",
+        "device": 1,
+        "state": "5bd08c34f498"
       },
       {
         "do": "delete",
@@ -5562,12 +5416,44 @@
           "a",
           "bc"
         ],
-        "fields": "a261618260f564f09d849e781cc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "field": "￮",
-        "op": "4ccda5a93f27ae4f6a255c8ee273af94",
+        "fields": "a16262627824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "field": "𝄞",
+        "op": "6798df3cbd3c637d937df3ff29f65b4f",
         "time": [
-          1767227841683,
+          5000,
+          -10000
+        ],
+        "result": "not live",
+        "device": 0,
+        "state": "60f96126b0df"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767227959205,
           0
+        ],
+        "max": [
+          2,
+          20306
+        ],
+        "accepted": true,
+        "result": "",
+        "device": 0,
+        "state": "60f96126b0df"
+      },
+      {
+        "do": "delete",
+        "key": [
+          "a",
+          "￮"
+        ],
+        "fields": "a2617a4063efbfaef6",
+        "field": "bb",
+        "op": "bea899ef2aa54ba844118499db080eed",
+        "time": [
+          5000,
+          null
         ],
         "result": "not live",
         "device": 0,
@@ -5579,43 +5465,63 @@
           "a",
           "𝄞"
         ],
-        "fields": "a1626262f94a20",
-        "field": "a",
-        "op": "6798df3cbd3c637d937df3ff29f65b4f",
+        "fields": "a161611b00000003beda81e5",
+        "field": "bb",
+        "op": "ef0425cb20947811a7731c662c2b7c85",
         "time": [
-          1767227841683,
-          0
+          5000,
+          -10000
         ],
         "result": "not live",
+        "device": 1,
+        "state": "5bd08c34f498"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767228244865,
+          0
+        ],
+        "max": [
+          3,
+          138554
+        ],
+        "accepted": false,
+        "result": "",
         "device": 0,
         "state": "60f96126b0df"
       },
       {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767228192524,
-        "device": 2,
-        "state": "267dbdeba001"
+        "do": "send",
+        "time": [
+          1767228304887,
+          0
+        ],
+        "max": [
+          2,
+          56468
+        ],
+        "accepted": true,
+        "result": "",
+        "device": 0,
+        "state": "60f96126b0df"
       },
       {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767228192524,
-        "device": 2,
-        "state": "267dbdeba001"
-      },
-      {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767228192524,
-        "device": 2,
-        "state": "267dbdeba001"
-      },
-      {
-        "do": "adopt",
-        "id": "bea899ef2aa54ba844118499db080eed",
-        "device": 1,
-        "state": "9275c723e5cf"
+        "do": "patch",
+        "key": [
+          "a",
+          "￮"
+        ],
+        "fields": "a261611b00000056f1caec0864f09d849ef5",
+        "field": "a",
+        "op": "d9307b89338bb5f4b0124ce8e868485b",
+        "time": [
+          1767228325035,
+          null
+        ],
+        "result": "not live",
+        "device": 0,
+        "state": "60f96126b0df"
       },
       {
         "do": "put",
@@ -5623,120 +5529,192 @@
           "a",
           "￮"
         ],
-        "fields": "a3616164c3a9c3a9617a542d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d626262781cc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "field": "z",
-        "op": "ef0425cb20947811a7731c662c2b7c85",
+        "fields": "a2616166c3a9c3a9c3a9617af94a20",
+        "field": "bb",
+        "op": "0149105c0c5c1849601b93c335934497",
         "time": [
-          1767227975908,
-          0
+          1767228502367,
+          null
         ],
         "result": "done",
+        "device": 2,
+        "state": "0c716fe5cf67"
+      },
+      {
+        "do": "withdraw",
+        "op": "00000000000000000000000000000000",
+        "device": 0,
+        "state": "60f96126b0df"
+      },
+      {
+        "do": "leave",
+        "id": "8a1c7b09de783c63b715f80cb797f1e1",
+        "device": 0,
+        "state": "107be2a9bc47"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767229216951,
+        "device": 0,
+        "state": "107be2a9bc47"
+      },
+      {
+        "do": "withdraw",
+        "op": "00000000000000000000000000000000",
         "device": 1,
-        "state": "b4cc1a6b99dd"
+        "state": "5bd08c34f498"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767228988324,
+          0
+        ],
+        "max": [
+          1,
+          142925
+        ],
+        "accepted": true,
+        "result": "",
+        "device": 0,
+        "state": "107be2a9bc47"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767229288324,
+        "device": 0,
+        "state": "107be2a9bc47"
+      },
+      {
+        "do": "advance",
+        "horizon": 1767229322131,
+        "device": 1,
+        "state": "5bd08c34f498"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229152009,
+          0
+        ],
+        "max": [
+          2,
+          198053
+        ],
+        "accepted": true,
+        "result": "",
+        "device": 1,
+        "state": "5bd08c34f498"
       },
       {
         "do": "delete",
         "key": [
-          "a",
-          "￮"
+          "",
+          ""
         ],
-        "fields": "a263efbfae7820c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e3b00000023844f001b",
-        "field": "𝄞",
-        "op": "d9307b89338bb5f4b0124ce8e868485b",
+        "fields": "a3626262781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfaef664f09d849ef5",
+        "field": "bb",
+        "op": "85d08dc0a6a6c7e70d0e2636d42f7eb9",
         "time": [
-          1767231627596,
-          -3600000
+          1767229241843,
+          0
         ],
-        "result": "done",
-        "device": 1,
-        "state": "0833a55af506"
-      },
-      {
-        "do": "recreate",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a461611b0000002433d51c5b617af662626281f564f09d849e4714141414141414",
-        "field": "z",
-        "op": "0149105c0c5c1849601b93c335934497",
-        "time": [
-          5000,
-          -10000
-        ],
-        "result": "not deleted",
+        "result": "not live",
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "107be2a9bc47"
       },
       {
         "do": "patch",
         "key": [
-          "a",
-          "𝄞"
+          "ab",
+          "c"
         ],
-        "fields": "a164646565708181818181818181818181818181818181f6",
-        "field": "bb",
-        "op": "8a1c7b09de783c63b715f80cb797f1e1",
-        "time": [
-          5000,
-          -10000
-        ],
-        "result": "not live",
-        "device": 0,
-        "state": "60f96126b0df"
-      },
-      {
-        "do": "advance",
-        "horizon": 1767228692244,
-        "device": 2,
-        "state": "267dbdeba001"
-      },
-      {
-        "do": "recreate",
-        "key": [
-          "a",
-          "𝄞"
-        ],
-        "fields": "a36161781cc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262f464f09d849e781cc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "fields": "a461614714141414141414617af945e0626262f663efbfaea26161560202020202020202020202020202020202020202020262626266c3a9c3a9c3a9",
         "field": "z",
-        "op": "85d08dc0a6a6c7e70d0e2636d42f7eb9",
-        "time": [
-          5000,
-          null
-        ],
-        "result": "not deleted",
-        "device": 1,
-        "state": "0833a55af506"
-      },
-      {
-        "do": "delete",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a263efbfaef942c064646565708181818181818181818181818181818181f6",
-        "field": "bb",
         "op": "418dc790336262cb3111a60a227543fe",
         "time": [
-          1767228516850,
+          1767229241843,
           0
         ],
         "result": "not live",
-        "device": 1,
-        "state": "0833a55af506"
+        "device": 0,
+        "state": "107be2a9bc47"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767229543915,
+        "device": 2,
+        "state": "0c716fe5cf67"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229317778,
+          0
+        ],
+        "max": [
+          4,
+          153121
+        ],
+        "accepted": false,
+        "result": "0149105c0c5c1849601b93c335934497",
+        "device": 2,
+        "state": "008ee4169266"
+      },
+      {
+        "do": "put",
+        "key": [
+          "a",
+          "𝄞"
+        ],
+        "fields": "a1626262781cc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "field": "￮",
+        "op": "d5b100b5ec859cd1f2d3cf01876fc5b4",
+        "time": [
+          1767229330561,
+          0
+        ],
+        "result": "done",
+        "device": 0,
+        "state": "a1116bbd8526"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229439162,
+          0
+        ],
+        "max": [
+          4,
+          96488
+        ],
+        "accepted": false,
+        "result": "d5b100b5ec859cd1f2d3cf01876fc5b4",
+        "device": 0,
+        "state": "609e6f5440f8"
+      },
+      {
+        "do": "receive",
+        "changes": "8183616163efbfae8280a26161841b0000019b7706f15f0050ffffffffffffffffffffffffffffffff820166c3a9c3a9c3a9617a841b0000019b7706f15f0050ffffffffffffffffffffffffffffffff8201f94a20",
+        "horizon": 1767229773066,
+        "device": 2,
+        "state": "9e4915f62b73"
       },
       {
         "do": "join",
         "device": 1,
-        "state": "95385c9b5b50"
+        "state": "5bd08c34f498"
       },
       {
         "do": "replace",
-        "changes": "80",
-        "horizon": 1767228845338,
+        "changes": "8283616163efbfae8280a26161841b0000019b7706f15f0050ffffffffffffffffffffffffffffffff820166c3a9c3a9c3a9617a841b0000019b7706f15f0050ffffffffffffffffffffffffffffffff8201f94a2083616164f09d849e8280a1626262841b0000019b7713948100508a1c7b09de783c63b715f80cb797f1e18201781cc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "horizon": 1767229801554,
         "fresh": [],
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "c29741b67d54"
       },
       {
         "do": "patch",
@@ -5746,19 +5724,19 @@
         ],
         "fields": "a2617a6ac3a9c3a9c3a9c3a9c3a963efbfae80",
         "field": "𝄞",
-        "op": "d5b100b5ec859cd1f2d3cf01876fc5b4",
+        "op": "92518306421bd56e6b6b23c97daf9aa8",
         "time": [
-          1767228584780,
+          1767229540996,
           0
         ],
         "result": "not live",
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "c29741b67d54"
       },
       {
         "do": "send",
         "time": [
-          1767228584780,
+          1767229540996,
           0
         ],
         "max": [
@@ -5768,7 +5746,7 @@
         "accepted": true,
         "result": "",
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "c29741b67d54"
       },
       {
         "do": "clear",
@@ -5778,19 +5756,19 @@
         ],
         "fields": "a2617af664f09d849ef4",
         "field": "￮",
-        "op": "92518306421bd56e6b6b23c97daf9aa8",
+        "op": "2f6d165acdd7492a35e74f7f9ac30945",
         "time": [
-          1767228809458,
+          1767229765674,
           0
         ],
         "result": "not live",
         "device": 1,
-        "state": "95385c9b5b50"
+        "state": "5bd08c34f498"
       },
       {
         "do": "send",
         "time": [
-          1767228847905,
+          1767229804121,
           0
         ],
         "max": [
@@ -5798,33 +5776,33 @@
           73350
         ],
         "accepted": true,
-        "result": "40a00738d8eb2804da941f686a2d67c9",
+        "result": "",
         "device": 2,
-        "state": "00bc62ccf4a6"
+        "state": "9e4915f62b73"
       },
       {
         "do": "settle",
         "time": [
-          1767228847905,
+          1767229804121,
           0
         ],
         "result": true,
         "device": 2,
-        "state": "00bc62ccf4a6"
+        "state": "9e4915f62b73"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229147905,
+        "horizon": 1767230104121,
         "device": 1,
-        "state": "95385c9b5b50"
+        "state": "5bd08c34f498"
       },
       {
         "do": "receive",
-        "changes": "818361616262638280a0",
-        "horizon": 1767229229543,
+        "changes": "8183616164f09d849e8280a1626262841b0000019b7713948100508a1c7b09de783c63b715f80cb797f1e18201781cc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "horizon": 1767230185759,
         "device": 2,
-        "state": "4a9a5b65d6a9"
+        "state": "7a29f98d522e"
       },
       {
         "do": "put",
@@ -5834,19 +5812,19 @@
         ],
         "fields": "a3617a64c3a9c3a963efbfae72c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e3b0000001c99f63d81",
         "field": "z",
-        "op": "2f6d165acdd7492a35e74f7f9ac30945",
+        "op": "24c6cbbda188a968623e1cc1b1db333d",
         "time": [
-          1767229167393,
+          1767230123609,
           1200000
         ],
         "result": "done",
         "device": 2,
-        "state": "ea108aa097da"
+        "state": "3c0fb64aebb4"
       },
       {
         "do": "send",
         "time": [
-          1767229260031,
+          1767230216247,
           0
         ],
         "max": [
@@ -5856,7 +5834,7 @@
         "accepted": true,
         "result": "",
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "c29741b67d54"
       },
       {
         "do": "patch",
@@ -5866,38 +5844,38 @@
         ],
         "fields": "a1617a781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "￮",
-        "op": "24c6cbbda188a968623e1cc1b1db333d",
+        "op": "5172cd67e494bcc7b4059a373e467549",
         "time": [
-          1767232860031,
+          1767233816247,
           -2400000
         ],
-        "result": "done",
+        "result": "not live",
         "device": 2,
-        "state": "05f8d7a75cde"
+        "state": "3c0fb64aebb4"
       },
       {
         "do": "join",
         "device": 1,
-        "state": "95385c9b5b50"
+        "state": "5bd08c34f498"
       },
       {
         "do": "join",
         "device": 1,
-        "state": "95385c9b5b50"
+        "state": "5bd08c34f498"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229860220,
+        "horizon": 1767230816436,
         "device": 2,
-        "state": "05f8d7a75cde"
+        "state": "3c0fb64aebb4"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229860220,
+        "horizon": 1767230816436,
         "device": 2,
-        "state": "05f8d7a75cde"
+        "state": "3c0fb64aebb4"
       },
       {
         "do": "patch",
@@ -5907,27 +5885,30 @@
         ],
         "fields": "a263efbfaea064f09d849e6cc3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "𝄞",
-        "op": "5172cd67e494bcc7b4059a373e467549",
+        "op": "ab794e94b8efdb955784511667433a02",
         "time": [
           5000,
           -10000
         ],
-        "result": "not live",
+        "result": "done",
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "f436144bd858"
       },
       {
         "do": "replace",
         "changes": "80",
-        "horizon": 1767229860220,
-        "fresh": [],
+        "horizon": 1767230816436,
+        "fresh": [
+          "735539282b2b8498f082e86f56fd7bd2",
+          "2d7916378b69ed9a3ea8f21908ef7978"
+        ],
         "device": 0,
-        "state": "60f96126b0df"
+        "state": "1dd6441090a6"
       },
       {
         "do": "send",
         "time": [
-          1767229721984,
+          1767230678200,
           0
         ],
         "max": [
@@ -5935,45 +5916,38 @@
           108356
         ],
         "accepted": true,
-        "result": "ef0425cb20947811a7731c662c2b7c85",
+        "result": "",
         "device": 1,
-        "state": "e9b3c28a1fb6"
+        "state": "5bd08c34f498"
       },
       {
         "do": "withdraw",
-        "op": "ef0425cb20947811a7731c662c2b7c85",
+        "op": "00000000000000000000000000000000",
         "device": 1,
-        "state": "e9b3c28a1fb6"
+        "state": "5bd08c34f498"
       },
       {
         "do": "send",
         "time": [
-          1767229998594,
+          1767230879302,
           0
         ],
         "max": [
           2,
-          117981
+          21990
         ],
         "accepted": false,
-        "result": "",
-        "device": 0,
-        "state": "60f96126b0df"
+        "result": "24c6cbbda188a968623e1cc1b1db333d",
+        "device": 2,
+        "state": "ed3525e65565"
       },
       {
-        "do": "send",
-        "time": [
-          1767229998594,
-          1200000
-        ],
-        "max": [
-          1,
-          173292
-        ],
-        "accepted": true,
-        "result": "2f6d165acdd7492a35e74f7f9ac30945",
-        "device": 2,
-        "state": "c9f18750e450"
+        "do": "replace",
+        "changes": "8183616164f09d849e8280a3617a841b0000019b772b36460050ffffffffffffffffffffffffffffffff820164c3a9c3a963efbfae841b0000019b772b36460050ffffffffffffffffffffffffffffffff820172c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e841b0000019b772b36460050ffffffffffffffffffffffffffffffff82013b0000001c99f63d81",
+        "horizon": 1767231210006,
+        "fresh": [],
+        "device": 0,
+        "state": "bcfd94254fba"
       }
     ]
   },
@@ -6399,7 +6373,7 @@
         "state": "3ce510f9ce2f"
       },
       {
-        "do": "adopt",
+        "do": "leave",
         "id": "5c5aedbc03e7e092d8d30b41f6f62213",
         "device": 0,
         "state": "d0331863bb1f"
@@ -6530,7 +6504,7 @@
         "state": "1ebc0cee169b"
       },
       {
-        "do": "adopt",
+        "do": "leave",
         "id": "1894603cc346a6bfb8ad4aa104223c98",
         "device": 1,
         "state": "2a395911737f"
@@ -7005,25 +6979,20 @@
         "state": "be3e90f0f647"
       },
       {
-        "do": "withdraw",
-        "op": "00000000000000000000000000000000",
+        "do": "adopt",
+        "id": "d92cc62ee406931155d789075cb5b17b",
         "device": 1,
-        "state": "ddcc50b847ab"
+        "state": "f5ee2cf11c73"
       },
       {
-        "do": "send",
+        "do": "settle",
         "time": [
-          1767228148806,
-          0
+          5000,
+          null
         ],
-        "max": [
-          2,
-          85378
-        ],
-        "accepted": false,
-        "result": "",
-        "device": 1,
-        "state": "ddcc50b847ab"
+        "result": false,
+        "device": 2,
+        "state": "be3e90f0f647"
       },
       {
         "do": "clear",
@@ -7033,7 +7002,7 @@
         ],
         "fields": "a0",
         "field": "￮",
-        "op": "d92cc62ee406931155d789075cb5b17b",
+        "op": "c5c4feae51b6f0585133dc918dadc181",
         "time": [
           5000,
           -10000
@@ -7045,14 +7014,14 @@
       {
         "do": "receive",
         "changes": "8283616163efbfae8280a2626262841b0000019b770357ef0050ffffffffffffffffffffffffffffffff82011b00000020ff39b1ce64f09d849e841b0000019b770357ef0050ffffffffffffffffffffffffffffffff8201f945a08360608280a1617a841b0000019b770357ef0150ffffffffffffffffffffffffffffffff820182f4a261618062626281420e0e",
-        "horizon": 1767228633170,
+        "horizon": 1767228636214,
         "device": 1,
-        "state": "ebb22e721df4"
+        "state": "a0c8964f5dae"
       },
       {
         "do": "settle",
         "time": [
-          1767228394887,
+          1767228397931,
           600000
         ],
         "result": true,
@@ -7067,21 +7036,21 @@
         ],
         "fields": "a2617af463efbfae82817824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9505a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
         "field": "bb",
-        "op": "c5c4feae51b6f0585133dc918dadc181",
+        "op": "adac6cb0b53c597abb5695c7894e0e1e",
         "time": [
           5000,
           -10000
         ],
         "result": "done",
         "device": 2,
-        "state": "f0dc296da5bf"
+        "state": "5f1b1d53265a"
       },
       {
         "do": "receive",
         "changes": "828362616261638280a36161841b0000019b76ecaa060050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0820181f4626262841b0000019b76ecaa060050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e841b0000019b76ecaa060050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a983616163efbfae8280a2626262841b0000019b770357ef0050ffffffffffffffffffffffffffffffff82011b00000020ff39b1ce64f09d849e841b0000019b770357ef0050ffffffffffffffffffffffffffffffff8201f945a0",
-        "horizon": 1767228762045,
+        "horizon": 1767228765089,
         "device": 2,
-        "state": "9dc60a3bbb86"
+        "state": "6cca32496243"
       },
       {
         "do": "put",
@@ -7091,14 +7060,14 @@
         ],
         "fields": "a461614e4747474747474747474747474747617af662626245d7d7d7d7d764646565708181818181818181818181818181818181f6",
         "field": "￮",
-        "op": "adac6cb0b53c597abb5695c7894e0e1e",
+        "op": "84bf212d6d61f9ed55e51c21fe52bd9b",
         "time": [
           5000,
           null
         ],
         "result": "unencodable",
         "device": 1,
-        "state": "ebb22e721df4"
+        "state": "a0c8964f5dae"
       },
       {
         "do": "put",
@@ -7108,14 +7077,14 @@
         ],
         "fields": "a0",
         "field": "bb",
-        "op": "84bf212d6d61f9ed55e51c21fe52bd9b",
+        "op": "2ea097d6cb1c6bc1738b51c0bd9f9d6e",
         "time": [
-          1767228658221,
+          1767228661265,
           0
         ],
         "result": "done",
         "device": 0,
-        "state": "2104ffd7f343"
+        "state": "95cc11555038"
       },
       {
         "do": "recreate",
@@ -7125,19 +7094,19 @@
         ],
         "fields": "a2617a581a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a63efbfaea261613b0000006ece7084a962626260",
         "field": "z",
-        "op": "2ea097d6cb1c6bc1738b51c0bd9f9d6e",
+        "op": "0ed6f128ecccfd2f7a26e0add6e27371",
         "time": [
-          1767228658221,
+          1767228661265,
           0
         ],
         "result": "not deleted",
         "device": 1,
-        "state": "ebb22e721df4"
+        "state": "a0c8964f5dae"
       },
       {
         "do": "send",
         "time": [
-          1767228658221,
+          1767228661265,
           0
         ],
         "max": [
@@ -7145,9 +7114,9 @@
           144382
         ],
         "accepted": false,
-        "result": "17c30ae8ec039e51aa820397bead5f0484bf212d6d61f9ed55e51c21fe52bd9b",
+        "result": "17c30ae8ec039e51aa820397bead5f042ea097d6cb1c6bc1738b51c0bd9f9d6e",
         "device": 0,
-        "state": "87da082f5c0a"
+        "state": "438bd2e35f29"
       },
       {
         "do": "delete",
@@ -7157,24 +7126,24 @@
         ],
         "fields": "a164f09d849ea16161f6",
         "field": "a",
-        "op": "0ed6f128ecccfd2f7a26e0add6e27371",
+        "op": "bd0b33eec7b3fe2b8df4c85a88d1555d",
         "time": [
-          1767232258221,
+          1767232261265,
           -3600000
         ],
         "result": "not live",
         "device": 0,
-        "state": "87da082f5c0a"
+        "state": "438bd2e35f29"
       },
       {
         "do": "join",
         "device": 2,
-        "state": "9dc60a3bbb86"
+        "state": "6cca32496243"
       },
       {
         "do": "send",
         "time": [
-          1767228743031,
+          1767228746075,
           0
         ],
         "max": [
@@ -7182,21 +7151,21 @@
           165001
         ],
         "accepted": false,
-        "result": "17c30ae8ec039e51aa820397bead5f0484bf212d6d61f9ed55e51c21fe52bd9b",
+        "result": "17c30ae8ec039e51aa820397bead5f042ea097d6cb1c6bc1738b51c0bd9f9d6e",
         "device": 0,
-        "state": "87da082f5c0a"
+        "state": "438bd2e35f29"
       },
       {
         "do": "receive",
         "changes": "8283616163efbfae8280a3617a841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6626262841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201824f4747474747474747474747474747474e252525252525252525252525252563efbfae841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f683616164f09d849e8280a0",
-        "horizon": 1767229071728,
+        "horizon": 1767229074772,
         "device": 1,
-        "state": "5ef44c055efc"
+        "state": "23df6ece07da"
       },
       {
         "do": "send",
         "time": [
-          1767228771728,
+          1767228774772,
           0
         ],
         "max": [
@@ -7204,9 +7173,9 @@
           13998
         ],
         "accepted": true,
-        "result": "c5c4feae51b6f0585133dc918dadc181",
+        "result": "adac6cb0b53c597abb5695c7894e0e1e",
         "device": 2,
-        "state": "eaca6eeedfab"
+        "state": "63dcee5c0962"
       },
       {
         "do": "put",
@@ -7216,14 +7185,14 @@
         ],
         "fields": "a3617af66262621b0000005a4389141164f09d849e57fdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfd",
         "field": "𝄞",
-        "op": "bd0b33eec7b3fe2b8df4c85a88d1555d",
+        "op": "45c5bf22a8e08dd546a18c3e3dafee2c",
         "time": [
-          1767228852096,
+          1767228855140,
           0
         ],
         "result": "done",
         "device": 0,
-        "state": "ad8f56152677"
+        "state": "ed9054918fde"
       },
       {
         "do": "recreate",
@@ -7233,26 +7202,26 @@
         ],
         "fields": "a161611b0000003e20bbaadc",
         "field": "￮",
-        "op": "45c5bf22a8e08dd546a18c3e3dafee2c",
+        "op": "11c2999bccb0d11b542d01bfccdd891a",
         "time": [
-          1767232453991,
+          1767232457035,
           -3600000
         ],
         "result": "not deleted",
         "device": 0,
-        "state": "ad8f56152677"
+        "state": "ed9054918fde"
       },
       {
         "do": "receive",
         "changes": "8483616163efbfae8280a2626262841b0000019b770357ef0050ffffffffffffffffffffffffffffffff82011b00000020ff39b1ce64f09d849e841b0000019b770357ef0050ffffffffffffffffffffffffffffffff8201f945a08360608280a1617a841b0000019b770357ef0150ffffffffffffffffffffffffffffffff820182f4a261618062626281420e0e83616163efbfae8280a3617a841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6626262841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201824f4747474747474747474747474747474e252525252525252525252525252563efbfae841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f683616164f09d849e8280a0",
-        "horizon": 1767229175716,
+        "horizon": 1767229178760,
         "device": 0,
-        "state": "816424208302"
+        "state": "967a2dc60ec6"
       },
       {
         "do": "send",
         "time": [
-          1767228875716,
+          1767228878760,
           0
         ],
         "max": [
@@ -7262,26 +7231,26 @@
         "accepted": false,
         "result": "",
         "device": 1,
-        "state": "5ef44c055efc"
+        "state": "23df6ece07da"
       },
       {
         "do": "receive",
         "changes": "838360608280a1617a841b0000019b770357ef0150ffffffffffffffffffffffffffffffff820182f4a261618062626281420e0e83616163efbfae8280a3617a841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6626262841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201824f4747474747474747474747474747474e252525252525252525252525252563efbfae841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f683616164f09d849e8280a0",
-        "horizon": 1767229175716,
+        "horizon": 1767229178760,
         "device": 2,
-        "state": "9741b57766a7"
+        "state": "b4962bbbe74c"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767229225644,
+        "horizon": 1767229228688,
         "device": 0,
-        "state": "816424208302"
+        "state": "967a2dc60ec6"
       },
       {
         "do": "send",
         "time": [
-          1767228925644,
+          1767228928688,
           0
         ],
         "max": [
@@ -7291,12 +7260,12 @@
         "accepted": false,
         "result": "",
         "device": 1,
-        "state": "5ef44c055efc"
+        "state": "23df6ece07da"
       },
       {
         "do": "send",
         "time": [
-          1767228925644,
+          1767228928688,
           0
         ],
         "max": [
@@ -7306,7 +7275,7 @@
         "accepted": false,
         "result": "",
         "device": 1,
-        "state": "5ef44c055efc"
+        "state": "23df6ece07da"
       },
       {
         "do": "recreate",
@@ -7316,75 +7285,55 @@
         ],
         "fields": "a1617a03",
         "field": "𝄞",
-        "op": "11c2999bccb0d11b542d01bfccdd891a",
+        "op": "54bffcb182a5681a13b3f460d3ab0454",
         "time": [
-          1767228925644,
+          1767228928688,
           0
         ],
         "result": "not deleted",
         "device": 2,
-        "state": "9741b57766a7"
+        "state": "b4962bbbe74c"
       },
       {
         "do": "receive",
         "changes": "8283616163efbfae8280a3617a841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6626262841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201824f4747474747474747474747474747474e252525252525252525252525252563efbfae841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f683616164f09d849e8280a0",
-        "horizon": 1767229442626,
+        "horizon": 1767229445670,
         "device": 0,
-        "state": "816424208302"
+        "state": "967a2dc60ec6"
       },
       {
         "do": "withdraw",
-        "op": "c5c4feae51b6f0585133dc918dadc181",
+        "op": "adac6cb0b53c597abb5695c7894e0e1e",
         "device": 2,
-        "state": "9741b57766a7"
+        "state": "b4962bbbe74c"
       },
       {
         "do": "receive",
-        "changes": "8383616163efbfae8280a3617a841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6626262841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201824f4747474747474747474747474747474e252525252525252525252525252563efbfae841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f683616164f09d849e8280a08361616262638280a2617a841b0000019b770357ef0250ffffffffffffffffffffffffffffffff8201f463efbfae841b0000019b770357ef0250ffffffffffffffffffffffffffffffff820182817824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9505a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
-        "horizon": 1767229565531,
+        "changes": "8183616163efbfae8280a3617a841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6626262841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201824f4747474747474747474747474747474e252525252525252525252525252563efbfae841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6",
+        "horizon": 1767229559423,
         "device": 2,
-        "state": "557a508233cf"
+        "state": "b4962bbbe74c"
       },
       {
-        "do": "put",
-        "key": [
-          "",
-          ""
-        ],
-        "fields": "a264646565708181818181818181818181818181818181f664f09d849e56d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7",
-        "field": "￮",
-        "op": "54bffcb182a5681a13b3f460d3ab0454",
-        "time": [
-          5000,
-          null
-        ],
-        "result": "unencodable",
-        "device": 2,
-        "state": "557a508233cf"
+        "do": "advance",
+        "horizon": 1767229734009,
+        "device": 1,
+        "state": "23df6ece07da"
       },
       {
-        "do": "put",
-        "key": [
-          "a",
-          "𝄞"
-        ],
-        "fields": "a3617aa1616181f9476063efbfaef464f09d849e8168c3a9c3a9c3a9c3a9",
-        "field": "bb",
-        "op": "f6e09856e0c76f58e674cc39dbc9b4bb",
+        "do": "send",
         "time": [
-          1767229265531,
+          1767229434009,
           0
         ],
-        "result": "done",
-        "device": 0,
-        "state": "b6c6f8a8147d"
-      },
-      {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767229583291,
+        "max": [
+          4,
+          147169
+        ],
+        "accepted": true,
+        "result": "",
         "device": 1,
-        "state": "5ef44c055efc"
+        "state": "23df6ece07da"
       },
       {
         "do": "put",
@@ -7392,128 +7341,135 @@
           "a",
           "￮"
         ],
-        "fields": "a163efbfae1b00000031d3bf6206",
-        "field": "a",
-        "op": "91221b617146cd6b2a4c6f0518c17329",
+        "fields": "a26161f6617af4",
+        "field": "z",
+        "op": "f6e09856e0c76f58e674cc39dbc9b4bb",
         "time": [
-          1767232956746,
+          1767233034009,
           -3600000
         ],
         "result": "done",
         "device": 1,
-        "state": "123b05d3aea1"
+        "state": "b4779bb3a545"
+      },
+      {
+        "do": "advance",
+        "horizon": 1767229825428,
+        "device": 0,
+        "state": "967a2dc60ec6"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229573735,
+          0
+        ],
+        "max": [
+          1,
+          107905
+        ],
+        "accepted": false,
+        "result": "f6e09856e0c76f58e674cc39dbc9b4bb",
+        "device": 1,
+        "state": "ca1a367f695c"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229751013,
+          1200000
+        ],
+        "max": [
+          1,
+          111959
+        ],
+        "accepted": false,
+        "result": "45c5bf22a8e08dd546a18c3e3dafee2c",
+        "device": 0,
+        "state": "75c21b68705c"
+      },
+      {
+        "do": "delete",
+        "key": [
+          "a",
+          "bc"
+        ],
+        "fields": "a2617a781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9626262f6",
+        "field": "z",
+        "op": "91221b617146cd6b2a4c6f0518c17329",
+        "time": [
+          1767229838479,
+          0
+        ],
+        "result": "done",
+        "device": 2,
+        "state": "8b9bdb9023f2"
+      },
+      {
+        "do": "settle",
+        "time": [
+          1767229907415,
+          null
+        ],
+        "result": false,
+        "device": 0,
+        "state": "75c21b68705c"
+      },
+      {
+        "do": "receive",
+        "changes": "8183616164f09d849e8280a0",
+        "horizon": 1767230207415,
+        "device": 2,
+        "state": "8b9bdb9023f2"
+      },
+      {
+        "do": "put",
+        "key": [
+          "ab",
+          "c"
+        ],
+        "fields": "a16161f6",
+        "field": "a",
+        "op": "03a7ef47e09b29f8c3169ac333b6ceaf",
+        "time": [
+          1767229907415,
+          1200000
+        ],
+        "result": "done",
+        "device": 2,
+        "state": "9b491c67bc83"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229973882,
+          1200000
+        ],
+        "max": [
+          4,
+          90757
+        ],
+        "accepted": true,
+        "result": "45c5bf22a8e08dd546a18c3e3dafee2c",
+        "device": 0,
+        "state": "525bce09dac3"
       },
       {
         "do": "clear",
         "key": [
           "a",
-          "𝄞"
+          "￮"
         ],
-        "fields": "a36161f4617a4bb4b4b4b4b4b4b4b4b4b4b464f09d849ef6",
-        "field": "𝄞",
-        "op": "03a7ef47e09b29f8c3169ac333b6ceaf",
-        "time": [
-          1767233134072,
-          -3600000
-        ],
-        "result": "done",
-        "device": 0,
-        "state": "d7e647e756c1"
-      },
-      {
-        "do": "receive",
-        "changes": "8283616163efbfae8280a3617a841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6626262841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201824f4747474747474747474747474747474e252525252525252525252525252563efbfae841b0000019b76f1fbc90050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f683616164f09d849e8280a0",
-        "horizon": 1767229834072,
-        "device": 1,
-        "state": "123b05d3aea1"
-      },
-      {
-        "do": "receive",
-        "changes": "818361616262638280a2617a841b0000019b770357ef0250ffffffffffffffffffffffffffffffff8201f463efbfae841b0000019b770357ef0250ffffffffffffffffffffffffffffffff820182817824c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9505a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
-        "horizon": 1767229834072,
-        "device": 1,
-        "state": "fd6839fc22d5"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767229653706,
-          0
-        ],
-        "max": [
-          1,
-          54292
-        ],
-        "accepted": false,
-        "result": "",
-        "device": 2,
-        "state": "557a508233cf"
-      },
-      {
-        "do": "put",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a2626262a1616162c3a963efbfae72c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "fields": "a1626262f4",
         "field": "𝄞",
         "op": "4c8ec5ad7a1012cb3ffa222356d63861",
         "time": [
-          1767229772029,
-          0
+          1767233573882,
+          -2400000
         ],
         "result": "done",
-        "device": 1,
-        "state": "094924cb414b"
-      },
-      {
-        "do": "patch",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a26161f944a0617aa16161f4",
-        "field": "bb",
-        "op": "98f7d50b03d40a21a016983408090f92",
-        "time": [
-          1767229772029,
-          0
-        ],
-        "result": "done",
-        "device": 2,
-        "state": "fbd272367f36"
-      },
-      {
-        "do": "patch",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a36161f5617a6cc3a9c3a9c3a9c3a9c3a9c3a964f09d849e6ac3a9c3a9c3a9c3a9c3a9",
-        "field": "𝄞",
-        "op": "50f97c37563636f074f5c510c1bc1772",
-        "time": [
-          1767233485087,
-          -3600000
-        ],
-        "result": "not live",
         "device": 0,
-        "state": "d7e647e756c1"
-      },
-      {
-        "do": "send",
-        "time": [
-          1767229897949,
-          0
-        ],
-        "max": [
-          4,
-          18034
-        ],
-        "accepted": false,
-        "result": "98f7d50b03d40a21a016983408090f92",
-        "device": 2,
-        "state": "01eb8876d382"
+        "state": "12bb1b768b7d"
       }
     ]
   },
@@ -7658,126 +7614,99 @@
         "state": "705105f31d4d"
       },
       {
-        "do": "patch",
+        "do": "advance",
+        "horizon": 1767227653565,
+        "device": 1,
+        "state": "705105f31d4d"
+      },
+      {
+        "do": "delete",
         "key": [
-          "",
-          ""
+          "a",
+          "bc"
         ],
-        "fields": "a164f09d849ef94660",
-        "field": "𝄞",
+        "fields": "a3617a81a063efbfae1b0000006fec09c37964646565708181818181818181818181818181818181f6",
+        "field": "bb",
         "op": "b9d16720ecbd8aa52c73e8bd8ddc7ff7",
         "time": [
-          1767230980637,
-          -3600000
+          1767227459605,
+          0
         ],
         "result": "not live",
         "device": 1,
         "state": "705105f31d4d"
       },
       {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767227680637,
+        "do": "recreate",
+        "key": [
+          "",
+          ""
+        ],
+        "fields": "a163efbfaef6",
+        "field": "𝄞",
+        "op": "9094d7cdddc67551902e961d78d23155",
+        "time": [
+          1767231211079,
+          -3600000
+        ],
+        "result": "not deleted",
         "device": 2,
         "state": "861cf5026570"
       },
       {
-        "do": "withdraw",
-        "op": "00000000000000000000000000000000",
-        "device": 0,
-        "state": "60f96126b0df"
-      },
-      {
-        "do": "send",
+        "do": "recreate",
+        "key": [
+          "a",
+          "￮"
+        ],
+        "fields": "a1617a817826c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "field": "a",
+        "op": "a94d922a3f7dc4041e899aa0ebc1fcf5",
         "time": [
-          1767227541527,
-          0
+          1767231282099,
+          -3600000
         ],
-        "max": [
-          2,
-          103883
-        ],
-        "accepted": false,
-        "result": "d491fe31bb780d74a06e0af85ab8f2d5",
+        "result": "not deleted",
         "device": 2,
-        "state": "fbefec8fe2b9"
+        "state": "861cf5026570"
       },
       {
-        "do": "send",
-        "time": [
-          1767227541527,
-          0
-        ],
-        "max": [
-          3,
-          161566
-        ],
-        "accepted": false,
-        "result": "",
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767228128987,
         "device": 1,
         "state": "705105f31d4d"
       },
       {
-        "do": "send",
-        "time": [
-          1767227575211,
-          0
-        ],
-        "max": [
-          4,
-          83269
-        ],
-        "accepted": false,
-        "result": "d491fe31bb780d74a06e0af85ab8f2d5",
-        "device": 2,
-        "state": "fbefec8fe2b9"
-      },
-      {
-        "do": "put",
-        "key": [
-          "a",
-          "bc"
-        ],
-        "fields": "a3617af941c0626262f663efbfae781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "field": "𝄞",
-        "op": "9094d7cdddc67551902e961d78d23155",
-        "time": [
-          1767231291355,
-          -3600000
-        ],
-        "result": "done",
-        "device": 1,
-        "state": "6109c51983dd"
-      },
-      {
-        "do": "replace",
+        "do": "receive",
         "changes": "80",
-        "horizon": 1767228121713,
-        "fresh": [],
+        "horizon": 1767228168955,
         "device": 1,
-        "state": "6109c51983dd"
+        "state": "705105f31d4d"
       },
       {
-        "do": "send",
+        "do": "delete",
+        "key": [
+          "",
+          ""
+        ],
+        "fields": "a163efbfaea0",
+        "field": "￮",
+        "op": "75896a977da4a5e2112da43c7d7dda45",
         "time": [
-          1767227821713,
-          1200000
+          1767227927572,
+          null
         ],
-        "max": [
-          3,
-          98131
-        ],
-        "accepted": true,
-        "result": "9094d7cdddc67551902e961d78d23155",
-        "device": 1,
-        "state": "5bf8bfb05ca0"
+        "result": "not live",
+        "device": 2,
+        "state": "861cf5026570"
       },
       {
         "do": "receive",
-        "changes": "818361616262638280a3617a841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f941c0626262841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f663efbfae841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "horizon": 1767228162677,
+        "changes": "80",
+        "horizon": 1767228268536,
         "device": 2,
-        "state": "73e988896e0d"
+        "state": "861cf5026570"
       },
       {
         "do": "join",
@@ -7787,7 +7716,7 @@
       {
         "do": "send",
         "time": [
-          1767227945387,
+          1767228051246,
           0
         ],
         "max": [
@@ -7797,7 +7726,7 @@
         "accepted": false,
         "result": "d491fe31bb780d74a06e0af85ab8f2d5",
         "device": 2,
-        "state": "73e988896e0d"
+        "state": "fbefec8fe2b9"
       },
       {
         "do": "put",
@@ -7807,38 +7736,38 @@
         ],
         "fields": "a4616181781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9617a6cc3a9c3a9c3a9c3a9c3a9c3a963efbfae560303030303030303030303030303030303030303030364f09d849ef4",
         "field": "z",
-        "op": "a94d922a3f7dc4041e899aa0ebc1fcf5",
+        "op": "37fd839f12f34de1c8d0ebfe8614f34b",
         "time": [
           5000,
           null
         ],
         "result": "done",
         "device": 1,
-        "state": "1d5bd86a8a33"
+        "state": "d0b6de5ef64f"
       },
       {
         "do": "receive",
-        "changes": "828361616262638280a3617a841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f941c0626262841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f663efbfae841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a98362616261638280a2626262841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff82013b0000004cafd8283763efbfae841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff8201f4",
-        "horizon": 1767228530143,
+        "changes": "818362616261638280a2626262841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff82013b0000004cafd8283763efbfae841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff8201f4",
+        "horizon": 1767228636002,
         "device": 0,
-        "state": "29b0d1cbe129"
+        "state": "4a6fb5c2da03"
       },
       {
         "do": "receive",
         "changes": "80",
-        "horizon": 1767228711389,
+        "horizon": 1767228817248,
         "device": 2,
-        "state": "73e988896e0d"
+        "state": "fbefec8fe2b9"
       },
       {
         "do": "settle",
         "time": [
-          1767228577771,
+          1767228683630,
           0
         ],
         "result": true,
         "device": 2,
-        "state": "73e988896e0d"
+        "state": "fbefec8fe2b9"
       },
       {
         "do": "put",
@@ -7848,29 +7777,29 @@
         ],
         "fields": "a1617a7822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "z",
-        "op": "75896a977da4a5e2112da43c7d7dda45",
+        "op": "066828be474a4430fbc098bc9d4b06e1",
         "time": [
-          1767232277763,
+          1767232383622,
           null
         ],
         "result": "done",
         "device": 0,
-        "state": "08306e33086f"
+        "state": "72672996a3af"
       },
       {
         "do": "receive",
         "changes": "818362616261638280a2626262841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff82013b0000004cafd8283763efbfae841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff8201f4",
-        "horizon": 1767228977763,
+        "horizon": 1767229083622,
         "device": 2,
-        "state": "2ea8b7da8029"
+        "state": "bbc7f6fbb148"
       },
       {
         "do": "replace",
-        "changes": "828361616262638280a3617a841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f941c0626262841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f663efbfae841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a98362616261638280a2626262841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff82013b0000004cafd8283763efbfae841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff8201f4",
-        "horizon": 1767229181189,
+        "changes": "818362616261638280a2626262841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff82013b0000004cafd8283763efbfae841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff8201f4",
+        "horizon": 1767229287048,
         "fresh": [],
         "device": 2,
-        "state": "2ea8b7da8029"
+        "state": "bbc7f6fbb148"
       },
       {
         "do": "recreate",
@@ -7880,14 +7809,14 @@
         ],
         "fields": "a0",
         "field": "￮",
-        "op": "37fd839f12f34de1c8d0ebfe8614f34b",
+        "op": "db6baccf02bb688c85539710fe5eed51",
         "time": [
-          1767229095383,
+          1767229201242,
           0
         ],
         "result": "not deleted",
         "device": 0,
-        "state": "08306e33086f"
+        "state": "72672996a3af"
       },
       {
         "do": "put",
@@ -7897,29 +7826,29 @@
         ],
         "fields": "a1617af6",
         "field": "z",
-        "op": "066828be474a4430fbc098bc9d4b06e1",
+        "op": "8779988b3a861968767dbee58e8d5813",
         "time": [
-          1767232717665,
+          1767232823524,
           -3600000
         ],
         "result": "done",
         "device": 0,
-        "state": "096b166ba2c4"
+        "state": "bc5d275d143f"
       },
       {
         "do": "send",
         "time": [
-          1767229117665,
-          1200000
+          1767229223524,
+          0
         ],
         "max": [
           1,
           185774
         ],
         "accepted": true,
-        "result": "a94d922a3f7dc4041e899aa0ebc1fcf5",
+        "result": "37fd839f12f34de1c8d0ebfe8614f34b",
         "device": 1,
-        "state": "c791dc95994c"
+        "state": "e2c9981acfb5"
       },
       {
         "do": "put",
@@ -7929,133 +7858,134 @@
         ],
         "fields": "a163efbfaef4",
         "field": "bb",
-        "op": "db6baccf02bb688c85539710fe5eed51",
-        "time": [
-          1767229235328,
-          0
-        ],
-        "result": "done",
-        "device": 2,
-        "state": "37609ad051f6"
-      },
-      {
-        "do": "adopt",
-        "id": "8779988b3a861968767dbee58e8d5813",
-        "device": 2,
-        "state": "703a05c38a46"
-      },
-      {
-        "do": "settle",
-        "time": [
-          1767229482972,
-          0
-        ],
-        "result": true,
-        "device": 0,
-        "state": "609ebbacb52c"
-      },
-      {
-        "do": "clear",
-        "key": [
-          "a",
-          "￮"
-        ],
-        "fields": "a2617a80626262f6",
-        "field": "z",
         "op": "b272f56c7303551875aa40946011aeb3",
         "time": [
-          1767229694166,
-          null
+          1767229341187,
+          0
+        ],
+        "result": "done",
+        "device": 2,
+        "state": "73e57603d177"
+      },
+      {
+        "do": "withdraw",
+        "op": "b272f56c7303551875aa40946011aeb3",
+        "device": 2,
+        "state": "dba583069e7a"
+      },
+      {
+        "do": "delete",
+        "key": [
+          "ab",
+          "c"
+        ],
+        "fields": "a3617af6626262f9456063efbfae62c3a9",
+        "field": "z",
+        "op": "2ef2e10b8326e9d0238c8958da41a4fa",
+        "time": [
+          1767229540221,
+          0
         ],
         "result": "done",
         "device": 0,
-        "state": "9404e42c8f46"
+        "state": "a942025e6c4c"
+      },
+      {
+        "do": "delete",
+        "key": [
+          "",
+          ""
+        ],
+        "fields": "a2626262f93e0063efbfaef948c0",
+        "field": "￮",
+        "op": "0355c6f12f68174258536fffb5da1068",
+        "time": [
+          5000,
+          -10000
+        ],
+        "result": "not live",
+        "device": 0,
+        "state": "a942025e6c4c"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229560344,
+          0
+        ],
+        "max": [
+          1,
+          144986
+        ],
+        "accepted": true,
+        "result": "",
+        "device": 2,
+        "state": "bbc7f6fbb148"
       },
       {
         "do": "delete",
         "key": [
           "a",
-          "bc"
-        ],
-        "fields": "a0",
-        "field": "￮",
-        "op": "2ef2e10b8326e9d0238c8958da41a4fa",
-        "time": [
-          1767229694166,
-          0
-        ],
-        "result": "done",
-        "device": 0,
-        "state": "d850d543c8b2"
-      },
-      {
-        "do": "patch",
-        "key": [
-          "a",
           "￮"
         ],
-        "fields": "a26161a064f09d849ef6",
-        "field": "z",
-        "op": "0355c6f12f68174258536fffb5da1068",
+        "fields": "a163efbfae3b0000007558c641bf",
+        "field": "a",
+        "op": "4ccc85c77d248c6c1e56cf88d7c1b01e",
         "time": [
-          1767229694166,
-          1200000
-        ],
-        "result": "not live",
-        "device": 1,
-        "state": "c791dc95994c"
-      },
-      {
-        "do": "replace",
-        "changes": "80",
-        "horizon": 1767229994166,
-        "fresh": [
-          "4ccc85c77d248c6c1e56cf88d7c1b01e",
-          "e642e6e7ea1fad7589f2113e33ddbb7e"
-        ],
-        "device": 0,
-        "state": "493e136abf4a"
-      },
-      {
-        "do": "put",
-        "key": [
-          "ab",
-          "c"
-        ],
-        "fields": "a3626262781cc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a963efbfae581c3838383838383838383838383838383838383838383838383838383864f09d849e823b00000034ee09a0ac3b0000007aee8f7f6d",
-        "field": "bb",
-        "op": "6d83fff5b706d54849f4bf8e0c80ad43",
-        "time": [
-          1767229694166,
+          1767229560344,
           0
         ],
         "result": "done",
         "device": 0,
-        "state": "8e1c7222779f"
+        "state": "1008765c84e1"
       },
       {
         "do": "recreate",
         "key": [
-          "ab",
-          "c"
+          "",
+          ""
         ],
-        "fields": "a0",
-        "field": "a",
-        "op": "fd2bc6af4648d4e8f8a96a860b08ac71",
+        "fields": "a3617a823b00000034ee09a0ac3b0000007aee8f7f6d63efbfae781cc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a964f09d849e581c38383838383838383838383838383838383838383838383838383838",
+        "field": "𝄞",
+        "op": "e642e6e7ea1fad7589f2113e33ddbb7e",
         "time": [
-          1767233514752,
-          -3600000
+          1767229560344,
+          0
         ],
         "result": "not deleted",
-        "device": 0,
-        "state": "8e1c7222779f"
+        "device": 1,
+        "state": "e2c9981acfb5"
       },
       {
-        "do": "receive",
-        "changes": "80",
-        "horizon": 1767230246056,
+        "do": "settle",
+        "time": [
+          1767229560344,
+          0
+        ],
+        "result": true,
         "device": 2,
-        "state": "703a05c38a46"
+        "state": "bbc7f6fbb148"
+      },
+      {
+        "do": "advance",
+        "horizon": 1767229976314,
+        "device": 1,
+        "state": "e2c9981acfb5"
+      },
+      {
+        "do": "send",
+        "time": [
+          1767229684861,
+          0
+        ],
+        "max": [
+          4,
+          151814
+        ],
+        "accepted": true,
+        "result": "",
+        "device": 2,
+        "state": "bbc7f6fbb148"
       },
       {
         "do": "put",
@@ -8065,21 +7995,21 @@
         ],
         "fields": "a26161f6626262a16161f5",
         "field": "bb",
-        "op": "743795b9ca96cebf31800387a82237c0",
+        "op": "6d83fff5b706d54849f4bf8e0c80ad43",
         "time": [
-          1767230175074,
+          1767229913879,
           0
         ],
         "result": "done",
         "device": 0,
-        "state": "419ad1ebd544"
+        "state": "faa209de33b4"
       },
       {
         "do": "receive",
-        "changes": "80",
-        "horizon": 1767230618864,
+        "changes": "828362616261638280a2626262841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff82013b0000004cafd8283763efbfae841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff8201f48361616262638280a46161841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b820181781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9617a841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016cc3a9c3a9c3a9c3a9c3a9c3a963efbfae841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201560303030303030303030303030303030303030303030364f09d849e841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f4",
+        "horizon": 1767230357669,
         "device": 1,
-        "state": "c791dc95994c"
+        "state": "216d3fcf7bfa"
       },
       {
         "do": "put",
@@ -8089,19 +8019,19 @@
         ],
         "fields": "a0",
         "field": "𝄞",
-        "op": "8764da72f3baafad4356a2189c547237",
+        "op": "fd2bc6af4648d4e8f8a96a860b08ac71",
         "time": [
-          1767230407272,
+          1767230146077,
           null
         ],
         "result": "done",
         "device": 0,
-        "state": "7366aedd66f6"
+        "state": "da5a390fbd31"
       },
       {
         "do": "send",
         "time": [
-          1767230407272,
+          1767230146077,
           0
         ],
         "max": [
@@ -8109,9 +8039,9 @@
           128217
         ],
         "accepted": false,
-        "result": "db6baccf02bb688c85539710fe5eed51",
+        "result": "",
         "device": 2,
-        "state": "619045c1fe7c"
+        "state": "bbc7f6fbb148"
       },
       {
         "do": "clear",
@@ -8121,19 +8051,19 @@
         ],
         "fields": "a2626262f949a064f09d849ef949a0",
         "field": "a",
-        "op": "a2bbd8fac4664fe68fdff1cda0cdff78",
+        "op": "743795b9ca96cebf31800387a82237c0",
         "time": [
           5000,
           -10000
         ],
         "result": "done",
         "device": 2,
-        "state": "b8c23029eaa5"
+        "state": "e43343641b96"
       },
       {
         "do": "send",
         "time": [
-          1767230436086,
+          1767230174891,
           0
         ],
         "max": [
@@ -8141,14 +8071,14 @@
           78802
         ],
         "accepted": true,
-        "result": "db6baccf02bb688c85539710fe5eed51a2bbd8fac4664fe68fdff1cda0cdff78",
+        "result": "743795b9ca96cebf31800387a82237c0",
         "device": 2,
-        "state": "f5d78d960b6e"
+        "state": "013d76c0ec22"
       },
       {
         "do": "send",
         "time": [
-          1767230608714,
+          1767230347519,
           0
         ],
         "max": [
@@ -8156,9 +8086,9 @@
           35893
         ],
         "accepted": false,
-        "result": "4ccc85c77d248c6c1e56cf88d7c1b01ee642e6e7ea1fad7589f2113e33ddbb7e",
+        "result": "066828be474a4430fbc098bc9d4b06e18779988b3a861968767dbee58e8d5813",
         "device": 0,
-        "state": "bc4765b7e54b"
+        "state": "0f6020d94d39"
       },
       {
         "do": "put",
@@ -8168,14 +8098,14 @@
         ],
         "fields": "a461614882828282828282826262621b0000003186bd54a063efbfae8064f09d849ef5",
         "field": "𝄞",
-        "op": "979b8f778278fc1b4b28b4a32400fde7",
+        "op": "8764da72f3baafad4356a2189c547237",
         "time": [
           5000,
           null
         ],
         "result": "done",
         "device": 2,
-        "state": "44a1f5204e5e"
+        "state": "0d047fbdacbe"
       },
       {
         "do": "delete",
@@ -8185,14 +8115,14 @@
         ],
         "fields": "a164f09d849e816ec3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "z",
-        "op": "f2e0e01e0562766fabefb93ab4022f0e",
+        "op": "a2bbd8fac4664fe68fdff1cda0cdff78",
         "time": [
-          1767230780221,
+          1767230519026,
           0
         ],
         "result": "done",
         "device": 2,
-        "state": "f3ba0a681030"
+        "state": "91da0225e1b7"
       },
       {
         "do": "put",
@@ -8202,14 +8132,14 @@
         ],
         "fields": "a161617820c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
         "field": "bb",
-        "op": "ab6731e12da14ef59bb56b0fa3ba384f",
+        "op": "979b8f778278fc1b4b28b4a32400fde7",
         "time": [
           5000,
           -10000
         ],
         "result": "done",
         "device": 1,
-        "state": "7f5d4ccaec22"
+        "state": "cceb795082c5"
       },
       {
         "do": "delete",
@@ -8219,34 +8149,34 @@
         ],
         "fields": "a3617a3b00000001237d450d6262626063efbfaef6",
         "field": "a",
-        "op": "7450f4dc1e81a186cb75253144e4b0fc",
+        "op": "f2e0e01e0562766fabefb93ab4022f0e",
         "time": [
-          1767230827210,
+          1767230566015,
           0
         ],
-        "result": "done",
+        "result": "not live",
         "device": 0,
-        "state": "9b82a168aa7b"
+        "state": "0f6020d94d39"
       },
       {
         "do": "advance",
-        "horizon": 1767231140179,
+        "horizon": 1767230878984,
         "device": 0,
-        "state": "9b82a168aa7b"
+        "state": "0f6020d94d39"
       },
       {
         "do": "receive",
-        "changes": "828360608280a163efbfae841b0000019b771220800050ffffffffffffffffffffffffffffffff8201f48362616261638280a16161841b0000019b7712208001508779988b3a861968767dbee58e8d58138100",
-        "horizon": 1767231321415,
+        "changes": "828361616262638280a46161841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b820181781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9617a841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016cc3a9c3a9c3a9c3a9c3a9c3a963efbfae841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201560303030303030303030303030303030303030303030364f09d849e841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f48362616261638280a16161841b0000019b76f2b6710150ffffffffffffffffffffffffffffffff8100",
+        "horizon": 1767231060220,
         "device": 2,
-        "state": "06f26ac9c521"
+        "state": "67d954314137"
       },
       {
         "do": "receive",
-        "changes": "818361616262638280a3617a841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f941c0626262841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f663efbfae841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
-        "horizon": 1767231321415,
+        "changes": "8183616163efbfae8280a1617a841b0000019b772318ff0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9",
+        "horizon": 1767231060220,
         "device": 2,
-        "state": "06f26ac9c521"
+        "state": "fdf3f0c2a54d"
       },
       {
         "do": "put",
@@ -8256,21 +8186,35 @@
         ],
         "fields": "a26161f6617a41d4",
         "field": "z",
-        "op": "58665ef76686265a1c9672f87246bdee",
+        "op": "ab6731e12da14ef59bb56b0fa3ba384f",
         "time": [
-          1767231074207,
+          1767230813012,
           null
         ],
         "result": "done",
         "device": 1,
-        "state": "0ba3dae7477d"
+        "state": "c86f5eeb7739"
       },
       {
         "do": "receive",
-        "changes": "848360608280a163efbfae841b0000019b771220800050ffffffffffffffffffffffffffffffff8201f48362616261638280a16161841b0000019b7712208001508779988b3a861968767dbee58e8d581381008361616262638280a3617a841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f941c0626262841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f663efbfae841b0000019b76fa915b00500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201781ec3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a98362616261638280a2626262841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff82013b0000004cafd8283763efbfae841b0000019b76f2b6710050ffffffffffffffffffffffffffffffff8201f4",
-        "horizon": 1767231585609,
+        "changes": "838362616261638280a16161841b0000019b76f2b6710150ffffffffffffffffffffffffffffffff810083616163efbfae8280a1617a841b0000019b772318ff0050a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a082017822c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a983616163efbfae8280a1617a841b0000019b772318ff0150a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a08201f6",
+        "horizon": 1767231324414,
         "device": 1,
-        "state": "be82988cc956"
+        "state": "f755edb33704"
+      },
+      {
+        "do": "receive",
+        "changes": "828361616262638280a46161841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b820181781ac3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9617a841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b82016cc3a9c3a9c3a9c3a9c3a9c3a963efbfae841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201560303030303030303030303030303030303030303030364f09d849e841b0000019b7711f26400500b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b8201f48362616261638280a16161841b0000019b76f2b6710150ffffffffffffffffffffffffffffffff8100",
+        "horizon": 1767231339977,
+        "device": 0,
+        "state": "a46b7057184c"
+      },
+      {
+        "do": "receive",
+        "changes": "80",
+        "horizon": 1767231392863,
+        "device": 1,
+        "state": "f755edb33704"
       }
     ]
   },

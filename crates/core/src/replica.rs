@@ -313,6 +313,29 @@ impl Replica {
         self.id = id;
     }
 
+    /// Keeps what the application sees, and forgets the history it comes from. Goes on as a new author.
+    ///
+    /// Call this before the content becomes part of another vault. Deletions only mean something in
+    /// the history they were made in. Elsewhere they would delete or replace records that have the
+    /// same ID by chance.
+    pub fn leave_history(&mut self, id: ReplicaId) {
+        let mut seen = self.view();
+        seen.retain(|_, state| matches!(state.body, Body::Live(_)));
+        // The parts of what is seen. An earlier deletion has beaten all others.
+        let keeps = |key: &RecordKey, state: &mut RecordState| {
+            let counts = matches!(state.body, Body::Live(_))
+                && seen.get(key).is_some_and(|s| s.vector == state.vector);
+            state.vector = DeletionVector::default();
+            counts
+        };
+        self.confirmed.records.retain(keeps);
+        let held = &mut self.confirmed.held;
+        held.retain_mut(|c| keeps(&c.key, &mut c.state));
+        self.outbox
+            .retain_mut(|p| keeps(&p.change.key, &mut p.change.state));
+        self.id = id;
+    }
+
     /// The record as the application sees it, or `None` if nothing is known about it.
     pub fn get(&self, key: &RecordKey) -> Option<RecordState> {
         let mut state = self.confirmed.records.get(key).cloned();

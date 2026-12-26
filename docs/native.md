@@ -137,6 +137,12 @@ On Android there is [a finished screen](#kotlin-on-android). Other native apps d
 
 The user has to compare the values. An app must not confirm by itself.
 
+If both devices have a vault already, connecting them fails with `TwoVaults`. One of them can leave its own with
+`disconnect` and then connect: what it has becomes part of the other vault, and the vault it left stays as it is for
+its other devices. Ask before that. If both have a record with the same ID, each field keeps its later value.
+Deletions do not come along, except when a device comes back to the vault it left. A record that was deleted in the
+other vault stays deleted there.
+
 An app on a television needs no keyboard: it shows the code, and the phone or computer enters it. Between two
 televisions, one shows digits and the other one enters them with the remote control.
 

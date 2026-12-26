@@ -22,6 +22,7 @@ import { decode, encode } from "./cbor.ts";
 import { Device, type Extra } from "./device.ts";
 import { remember } from "./history.ts";
 import { base64, fromBase64, toText } from "./http.ts";
+import type { Pending } from "./replica.ts";
 import type { Host } from "./service.ts";
 import type { Changes, Contents, Store } from "./store.ts";
 
@@ -138,7 +139,7 @@ export class UserscriptStore implements Store {
       for (const [name, { number, entries }] of this.others) {
         if (number < this.since || this.merged.has(name)) continue;
         this.merged.add(name);
-        replica.absorb(Device.editsIn(entries).map((e) => e.pending), id);
+        replica.absorb(this.editsFor(device, entries), id);
         device.history = remember(device.history, Device.historyIn(entries));
         // Without a service, there may be more in one copy than in the next.
         if (device.isConnected || entries.has("identity")) continue;
@@ -168,9 +169,8 @@ export class UserscriptStore implements Store {
     this.apply(changes);
     if (changes.has("identity") || BEGUN.some((name) => changes.has(name))) {
       this.number = Math.max(this.number, ...[...this.others.values()].map((d) => d.number)) + 1;
-      // A new author without the content of the one before means that it was given up.
-      const [was, is] = [Device.authorIn(before.entries), Device.authorIn(this.entries)];
-      if (before.entries.size > 0 && compareBytes(was, is) !== 0) this.since = this.number;
+      // The content from before was given up.
+      if (before.entries.size > 0 && changes.get("afresh")) this.since = this.number;
     }
     try {
       await this.write();
@@ -222,7 +222,7 @@ export class UserscriptStore implements Store {
       if (compareBytes(device.place.vault, place.vault) !== 0) return;
       device.identity = identity;
     } else {
-      device.connect(identity, place);
+      device.connect(identity, place, this.host.random(16));
     }
     this.number = leader.number;
     for (const name of BEGUN) {
@@ -230,6 +230,21 @@ export class UserscriptStore implements Store {
       if (begun) device.extras.set(name, begun);
       else device.extras.delete(name);
     }
+  }
+
+  /** Edits from a document. A tab that did not see that this device went to another vault wrote for the old one. */
+  private editsFor(device: Device, entries: ReadonlyMap<string, Bytes>): readonly Pending[] {
+    const edits = Device.editsIn(entries).map((e) => e.pending);
+    if (!device.isConnected || edits.length === 0) return edits;
+    const content = entries.get("identity");
+    const delivery = content && Device.linkOf(content).identity.delivery;
+    if (delivery && compareBytes(delivery, device.identity.delivery) === 0) return edits;
+    const other = Device.load(entries);
+    const from = other?.comesFrom;
+    if (!other || (from && compareBytes(from, device.place.vault) === 0)) return edits;
+    const { replica } = other.client;
+    replica.leaveHistory(this.host.random(16));
+    return replica.state.outbox;
   }
 
   private apply(changes: Changes) {

@@ -420,6 +420,8 @@ function repeat(device: Replica, step: any): unknown {
     }
     case "adopt":
       return device.adoptIdentity(fromHex(step.id));
+    case "leave":
+      return device.leaveHistory(fromHex(step.id));
     case "join":
       return device.joinDrafts();
     case "withdraw":

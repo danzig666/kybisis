@@ -295,6 +295,19 @@ impl World<'_> {
                 assert_eq!(self.replicas[r].view(), before, "the app sees the same");
                 json!({"do": "join"})
             }
+            // Its content goes to another vault. Here that is the same one, which does not matter.
+            20 if self.rng.below(3) == 0 => {
+                let id = ReplicaId(self.op().0);
+                let seen = |replica: &Replica| {
+                    let view = replica.view().into_iter();
+                    view.filter_map(|(key, state)| Some((key, state.values()?)))
+                        .collect::<Vec<_>>()
+                };
+                let before = seen(&self.replicas[r]);
+                self.replicas[r].leave_history(id);
+                assert_eq!(seen(&self.replicas[r]), before, "the app sees the same");
+                json!({"do": "leave", "id": hex(id.0)})
+            }
             _ if self.rng.below(2) == 0 => {
                 let id = ReplicaId(self.op().0);
                 self.replicas[r].adopt_fresh_identity(id);

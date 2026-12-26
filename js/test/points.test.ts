@@ -119,7 +119,7 @@ test("whatever happens in between, a point gives what was there", () => {
     } else if (what === 14 && step % 5 === 0) {
       const place = Place.found(id(), 0, id());
       const identity = { origin: "https://example.test", app: "test", delivery: new Uint8Array(32).fill(7), chain: [] };
-      kept.device.connect(identity, place, random(2) ? id() : undefined);
+      kept.device.connect(identity, place, id(), random(2) === 1);
       kept.save();
       kept.device.disconnect();
     }
