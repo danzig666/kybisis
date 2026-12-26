@@ -6,7 +6,8 @@
 
 import { isTelevision } from "./background.ts";
 import { Connecting, type Step } from "./connecting.ts";
-import type { ImportPreview, Kybisis, Recent, Status, StorageUsage } from "./kybisis.ts";
+import type { Difference, ImportPreview, Kybisis, Recent, RestorePoint, Status, StorageUsage } from "./kybisis.ts";
+import { keyOf } from "./replica.ts";
 import type { NewSheet } from "./members.ts";
 import { messagesFor, type Messages } from "./messages.ts";
 import { SyncError } from "./service.ts";
@@ -78,7 +79,7 @@ video, canvas.camera { width: 100%; max-width: 24em; display: block; margin-bott
 @media print { button { display: none; } }
 `;
 
-type View = "home" | "connect" | "scan" | "recent" | "recovery" | "file" | "sure";
+type View = "home" | "connect" | "scan" | "recent" | "points" | "point" | "recovery" | "file" | "sure";
 type Child = Node | string | false | undefined | null;
 
 export function panel(sync: Kybisis, options: PanelOptions = {}): Panel {
@@ -94,6 +95,9 @@ interface Question {
   back: View;
   busy?: string;
 }
+
+/** So many rows appear at a time. */
+const MANY = 50;
 
 class Drawn {
   readonly element: HTMLElement;
@@ -119,6 +123,10 @@ class Drawn {
   private sheet: NewSheet | undefined;
   private exported: { file: Uint8Array; passphrase: string } | undefined;
   private preview: ImportPreview | undefined;
+  private point: RestorePoint | undefined;
+  /** What the user does not want back from it. */
+  private readonly left = new Set<string>();
+  private shown = MANY;
   /** Kept while the rest is drawn again, or the user would have to choose the file again. */
   private readonly chosen: HTMLInputElement;
   private readonly passphrase: HTMLInputElement;
@@ -275,13 +283,20 @@ class Drawn {
     if (back && this.view !== "home") {
       event.preventDefault();
       event.stopPropagation();
-      return this.view === "sure" ? this.go(this.question!.back) : this.go(this.view === "scan" ? "connect" : "home");
+      if (this.view === "sure") return this.go(this.question!.back);
+      return this.go(this.view === "scan" ? "connect" : this.view === "point" ? "points" : "home");
     }
     if (!this.remote) return;
     const digit = /^[0-9]$/.exec(event.key)?.[0] ?? digitOf(event.keyCode);
     if (digit !== undefined && this.view === "connect" && this.step.is === "code") {
       event.preventDefault();
       return this.type(digit);
+    }
+    const on = this.focused();
+    if (event.key === "Enter" && on instanceof HTMLInputElement && on.type === "checkbox") {
+      // Browsers only do this for the space bar, which a remote control does not have.
+      event.preventDefault();
+      return on.click();
     }
     const direction = { 37: [-1, 0], 38: [0, -1], 39: [1, 0], 40: [0, 1] }[event.keyCode];
     if (!direction) return;
@@ -347,6 +362,8 @@ class Drawn {
       connect: () => this.connecting(title),
       scan: () => this.scan(title),
       recent: () => this.recent(title),
+      points: () => this.points(title),
+      point: () => this.difference(title),
       recovery: () => this.recovery(title),
       file: () => this.file(title),
       sure: () => this.surely(title),
@@ -415,6 +432,7 @@ class Drawn {
       this.el("div", {},
         !isOut && status.isAdmin && this.button("recovery", t.recovery, () => this.go("recovery")),
         this.button("recent", t.recent, () => this.go("recent")),
+        this.button("points", t.earlier, () => this.go("points")),
         !this.remote && this.button("file", t.file, () => this.go("file")),
         isConnected && this.button("disconnect", t.disconnect, () =>
           this.sure({ text: t.disconnectSure, yes: t.disconnect, run: () => sync.disconnect() })),
@@ -481,7 +499,7 @@ class Drawn {
             this.button("no", t.no, () => flow.decline()),
           ),
           takes && this.button("replace", t.replace, () =>
-            this.sure({ text: t.replaceSure(step.count), yes: t.replaceYes, run: async () => void flow.confirm(false) })),
+            this.sure({ text: t.replaceSure(step.count, this.sync.isRestorable), yes: t.replaceYes, run: async () => void flow.confirm(false) })),
         ];
       }
       case "waiting":
@@ -656,6 +674,82 @@ class Drawn {
         return this.el("li", {}, this.el("span", {}, text, this.el("br"), this.el("span", { className: "dim", textContent: when })), undo);
       })),
       this.back(),
+    ];
+  }
+
+  private when({ atMs, why }: RestorePoint): string {
+    const before = this.texts.before[why];
+    return `${new Date(atMs).toLocaleString(this.language)}${before && `, ${before}`}`;
+  }
+
+  private points(title: HTMLElement): Child[] {
+    const { texts: t, sync } = this;
+    title.textContent = t.earlier;
+    const points = sync.points();
+    return [
+      this.p(points.length > 0 ? t.earlierHelp : t.earlierNone),
+      points.length > 0 && this.el("ul", {}, ...points.map((point) => {
+        const when = this.when(point);
+        const look = this.button(`point ${point.id}`, t.look, () => {
+          this.point = point;
+          this.left.clear();
+          this.shown = MANY;
+          this.go("point");
+        });
+        look.setAttribute("aria-label", `${t.look}: ${when}`);
+        return this.el("li", {}, this.el("span", {}, when), look);
+      })),
+      this.back(),
+    ];
+  }
+
+  private difference(title: HTMLElement): Child[] {
+    const { texts: t, sync, point, left } = this;
+    title.textContent = point ? this.when(point) : t.earlier;
+    let all: Difference[] = [];
+    try {
+      if (point) all = sync.differences(point.id);
+    } catch {
+      // It made room for newer ones meanwhile.
+    }
+    if (!point || all.length === 0) return [this.p(t.noDifference), this.back("points")];
+    const wanted = all.filter((d) => !left.has(keyOf(d)));
+    const row = (d: Difference) => {
+      const key = keyOf(d);
+      const check = this.el("input", { type: "checkbox", checked: !left.has(key) });
+      check.dataset.name = `want ${key}`;
+      check.addEventListener("change", () => {
+        if (check.checked) left.delete(key);
+        else left.add(key);
+        this.draw();
+      });
+      const what = !d.now ? t.comesBack : !d.then ? t.goesAway : t.changesBack;
+      const name = this.describe(d.collection, d.id, d.then ?? d.now ?? {});
+      return this.el("li", {}, this.el("label", { className: "check" }, check, `${name}: ${what}`));
+    };
+    const restore = () =>
+      this.during(t.opening, async () => {
+        const count = await sync.restore(point.id, wanted);
+        this.notice = t.restoredItems(count);
+        this.go("home");
+        this.say(this.notice);
+      });
+    return [
+      this.p(t.restoreHelp),
+      this.el("div", {},
+        wanted.length > 0 && this.button("restore", t.restoreItems(wanted.length), restore, "main"),
+        this.button("select", wanted.length > 0 ? t.selectNone : t.selectAll, () => {
+          left.clear();
+          if (wanted.length > 0) for (const d of all) left.add(keyOf(d));
+          this.draw();
+        }),
+        this.back("points"),
+      ),
+      this.el("ul", {}, ...all.slice(0, this.shown).map(row)),
+      all.length > this.shown && this.button("more", t.showMore, () => {
+        this.shown += MANY;
+        this.draw();
+      }),
     ];
   }
 

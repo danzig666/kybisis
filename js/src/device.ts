@@ -14,12 +14,15 @@
 //   synced       when this device last had everything
 //   usage        what the service said last about the vault's size, and when
 //   h...         an entry of the local history
+//   t..., q...   restore points and what they keep, see points.ts
 
 import { compareBytes, toHex, type Bytes } from "./bytes.ts";
 import { decode, encode, type Value } from "./cbor.ts";
 import { decodeIdentity, encodeIdentity, NOBODY, type Identity, type Members, type Place } from "./place.ts";
 import { decodeEntry, encodeEntry, remember, type HistoryEntry } from "./history.ts";
-import { fromValue, Replica, toValue, View, type Change, type Pending, type Phase } from "./replica.ts";
+import { keep, POINT_BYTES, pointChanges, pointsIn, samePast, type Point, type Why } from "./points.ts";
+import { merge, valuesOf, type RecordState } from "./record.ts";
+import { fromValue, keyOf, Replica, toValue, View, type Change, type Pending, type Phase } from "./replica.ts";
 import { SyncError } from "./service.ts";
 import type { Changes } from "./store.ts";
 import { Client, type StoredDownload } from "./sync.ts";
@@ -48,12 +51,17 @@ export class Device {
   readonly digests = new Map<number, Bytes>();
   /** Oldest first. */
   history: readonly HistoryEntry[] = [];
+  /** Oldest first. */
+  points: readonly Point[] = [];
+  /** This step begins a restore point for this reason, if there is anything to restore. */
+  marked: Why | undefined;
 
   // What the store has.
   private told = new Set<string>();
   private readonly small = new Map<string, Bytes>();
   private confirmed: View | undefined;
-  private keys = new Set<string>();
+  private keys = new Map<string, Change>();
+  private pointed: readonly Point[] = [];
   private outbox = new Map<string, { at: number; pending: Pending }>();
   private pages: readonly (readonly Change[] | undefined)[] = [];
 
@@ -147,8 +155,9 @@ export class Device {
     }
     device.history = Device.historyIn(entries);
     device.told = new Set(device.history.map((e) => toHex(e.id)));
+    device.points = device.pointed = pointsIn(entries);
     device.confirmed = view;
-    device.keys = new Set(view.records.keys());
+    device.keys = new Map(view.records);
     device.outbox = new Map(outbox.map((o) => [toHex(o.pending.opId), o]));
     device.pages = client.download?.pages?.slice() ?? [];
     return device;
@@ -201,6 +210,7 @@ export class Device {
 
   /** Connects to a vault. What is here becomes part of it, unless `fresh` starts a new local copy. */
   connect(identity: Identity, place: Place, fresh?: Bytes): void {
+    this.marked = "connect";
     if (fresh) {
       this.client = new Client(new Replica(fresh), place.vault);
       this.history = [];
@@ -222,10 +232,13 @@ export class Device {
 
   /**
    * What is different from the store. This device takes it as stored from then on, so it has to be
-   * loaded again if storing fails.
+   * loaded again if storing fails. Without a time, no restore point can begin.
    */
-  takeChanges(): Changes {
+  takeChanges(nowMs?: number, room = POINT_BYTES): Changes {
     const changes = new Map<string, Bytes | undefined>();
+    this.keepPast(nowMs, room);
+    pointChanges(this.pointed, this.points, changes);
+    this.pointed = this.points;
     this.records(changes);
     this.edits(changes);
     const history = new Map(this.history.map((e) => [toHex(e.id), e]));
@@ -251,18 +264,50 @@ export class Device {
     return changes;
   }
 
+  /** Before the rest, while it is known what was stored. */
+  private keepPast(nowMs: number | undefined, room: number) {
+    const { confirmed, outbox } = this.client.replica.state;
+    const places = new Map<string, Change>();
+    const add = (change: Change) => void places.set(keyOf(change), change);
+    if (confirmed !== this.confirmed) {
+      this.keys.forEach(add);
+      confirmed.records.forEach(add);
+    } else {
+      for (const key of confirmed.touched) places.set(key, confirmed.records.get(key)!);
+    }
+    const stored = [...this.outbox.values()].map((o) => o.pending);
+    const [was, will] = [new Set(stored), new Set(outbox)];
+    for (const pending of stored) if (!will.has(pending)) add(pending.change);
+    for (const pending of outbox) if (!was.has(pending)) add(pending.change);
+
+    const [then, now] = [byRecord(stored), byRecord(outbox)];
+    const visible = (known: Change | undefined, edits: readonly RecordState[] = []) => {
+      const states = known ? [known.state, ...edits] : edits;
+      return states.length > 0 ? valuesOf(states.reduce(merge)) : undefined;
+    };
+    const before = [];
+    for (const [key, { collection, id }] of places) {
+      const values = visible(this.keys.get(key), then.get(key));
+      if (samePast(values, visible(confirmed.records.get(key), now.get(key)))) continue;
+      before.push({ collection, id, values });
+    }
+    const hadContent = stored.length > 0 || [...this.keys.values()].some((c) => c.state.fields !== undefined);
+    this.points = keep(this.points, before, { hadContent, marked: this.marked, nowMs, room });
+    this.marked = undefined;
+  }
+
   private records(changes: Map<string, Bytes | undefined>) {
     const { confirmed } = this.client.replica.state;
     if (confirmed !== this.confirmed) {
-      for (const key of this.keys) if (!confirmed.records.has(key)) changes.set(`r${key}`, undefined);
-      this.keys = new Set(confirmed.records.keys());
+      for (const key of this.keys.keys()) if (!confirmed.records.has(key)) changes.set(`r${key}`, undefined);
+      this.keys = new Map(confirmed.records);
       this.confirmed = confirmed;
     }
     for (const key of confirmed.touched) {
       const record = confirmed.records.get(key);
       if (!record) continue;
       changes.set(`r${key}`, encode(toValue(record)));
-      this.keys.add(key);
+      this.keys.set(key, record);
     }
     confirmed.touched.clear();
   }
@@ -306,6 +351,17 @@ export class Device {
     if (!copy) return undefined;
     return encode([copy.snapshot, copy.through ?? null, copy.pages ? copy.pages.length : null]);
   }
+}
+
+function byRecord(edits: readonly Pending[]): Map<string, RecordState[]> {
+  const all = new Map<string, RecordState[]>();
+  for (const { change } of edits) {
+    const key = keyOf(change);
+    const states = all.get(key);
+    if (states) states.push(change.state);
+    else all.set(key, [change.state]);
+  }
+  return all;
 }
 
 function parts(value: Value, length: number): Value[] {

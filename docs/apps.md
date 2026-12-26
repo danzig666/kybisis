@@ -58,6 +58,29 @@ A server lets in only the web pages it knows. Whoever runs it lists the app's ad
 - **One edit** can have up to 64 KiB, however many fields it changes. `put` fails with an `EditError` above that.
   How much a vault holds is up to the server.
 
+## Earlier times
+
+The library keeps what records were before they changed, whichever device changed them. It makes a restore
+point before the first change of an hour, and before connecting, importing and restoring. An app needs to do
+nothing for that. The panel has it under "Earlier versions".
+
+```js
+const [newest] = sync.points();                 // { id, atMs, why }, newest first
+const different = sync.differences(newest.id);  // [{ collection, id, then, now }]
+await sync.restore(newest.id, different.filter((d) => d.collection === "favorites"));
+```
+
+- Without a second argument, `restore` takes everything back, and that also deletes what was added since.
+  Show what would change, and let the user choose.
+- A restore is a new edit. It reaches the other devices, and it makes a restore point first, so it can be
+  taken back.
+- Restore points stay on the device that made them. They are not synced or exported, and a new device has
+  none. Clearing the site's data deletes them.
+- All points of the last day are kept, then one for each day, up to 60 points and about 1 MiB. With
+  `UserscriptStore` it is 128 KiB, because every change writes everything again. The oldest go first.
+- They hold what was deleted, secrets too, until they make room for newer ones. `sync.forgetPoints()`
+  deletes all of them at once.
+
 ## The panel
 
 `panel(sync, { language, remote, describe })` returns an element. It speaks English and Hungarian, works

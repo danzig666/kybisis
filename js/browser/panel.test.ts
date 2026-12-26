@@ -94,6 +94,22 @@ test("two browsers connect with digits and stay in sync", async () => {
   await on(computer).getByText("Ran: deleted").waitFor();
   await button(computer, "Back").click();
 
+  // What someone chose of an earlier time, on both.
+  await button(computer, "Earlier versions").click();
+  await picture(computer, "earlier");
+  await button(computer, /^Show: .*before connecting$/).click();
+  await on(computer).getByText("Ran: comes back").waitFor();
+  await on(computer).getByText("Mirror: is deleted, because it was added later").waitFor();
+  for (const name of ["Heat", "Alien", "Mirror"]) await computer.getByLabel(new RegExp(`^${name}: `)).uncheck();
+  await picture(computer, "restore");
+  await button(computer, "Restore 1 item").click();
+  await on(computer).getByText("1 item restored.").waitFor();
+  await list(phone, "Ran,Heat,Alien,Mirror");
+  await button(computer, "Earlier versions").click();
+  await button(computer, /^Show: .*before a restore$/).click();
+  await button(computer, "Restore 1 item").click();
+  await list(phone, "Heat,Alien,Mirror");
+
   await button(computer, "Recovery code").click();
   await button(computer, "Make a recovery code").click();
   await on(computer).getByText(/^(\w{4}-){7}\w{4}$/).waitFor();
@@ -160,6 +176,40 @@ test("a remote control is enough", async () => {
   await tv.keyboard.press("Enter");
   await on(tv).getByText("Everything is synced.").waitFor();
   await picture(tv, "home-tv");
+
+  // An earlier time, too. The list is drawn again with each choice, and the focus has to stay.
+  await put(phone, "2", "Solaris");
+  await list(tv, "Stalker,Solaris");
+  /** Goes one way until that ends, then the next. */
+  const press = async (keys: string[], name: RegExp) => {
+    for (const key of keys) {
+      for (let before: string | undefined; before !== (await focused()); ) {
+        before = await focused();
+        if (name.test(before ?? "")) return tv.keyboard.press("Enter");
+        await tv.keyboard.press(key);
+      }
+    }
+    assert.fail(`${name} is out of reach, at ${await focused()}`);
+  };
+  await press(["ArrowDown", "ArrowRight"], /^points$/);
+  await on(tv).getByText("Choose a time").waitFor();
+  await press(["ArrowUp", "ArrowDown"], /^point /);
+  await on(tv).getByText("Solaris: is deleted").waitFor();
+  await tv.keyboard.press("Escape");
+  await on(tv).getByText("Choose a time").waitFor();
+  await press(["ArrowUp", "ArrowDown"], /^point /);
+  await on(tv).getByText("Solaris: is deleted").waitFor();
+  await press(["ArrowDown"], /^want .*2$/);
+  await button(tv, "Restore 1 item").waitFor({ state: "detached" });
+  assert.match((await focused())!, /^want .*2$/);
+  await tv.keyboard.press("Enter");
+  await button(tv, "Restore 1 item").waitFor();
+  assert.match((await focused())!, /^want .*2$/);
+  await picture(tv, "restore-tv");
+  await press(["ArrowUp", "ArrowLeft"], /^restore$/);
+  await list(phone, "Stalker");
+  await put(phone, "2", "Solaris");
+  await list(tv, "Stalker,Solaris");
   assert.equal(await tv.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   assert.deepEqual(site.errors, []);
 });

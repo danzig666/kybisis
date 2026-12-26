@@ -75,6 +75,8 @@ const first = (documents: readonly Document[]) =>
   documents.reduce<Document | undefined>((best, d) => (best && !leads(d, best) ? best : d), undefined);
 
 export class UserscriptStore implements Store {
+  /** Every change writes everything again. */
+  readonly pointBytes = 128 * 1024;
   private readonly manager: Manager;
   private readonly host: Pick<Host, "random" | "now">;
   private readonly prefix: string;
@@ -144,7 +146,7 @@ export class UserscriptStore implements Store {
         replica.absorb(records.map((change) => ({ opId: NONE, change, phase: "sent" as const })), id);
       }
       replica.joinDrafts();
-      this.apply(device.takeChanges());
+      this.apply(device.takeChanges(this.host.now(), this.pointBytes));
       // What others have written is safe where it is, until their documents are deleted. And whoever
       // only looks does not have to write anything.
       const gone = [...this.others].filter(([, d]) => Math.abs(this.host.now() - d.seen) > GONE_MS);

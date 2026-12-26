@@ -187,12 +187,13 @@ impl Session {
         if overwrite {
             keys.extend(import.different.iter().chain(&import.deleted_here));
         }
+        let marked = (!keys.is_empty()).then_some(Why::Import);
         let replica = &mut self.data.client.replica;
         let edited = keys.into_iter().try_for_each(|key| {
             let there = archive.records[key].values().unwrap_or_default();
             become_like(replica, key, Some(there), &mut || OpId(random()), time)
         });
-        self.data.local.mark(Some(Why::Import));
+        self.data.local.mark(marked);
         let saved = edited
             .map_err(Error::from)
             .and_then(|()| self.save(Touched::Keys(BTreeSet::new())));
