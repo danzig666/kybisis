@@ -1,0 +1,215 @@
+// The steps of connecting, as a user interface goes through them.
+
+import assert from "node:assert/strict";
+import { after, beforeEach, test } from "node:test";
+
+import { Connecting, type Step } from "../src/connecting.ts";
+import { Kybisis, type Options } from "../src/kybisis.ts";
+import { newRecovery } from "../src/members.ts";
+import type { Host } from "../src/service.ts";
+import { webHost } from "../src/web.ts";
+import { Server, storage } from "./server.ts";
+
+// The relay limits how many codes one address may use, so every test has its own.
+const servers: Server[] = [];
+let server: Server;
+const opened: Kybisis[] = [];
+const screens: Screen[] = [];
+beforeEach(async () => void servers.push((server = await Server.start())));
+after(async () => {
+  for (const screen of screens) screen.flow.close();
+  await Promise.all(opened.map((s) => s.close()));
+  await Promise.all(servers.map((s) => s.stop()));
+});
+
+class Screen {
+  readonly sync: Kybisis;
+  readonly flow: Connecting;
+  readonly steps: Step[] = [];
+
+  constructor(sync: Kybisis) {
+    this.sync = sync;
+    this.flow = new Connecting(sync, (step) => this.steps.push(step));
+    screens.push(this);
+  }
+
+  /** Waits for a step of this kind, or for the first of them that also fits `accept`. */
+  async step<K extends Step["is"]>(is: K, accept: (step: Extract<Step, { is: K }>) => boolean = () => true) {
+    const start = performance.now();
+    for (;;) {
+      const { step } = this.flow;
+      if (step.is === is && accept(step as Extract<Step, { is: K }>)) return step as Extract<Step, { is: K }>;
+      if (performance.now() - start > 5000) assert.fail(`no ${is}; the steps were ${JSON.stringify(this.steps.map((s) => s.is === "code" ? [s.is, s.trouble] : s))}`);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  }
+
+  code = async (accept?: (step: Extract<Step, { is: "code" }>) => boolean) => (await this.step("code", (s) => !!s.code && (!accept || accept(s)))).code!;
+}
+
+async function open(deviceName: string, options: Partial<Options> = {}): Promise<Screen> {
+  const sync = await Kybisis.open({ app: "test", relay: server.origin, deviceName, store: storage()(), ...options });
+  opened.push(sync);
+  return new Screen(sync);
+}
+
+const put = (screen: Screen, ...ids: string[]) =>
+  screen.sync.batch((b) => ids.forEach((id) => b.put("films", id, { title: id })));
+const ids = (screen: Screen) => screen.sync.collection("films").list().map((f) => f.id).join();
+
+/** The first device of a vault, with its code on the screen. */
+async function first(name: string): Promise<Screen> {
+  const screen = await open(name);
+  screen.flow.start();
+  void screen.flow.enter(await server.link());
+  await screen.step("code", (s) => s.isCreated && !!s.code);
+  return screen;
+}
+
+async function agree(a: Screen, b: Screen, merge = true) {
+  const [x, y] = [await a.step("confirm"), await b.step("confirm")];
+  assert.equal(x.value, y.value);
+  await Promise.all([a.flow.confirm(merge), b.flow.confirm(merge)]);
+  return [await a.step("done"), await b.step("done")];
+}
+
+test("a phone types the digits from a television, and both have everything", async () => {
+  const phone = await first("Phone");
+  await put(phone, "1", "2");
+  const tv = await open("Television");
+  await put(tv, "2", "3");
+  tv.flow.start();
+  const { digits, matrix } = await tv.code();
+  assert.ok(matrix.length > 25 && matrix.every((row) => row.length === matrix.length));
+  void phone.flow.enter(digits!);
+  const confirm = await phone.step("confirm");
+  assert.deepEqual([confirm.other, confirm.direction, confirm.asAdmin, confirm.count], ["Television", "give", false, 2]);
+  assert.equal((await tv.step("confirm")).direction, "take");
+  const done = await agree(phone, tv);
+  assert.equal(done[1]!.count, 3);
+  assert.equal(done[1]!.state, "current");
+  assert.equal(ids(tv), "1,2,3");
+  assert.deepEqual(phone.sync.devices().map((d) => [d.name, d.isAdmin]), [["Phone", true], ["Television", false]]);
+
+  // It may not let others in.
+  tv.flow.start();
+  assert.equal((await tv.step("failed")).trouble, "not admin");
+  const third = await open("Third");
+  third.flow.start();
+  // Two that are in one vault.
+  phone.flow.start();
+  const link = (await phone.code()).link;
+  void tv.flow.enter(link);
+  assert.equal((await tv.step("failed", (s) => s.trouble === "same vault")).is, "failed");
+});
+
+test("the new device can bring its content or leave it", async () => {
+  const a = await first("a");
+  await put(a, "1");
+  const b = await open("b");
+  await put(b, "mine");
+  void b.flow.enter((await a.code()).link);
+  await agree(a, b, false);
+  assert.equal(ids(b), "1");
+  // An administrator can let in others.
+  a.flow.start(true);
+  const c = await open("c");
+  void c.flow.enter((await a.code()).link);
+  assert.equal((await c.step("confirm")).asAdmin, true);
+  await agree(a, c);
+  assert.equal(c.sync.status.isAdmin, true);
+});
+
+test("what goes wrong is told, and the user can go on", async () => {
+  const a = await first("a");
+  const b = await open("b");
+  b.flow.start();
+  await b.code();
+  void b.flow.enter("nonsense");
+  await b.step("code", (s) => s.trouble === "not a code" && !!s.code);
+  void b.flow.enter(`${server.origin}/c#setup=AAAAAAAAAAAAAAAAAAAAAA`);
+  await b.step("code", (s) => s.trouble === "setup refused" && !!s.code);
+  assert.equal(b.sync.status.state, "local");
+
+  // Wrong digits: the code on the other screen changes too.
+  const { digits } = await a.code();
+  const wrong = digits!.slice(0, -1) + ((Number(digits!.slice(-1)) + 1) % 10);
+  void b.flow.enter(wrong);
+  await b.step("code", (s) => s.trouble === "wrong digits");
+  const next = await a.code((s) => s.trouble === "wrong digits");
+  assert.notEqual(next.digits, digits);
+
+  // One of them does not want it.
+  void b.flow.enter(next.link);
+  await Promise.all([a.step("confirm"), b.step("confirm")]);
+  const agreed = b.flow.confirm();
+  await b.step("waiting");
+  a.flow.decline();
+  await agreed;
+  await b.step("code", (s) => s.trouble === "declined" && !!s.code);
+  assert.equal(b.sync.status.state, "local");
+  assert.equal(a.sync.devices().length, 1);
+
+  // A user who closes the screen is not waited for.
+  void b.flow.enter((await a.code((s) => !s.trouble)).link);
+  await Promise.all([a.step("confirm"), b.step("confirm")]);
+  const waiting = a.flow.confirm();
+  b.flow.close();
+  await waiting;
+  await a.step("code", (s) => s.trouble === "declined");
+
+  // Neither of two is connected.
+  const c = await open("c");
+  b.flow.start();
+  void c.flow.enter((await b.code()).link);
+  await c.step("failed", (s) => s.trouble === "no vault");
+  await b.step("failed", (s) => s.trouble === "no vault");
+
+  const other = await open("other", { app: "another" });
+  void other.flow.enter((await a.code()).link);
+  await other.step("failed", (s) => s.trouble === "other app");
+});
+
+test("a code that expires is replaced by itself", async () => {
+  let shift = 0;
+  const { random } = webHost;
+  // The relay would answer a waiting request only after 20 seconds.
+  const request: Host["request"] = async (r) => {
+    if (/wait=/.test(r.url)) await new Promise((resolve) => setTimeout(resolve, 50));
+    return webHost.request({ ...r, url: r.url.replace(/wait=\d+/, "wait=0") });
+  };
+  const screen = await open("a", { host: { request, random, now: () => Date.now() + shift } });
+  screen.flow.start();
+  const { link, untilMs } = await screen.code();
+  assert.ok(untilMs - Date.now() > 60_000);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await screen.code()).link, link);
+  shift = untilMs - Date.now() + 1;
+  const next = await screen.step("code", (s) => s.isRenewed && s.code!.link !== link);
+  assert.equal(next.trouble, undefined);
+  assert.ok(screen.steps.every((s) => s.is !== "failed"));
+});
+
+test("a sheet connects a device after all others are gone", async () => {
+  const a = await first("a");
+  await put(a, "1", "2");
+  await a.sync.sync();
+  const sheet = await newRecovery(a.sync.session);
+  const [b, c] = [await open("b"), await open("c")];
+  await b.flow.enter(sheet.link);
+  assert.equal((await b.step("done")).count, 2);
+  await c.flow.enter(sheet.code.toLowerCase());
+  assert.equal((await c.step("done")).count, 2);
+  assert.ok(c.sync.status.isAdmin);
+});
+
+test("without a relay, links still work", async () => {
+  const a = await first("a");
+  const b = await open("b", { relay: undefined as unknown as string });
+  b.flow.start();
+  assert.equal((await b.step("code")).code, undefined);
+  void b.flow.enter("123-456-789");
+  await b.step("code", (s) => s.trouble === "no relay");
+  void b.flow.enter((await a.code()).link);
+  await agree(a, b);
+});

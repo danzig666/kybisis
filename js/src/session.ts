@@ -141,7 +141,7 @@ export class Session {
       this.requireFree();
       const [origin, code] = link.trim().split("/c#setup=");
       const authorization = fromText(code ?? "", 16);
-      if (!origin || !authorization) throw invalid("this is not a setup link");
+      if (!origin || !authorization) throw invalid("this is not a setup link", "not a code");
       const info = await new Service(origin, this.host).info();
       if (info.create === "closed") throw refusal("not_allowed");
       const { random } = this;

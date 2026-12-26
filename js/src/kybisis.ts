@@ -337,6 +337,14 @@ export class Kybisis {
     return (this.shown.get(collection) ?? NONE) as unknown as { all: Item<T>[]; byId: Map<string, Item<T>> };
   }
 
+  /** How many records there are, in all collections. */
+  get count(): number {
+    this.shown ??= this.build();
+    let count = 0;
+    for (const { all } of this.shown.values()) count += all.length;
+    return count;
+  }
+
   /** How many records come before `id` or are `id`. @internal */
   position(collection: string, id: string): number {
     const { all, byId } = this.items(collection);
@@ -494,6 +502,8 @@ export class Kybisis {
   }
 
   private heard(result: Outcome | Error | "busy") {
+    // As far as anyone knows, it still has everything.
+    if (result === "busy" && this.result === "current") return;
     this.result = result;
     if (result === "current") this.syncedMs = this.session.host.now();
     this.tell();
@@ -508,16 +518,17 @@ export class Kybisis {
       } catch (error) {
         this.heard(error as Error);
       }
-      this.background.nudge();
     }
-    return this.status;
+    const { status } = this;
+    this.background.nudge();
+    return status;
   }
 
   /** The connection has changed. */
-  async connected(): Promise<void> {
+  async connected(): Promise<Status> {
     this.result = undefined;
     this.syncedMs = undefined;
-    await this.sync();
+    return this.sync();
   }
 
   devices(): DeviceInfo[] {

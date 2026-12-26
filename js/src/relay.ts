@@ -8,7 +8,6 @@ import {
   joinId,
   parseDigits,
   reader,
-
   type Introduction,
   type Meeting,
   type Message,
@@ -28,7 +27,7 @@ const PAUSE_MS = 500;
 /** Longer than the relay takes to allow an address one more attempt. */
 const LONG_PAUSE_MS = 5000;
 
-const expired = () => invalid("the code has expired, or the other device stopped; show a new one");
+const expired = () => invalid("the code has expired, or the other device stopped; show a new one", "expired");
 const unexpected = () => invalid("the other device answered in an unknown way");
 
 function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
@@ -98,7 +97,7 @@ class Talk {
       );
     } catch (error) {
       if (isRefusal(error, "not_found")) throw expired();
-      if (isRefusal(error, "conflict")) throw invalid("another device has used this code; show a new one");
+      if (isRefusal(error, "conflict")) throw invalid("another device has used this code; show a new one", "used");
       throw error;
     }
     const { session, expiresS, locator } = checked("invalid", () => decodeExchange(answer));
@@ -222,7 +221,7 @@ export function read(host: Host, code: string, relay: string | undefined, own: I
 async function readLink(host: Host, link: string, own: Introduction, signal?: AbortSignal): Promise<Met> {
   const [relay, text] = link.split(CONNECT);
   const code = fromText(text ?? "", 64);
-  if (!relay || !code) throw invalid("this is not a link to connect a device");
+  if (!relay || !code) throw invalid("this is not a link to connect a device", "not a code");
   const started = checked("invalid", () => reader(code, host.random(32), host.random(32), own));
   const { talk } = await Talk.enter(host, relay, "reader", joinId(code), signal);
   return talk.during(() => greet(talk, started));
@@ -230,8 +229,8 @@ async function readLink(host: Host, link: string, own: Introduction, signal?: Ab
 
 async function readDigits(host: Host, code: string, relay: string | undefined, own: Introduction, signal?: AbortSignal) {
   const digits = parseDigits(code);
-  if (!digits) throw invalid("these are not digits to connect a device");
-  if (!relay) throw invalid("without a relay, digits do not lead anywhere; use the link");
+  if (!digits) throw invalid("these are not digits to connect a device", "not a code");
+  if (!relay) throw invalid("without a relay, digits do not lead anywhere; use the link", "no relay");
   const started = digitReader(digits.locator + digits.secret, host.random(48), host.random(32), own);
   const { talk } = await Talk.enter(host, relay, "reader", digits.locator, signal);
   return talk.during(async () => {
@@ -244,7 +243,7 @@ async function readDigits(host: Host, code: string, relay: string | undefined, o
     } catch (error) {
       // The display ends the exchange if the proof is wrong.
       if (error instanceof SyncError && error.problem === "invalid") {
-        throw invalid("the digits were not the same; show new ones");
+        throw invalid("the digits were not the same; show new ones", "wrong digits");
       }
       throw error;
     }
