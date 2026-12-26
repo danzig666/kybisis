@@ -14,7 +14,8 @@ independent review yet.
 | HPKE | `hpke` 0.15 | Own code from the parts above |
 | SPAKE2 | Own code over `p256` 0.14 | Own code over `@noble/curves` |
 | Clearing secrets from memory | `zeroize` 1 | Not possible in JavaScript |
-| Tests and tools only | `serde_json`, `getrandom` | `typescript`, `esbuild`, `age-encryption` 0.3 |
+| Exported files, only in apps that offer them | `age` 0.13 | `age-encryption` 0.3 |
+| Tests and tools only | `serde_json`, `getrandom` | `typescript`, `esbuild` |
 
 CBOR is written here because the protocol compares encoded bytes, and so has to reject every form
 but one. General libraries accept more. Both codecs are small and checked against the same fixtures.

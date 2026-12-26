@@ -3,7 +3,7 @@
 
 import { compareBytes, concat, type Bytes } from "./bytes.ts";
 import { openGrant, openTransition, type Access, type Device as Member, type Transition } from "./control.ts";
-import type { Granted } from "./connect.ts";
+import type { Granted, Introduction } from "./connect.ts";
 import { Device } from "./device.ts";
 import { pagesRoot } from "./envelope.ts";
 import { fromText, toText } from "./http.ts";
@@ -190,6 +190,15 @@ export class Session {
   /** Forgets the vault and its keys, and keeps the content. The vault still lists this device. */
   leave(): Promise<void> {
     return this.exclusive(() => this.keeper.update((device) => device.disconnect()));
+  }
+
+  /** What this device tells another one that wants to connect. `asAdmin` is the role it offers. */
+  introduce(asAdmin: boolean): Introduction {
+    const { place, identity, members } = this.device;
+    const deliveryPub = deviceKey(identity);
+    const name = members.devices.find((d) => same(d.key, deliveryPub))?.name ?? "";
+    const { vault, generation, isAdmin } = place;
+    return { app: this.app, name, deliveryPub, vault: { vault, generation, gives: isAdmin ? asAdmin : null } };
   }
 
   /** Whether this device can connect: it has no vault, or was removed from the one it had. */

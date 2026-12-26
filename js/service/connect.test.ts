@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { exportContent, importContent, openExport, previewImport } from "../src/export.ts";
+import { newDevice, read, show, type Met } from "../src/relay.ts";
+import { Cancelled, SyncError, type Host } from "../src/service.ts";
+import { Session } from "../src/session.ts";
+import { MemoryStore } from "../src/store.ts";
+import { webHost } from "../src/web.ts";
+import { Flaky, Server, names, notes, put, text } from "./server.ts";
+
+let server: Server;
+before(async () => void (server = await Server.start()));
+after(() => server.stop());
+
+const local = (host: Host = webHost) => Session.open(host, new MemoryStore(), "test");
+
+/** Both sides agree, after their users compared the values. */
+async function agree(a: Session, giving: Met, b: Session, delivery: Uint8Array, taking: Met): Promise<boolean> {
+  assert.equal(giving.value, taking.value);
+  assert.match(giving.value, /^[0-9]{3} [0-9]{3}$/);
+  const [done] = await Promise.all([giving.give(a), taking.take(b, delivery, true)]);
+  return done;
+}
+
+for (const typed of [false, true]) {
+  for (const shows of ["the vault", "the new device"]) {
+    test(`${shows} shows the code, and ${typed ? "its digits are typed" : "its link is read"}`, async () => {
+      const [a, b] = [await server.create("a"), await local(new Flaky())];
+      await put(a, "1", "from a");
+      await put(b, "2", "from b");
+      await a.sync();
+      const { delivery, own } = newDevice(b, "b");
+      const [first, second] = shows === "the vault" ? [a.introduce(false), own] : [own, a.introduce(false)];
+      const shown = await show(webHost, server.origin, first);
+      assert.match(shown.digits!, /^[0-9]{3}-[0-9]{3}-[0-9]{2,4}$/);
+      const code = typed ? shown.digits!.replace(/-/g, " ") : shown.link;
+      const [left, right] = await Promise.all([shown.wait(), read(webHost, code, server.origin, second)]);
+      const [giving, taking] = shows === "the vault" ? [left, right] : [right, left];
+      assert.deepEqual(giving.plan, { give: false });
+      assert.deepEqual(taking.plan, { take: false });
+      assert.equal(giving.other.name, "b");
+      assert.equal(await agree(a, giving, b, delivery, taking), true);
+      assert.equal(await b.sync(), "current");
+      await a.sync();
+      assert.equal(notes(a), notes(b));
+      assert.deepEqual(names(b), ["a", "b"]);
+    });
+  }
+}
+
+/** Runs the Rust client and says yes to its question. */
+function rustConnects(name: string, ...args: string[]) {
+  const child = server.rustProcess(name, "connect", ...args);
+  let output = "";
+  let changed = () => {};
+  child.stdout!.on("data", (part) => {
+    output += part;
+    changed();
+  });
+  child.stderr!.on("data", (part) => (output += part));
+  const until = async (pattern: RegExp) => {
+    for (;;) {
+      const found = pattern.exec(output);
+      if (found) return found[1]!;
+      await new Promise<void>((resolve, reject) => {
+        changed = resolve;
+        child.once("exit", () => reject(new Error(output)));
+      });
+    }
+  };
+  const ended = new Promise<number | null>((resolve) => child.once("close", resolve));
+  return { until, ended, yes: () => child.stdin!.end("y\n") };
+}
+
+test("the Rust client joins with a link, and shows digits to a new device", async () => {
+  const a = await server.create("web");
+  await put(a, "1", "hello");
+  await a.sync();
+  const shown = await show(webHost, server.origin, a.introduce(true));
+  const rust = rustConnects("r", shown.link, "--app", "test", "--name", "rust");
+  const met = await shown.wait();
+  assert.equal(await rust.until(/the same number: ([0-9 ]+)/).then((v) => v.trim()), met.value);
+  rust.yes();
+  assert.equal(await met.give(a), true);
+  assert.equal(await rust.ended, 0);
+
+  const b = await local();
+  const { delivery, own } = newDevice(b, "b");
+  const other = rustConnects("r");
+  const digits = await other.until(/connect ([0-9-]{8,12}) --relay/);
+  const reading = await read(webHost, digits, server.origin, own);
+  assert.equal(await other.until(/the same number: ([0-9 ]+)/).then((v) => v.trim()), reading.value);
+  other.yes();
+  await reading.take(b, delivery, true);
+  assert.equal(await other.ended, 0);
+  assert.equal(await b.sync(), "current");
+  assert.equal(text(b, "1"), "hello");
+  assert.deepEqual(names(b), ["b", "rust", "web"]);
+});
+
+const refusal = (pattern: RegExp) => (e: unknown) =>
+  e instanceof SyncError && e.problem === "invalid" && pattern.test(e.message);
+
+test("nothing is shared unless both agree", async () => {
+  const [a, b] = [await server.create("a"), await local()];
+  const { delivery, own } = newDevice(b, "b");
+  const shown = await show(webHost, server.origin, a.introduce(false));
+  const [giving, taking] = await Promise.all([shown.wait(), read(webHost, shown.link, undefined, own)]);
+  await taking.decline();
+  await assert.rejects(giving.give(a), refusal(/declined/));
+  await assert.rejects(taking.take(b, delivery, true), refusal(/expired|stopped/));
+  assert.equal(b.isConnected, false);
+  assert.deepEqual(names(a), ["a"]);
+  await assert.rejects(read(webHost, shown.link, undefined, own), SyncError);
+});
+
+test("wrong digits end the invitation", async () => {
+  const [a, b] = [await server.create("a"), await local()];
+  const { own } = newDevice(b, "b");
+  const shown = await show(webHost, server.origin, a.introduce(false));
+  const digits = shown.digits!.replace(/-/g, "");
+  const wrong = digits.slice(0, -1) + String((Number(digits.slice(-1)) + 1) % 10);
+  const waiting = assert.rejects(shown.wait(), refusal(/not the same/));
+  await assert.rejects(read(webHost, wrong, server.origin, own), refusal(/not the same/));
+  await waiting;
+  await assert.rejects(read(webHost, digits, server.origin, own), refusal(/expired|used/));
+  await assert.rejects(read(webHost, digits, undefined, own), refusal(/relay/));
+  await assert.rejects(read(webHost, "12", server.origin, own), refusal(/not digits/));
+  await assert.rejects(read(webHost, `${server.origin}/c#connect=abc`, undefined, own), refusal(/not a link/));
+});
+
+test("closing the screen ends the wait at once", async () => {
+  const a = await server.create("a");
+  const closed = new AbortController();
+  const shown = await show(webHost, server.origin, a.introduce(false), closed.signal);
+  const waiting = assert.rejects(shown.wait(), Cancelled);
+  const begun = Date.now();
+  setTimeout(() => closed.abort(), 100);
+  await waiting;
+  assert.ok(Date.now() - begun < 2000);
+  const { own } = newDevice(await local(), "b");
+  await assert.rejects(read(webHost, shown.link, undefined, own), refusal(/expired/));
+});
+
+test("a connection that keeps failing does not stop it", async () => {
+  const host = new Flaky();
+  const [a, b] = [await server.create("a"), await local()];
+  host.lose = (n) => (n % 3 === 0 ? "before" : n % 4 === 0 ? "after" : undefined);
+  const { delivery, own } = newDevice(b, "b");
+  const shown = await show(host, server.origin, a.introduce(false));
+  const [giving, taking] = await Promise.all([shown.wait(), read(host, shown.digits!, server.origin, own)]);
+  assert.equal(await agree(a, giving, b, delivery, taking), true);
+  assert.equal(await b.sync(), "current");
+  assert.ok(host.lost > 5);
+});
+
+test("each implementation imports what the other exports", async () => {
+  const a = await server.create("a");
+  await put(a, "1", "one");
+  await put(a, "2", "two");
+  await put(a, "gone", "deleted later");
+  await a.edit((replica, _, id) => replica.delete("notes", "gone", id()));
+  const { file, passphrase } = await exportContent(a);
+  assert.match(passphrase, /^([0-9A-Z]{4}-){6}[0-9A-Z]{4}$/);
+  const path = join(server.dir, "from-web.age");
+  writeFileSync(path, file);
+
+  await server.rust("x", "create", await server.link(), "--app", "test", "--name", "x");
+  process.env.KYBISIS_PASSPHRASE = passphrase;
+  const child = server.rustProcess("x", "import", path);
+  let said = "";
+  child.stdout!.on("data", (d) => (said += d));
+  child.stderr!.on("data", (d) => (said += d));
+  child.stdin!.end(`${passphrase}\ny\n`);
+  assert.equal(await new Promise((r) => child.once("close", r)), 0, said);
+  assert.match(await server.rust("x", "list", "notes"), /one[^]*two/);
+
+  await server.rust("x", "put", "notes", "3", "text=three");
+  const back = join(server.dir, "from-rust.age");
+  const words = await server.rust("x", "export", back);
+  const secret = /([0-9A-Z]{4}-){6}[0-9A-Z]{4}/.exec(words)![0];
+  const b = await local();
+  await put(b, "1", "mine");
+  await put(b, "gone", "still here");
+  await assert.rejects(openExport(new Uint8Array(readFileSync(back)), "wrong"), refusal(/does not open/));
+  const archive = await openExport(new Uint8Array(readFileSync(back)), secret.toLowerCase().replace(/-/g, " "));
+  const plan = previewImport(b.device.client.replica, "test", archive);
+  assert.deepEqual([plan.added.length, plan.different.length, plan.same], [2, 1, 0]);
+  await importContent(b, archive, false);
+  assert.deepEqual([text(b, "1"), text(b, "2"), text(b, "3"), text(b, "gone")], ["mine", "two", "three", "still here"]);
+  await importContent(b, archive, true);
+  assert.equal(text(b, "1"), "one");
+  const again = await importContent(b, archive, true);
+  assert.deepEqual([again.added.length, again.different.length, again.same], [0, 0, 3]);
+  assert.throws(() => previewImport(b.device.client.replica, "other", archive), /the export is from/);
+});
