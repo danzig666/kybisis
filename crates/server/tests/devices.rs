@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Proxy, Server, field, free_port, text};
-use kybisis_client::{Error, Grant, Outcome, Session};
+use kybisis_client::{Error, Outcome, Session};
 use kybisis_core::cbor::Value;
 use kybisis_core::control::{Note, Transition};
 use kybisis_core::wire::to_text;
@@ -26,10 +26,6 @@ fn names(session: &mut Session) -> Vec<String> {
         .collect();
     names.sort();
     names
-}
-
-fn admin(server: &Server, name: &str, by: &mut Session) -> Session {
-    Session::join(&server.path(name), by.grant(name, true).unwrap()).unwrap()
 }
 
 /// From now on nobody can create a vault here.
@@ -101,7 +97,7 @@ fn a_device_that_was_away_follows_and_a_removed_one_does_not() {
     assert_eq!(e.sync().unwrap(), Outcome::Current);
     assert_eq!(read(&e, "4").unwrap(), "without c and d");
     assert!(b.remove(&e.device()).is_err());
-    assert!(b.grant("f", false).is_err());
+    assert!(b.admit("f", [9; 32], false).is_err());
     assert!(a.remove(&a.device()).is_err());
 }
 
@@ -109,7 +105,7 @@ fn a_device_that_was_away_follows_and_a_removed_one_does_not() {
 fn two_administrators_remove_at_the_same_time() {
     let server = Server::new();
     let mut a = server.create("a");
-    let mut b = admin(&server, "b", &mut a);
+    let mut b = server.add("b", &mut a, true);
     let mut c = server.join("c", &mut a);
     let mut d = server.join("d", &mut a);
     write(&mut c, "1", "from c");
@@ -371,7 +367,7 @@ fn r02_a_note_the_administrator_did_not_sign_changes_nothing() {
     a.sync().unwrap();
     b.sync().unwrap();
     // Everything a member has.
-    let member = a.grant("d", false).unwrap().encode().unwrap();
+    let member = a.admit("d", [9; 32], false).unwrap();
     a.remove(&c.device()).unwrap();
     server.kill();
     let db = rusqlite::Connection::open(server.path("data").join("cell-0.db")).unwrap();
@@ -427,6 +423,5 @@ fn r02_a_note_the_administrator_did_not_sign_changes_nothing() {
     server.start();
     assert_eq!(b.sync().unwrap(), Outcome::Current);
     assert_eq!(b.vault(), a.vault());
-    assert!(Grant::decode(&member).is_ok());
     assert_ne!(to_text(&b.vault().0), to_text(&before.0));
 }

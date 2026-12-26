@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,14 +14,15 @@ use hyper::body::{Body, Bytes};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use kybisis_core::control::{
-    MAX_NOTE, MAX_ROSTER, Note, Replace, StoredRoster, Successor, decode_notes,
+    MAX_NOTE, MAX_ROSTER, Note, Replace, StoredRoster, Successor, decode_notes, encode_notes,
 };
 use kybisis_core::ids::{SnapshotId, VaultId};
 use kybisis_core::pages::PageKind;
 use kybisis_core::sign::{Role, Target, content_digest, verify_request};
 use kybisis_core::sync::Cursor;
 use kybisis_core::wire::{
-    self, Append, Code, Commit, Create, Failure, Info, Upload, from_text, header as names, to_text,
+    self, Append, Code, Commit, Create, Exchange, Failure, Info, Join, Upload, from_text,
+    header as names, to_text,
 };
 use rusqlite::Connection;
 use tokio::sync::{Notify, Semaphore, watch};
@@ -28,6 +30,7 @@ use tokio::sync::{Notify, Semaphore, watch};
 use crate::auth::{Replays, check_time};
 use crate::backup;
 use crate::config::Creation;
+use crate::relay::{self, Relay, Side};
 use crate::store::{self, Identity, StoreError};
 use crate::writer::{Cell, Changed, Shared, Writer};
 
@@ -169,6 +172,9 @@ pub struct App {
     pub writer: Writer,
     pub waiters: Arc<Waiters>,
     pub replays: Replays,
+    pub relay: Relay,
+    /// A proxy tells where requests come from.
+    behind_proxy: bool,
     pub counters: Counters,
     pub started_ms: u64,
     pub stop: watch::Receiver<bool>,
@@ -185,6 +191,11 @@ enum Route {
     Info,
     Handoff,
     Transitions,
+    Connect,
+    Join,
+    Send([u8; 16], Side, u32),
+    Receive([u8; 16], Side, u32, u64),
+    End([u8; 16], Side),
     Vault(VaultId, Action),
 }
 
@@ -206,6 +217,7 @@ enum Action {
     SetRoster,
     Prepare,
     Replace,
+    History(u32),
 }
 
 impl Route {
@@ -216,6 +228,11 @@ impl Route {
             Route::Info => "/v1/info",
             Route::Handoff => "/c",
             Route::Transitions => "/v1/transitions",
+            Route::Connect => "connect",
+            Route::Join => "join",
+            Route::Send(..) => "relay send",
+            Route::Receive(..) => "relay receive",
+            Route::End(..) => "relay end",
             Route::Vault(_, action) => match action {
                 Action::Create => "create",
                 Action::Read { .. } => "read",
@@ -233,6 +250,7 @@ impl Route {
                 Action::SetRoster => "set roster",
                 Action::Prepare => "successor",
                 Action::Replace => "replace",
+                Action::History(_) => "history",
             },
         }
     }
@@ -262,6 +280,27 @@ fn route(method: &Method, path: &str, query: Option<&str>) -> Result<Route, Code
         ("GET", ["c"]) => return Ok(Route::Handoff),
         ("GET", ["v1", "info"]) => return Ok(Route::Info),
         ("POST", ["v1", "transitions"]) => return Ok(Route::Transitions),
+        ("POST", ["v1", "connect"]) => return Ok(Route::Connect),
+        ("POST", ["v1", "connect", "join"]) => return Ok(Route::Join),
+        (method, ["v1", "connect", session, side, rest @ ..]) => {
+            let session = from_text(session).ok_or(Code::NotFound)?;
+            let side = match *side {
+                "display" => Side::Display,
+                "reader" => Side::Reader,
+                _ => return Err(Code::NotFound),
+            };
+            return match (method, rest, query) {
+                ("POST", [n], None) => Ok(Route::Send(session, side, number(n)?)),
+                ("GET", [n], None) => Ok(Route::Receive(session, side, number(n)?, 0)),
+                ("GET", [n], Some(query)) => {
+                    let wait = query.strip_prefix("wait=").ok_or(Code::BadRequest)?;
+                    let wait = u64::from(number(wait)?).min(MAX_WAIT_S);
+                    Ok(Route::Receive(session, side, number(n)?, wait))
+                }
+                ("DELETE", [], None) => Ok(Route::End(session, side)),
+                _ => Err(Code::NotFound),
+            };
+        }
         (_, ["v1", "vaults", id, rest @ ..]) => (from_text(id).ok_or(Code::NotFound)?, rest),
         _ => return Err(Code::NotFound),
     };
@@ -298,6 +337,7 @@ fn route(method: &Method, path: &str, query: Option<&str>) -> Result<Route, Code
         ("PUT", ["roster"]) => Action::SetRoster,
         ("POST", ["successors"]) => Action::Prepare,
         ("POST", ["replace"]) => Action::Replace,
+        ("GET", ["history", n]) => Action::History(number(n)?),
         _ => return Err(Code::NotFound),
     };
     if query.is_some() {
@@ -378,6 +418,7 @@ impl App {
         writer: Writer,
         waiters: Arc<Waiters>,
         stop: watch::Receiver<bool>,
+        behind_proxy: bool,
     ) -> App {
         App {
             origin,
@@ -388,6 +429,8 @@ impl App {
             writer,
             waiters,
             replays: Replays::default(),
+            relay: Relay::default(),
+            behind_proxy,
             counters: Counters::default(),
             started_ms: now_ms(),
             stop,
@@ -429,6 +472,7 @@ impl App {
     pub async fn handle<B>(
         self: Arc<App>,
         request: Request<B>,
+        peer: IpAddr,
     ) -> Result<Response<Full<Bytes>>, Infallible>
     where
         B: Body<Data = Bytes> + Unpin,
@@ -448,7 +492,7 @@ impl App {
         let result = match route {
             _ if preflight => Ok(Answer::done()),
             Err(code) => Err(code.into()),
-            Ok(route) => self.answer(route, request).await,
+            Ok(route) => self.answer(route, request, peer).await,
         };
         let (status, answer) = match result {
             Ok(answer) => (StatusCode::OK, answer),
@@ -511,7 +555,10 @@ impl App {
         if let Some(policy) = answer.policy {
             headers.insert(HeaderName::from_static(names::POLICY), text(&policy));
         }
-        if status == StatusCode::SERVICE_UNAVAILABLE {
+        if matches!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS
+        ) {
             headers.insert(header::RETRY_AFTER, fixed("5"));
         }
         headers.insert(header::VARY, fixed("Origin"));
@@ -529,7 +576,7 @@ impl App {
             );
             headers.insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
-                fixed("content-digest, content-type, signature, signature-input"),
+                fixed("content-digest, content-type, kybisis-token, signature, signature-input"),
             );
             headers.insert(header::ACCESS_CONTROL_MAX_AGE, fixed("7200"));
         }
@@ -540,6 +587,7 @@ impl App {
         self: &Arc<App>,
         route: Route,
         request: Request<B>,
+        peer: IpAddr,
     ) -> Result<Answer, StoreError>
     where
         B: Body<Data = Bytes> + Unpin,
@@ -563,6 +611,7 @@ impl App {
             Route::Info => return self.info().await,
             Route::Transitions => return self.hand_over(request).await,
             Route::Vault(id, action) => (id, action),
+            _ => return self.pass_on(route, request, peer).await,
         };
         let limits = self.shared.get().limits;
         // Encoding adds identifiers and field names to what is limited.
@@ -668,6 +717,10 @@ impl App {
             Action::Roster => {
                 let roster = self.read(move |db| store::roster(db, id)).await?;
                 Answer::cbor(roster.encode())
+            }
+            Action::History(back) => {
+                let note = self.read(move |db| store::history(db, id, back)).await?;
+                Answer::cbor(encode_notes(note.as_slice()))
             }
             Action::SetRoster => {
                 let roster = StoredRoster::decode(&body).map_err(malformed)?;
@@ -834,6 +887,82 @@ impl App {
         Ok(body)
     }
 
+    /// The relay.
+    async fn pass_on<B>(
+        self: &Arc<App>,
+        route: Route,
+        request: Request<B>,
+        peer: IpAddr,
+    ) -> Result<Answer, StoreError>
+    where
+        B: Body<Data = Bytes> + Unpin,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        if !self.shared.get().relay {
+            return Err(Code::NotFound.into());
+        }
+        let (head, body) = request.into_parts();
+        let token = || {
+            let text = head.headers.get(names::TOKEN).and_then(|t| t.to_str().ok());
+            text.and_then(from_text).ok_or(Code::NotFound)
+        };
+        match route {
+            Route::Connect | Route::Join => {
+                let from = sender(&head.headers, peer, self.behind_proxy);
+                let body = self.collect(body, 256).await?;
+                let Join { join, token } = Join::decode(&body).map_err(|_| Code::BadRequest)?;
+                let now = Instant::now();
+                let (session, expires_s) = if route == Route::Connect {
+                    self.relay.open(join, token, random(), from, now)?
+                } else {
+                    self.relay.join(join, token, from, now)?
+                };
+                Answer::cbor(Exchange { session, expires_s }.encode())
+            }
+            Route::Send(session, side, n) => {
+                let token = token()?;
+                // Nobody without a place here gets to send a body.
+                self.relay
+                    .receive(session, side, token, u32::MAX, Instant::now())?;
+                let message = self.collect(body, relay::MAX_MESSAGE as u64).await?;
+                self.relay
+                    .send(session, side, token, n, message, Instant::now())?;
+                Ok(Answer::done())
+            }
+            Route::Receive(session, side, n, wait_s) => {
+                let token = token()?;
+                let until = tokio::time::Instant::now() + Duration::from_secs(wait_s);
+                let mut stop = self.stop.clone();
+                loop {
+                    let find = || self.relay.receive(session, side, token, n, Instant::now());
+                    let (_, news) = find()?;
+                    // Listening starts before looking, so nothing falls between the two.
+                    let mut news = std::pin::pin!(news.notified_owned());
+                    news.as_mut().enable();
+                    let (message, _) = find()?;
+                    let waited = message.is_some()
+                        || tokio::select! {
+                            () = news => false,
+                            () = tokio::time::sleep_until(until) => true,
+                            _ = stop.wait_for(|stop| *stop) => true,
+                        };
+                    if waited {
+                        return Ok(Answer {
+                            body: message.unwrap_or_default(),
+                            content_type: "application/octet-stream",
+                            policy: None,
+                        });
+                    }
+                }
+            }
+            Route::End(session, side) => {
+                self.relay.end(session, side, token()?, Instant::now())?;
+                Ok(Answer::done())
+            }
+            _ => Err(Code::NotFound.into()),
+        }
+    }
+
     async fn info(self: &Arc<App>) -> Result<Answer, StoreError> {
         let live = self.shared.get();
         let default_vault_bytes = self
@@ -891,9 +1020,38 @@ impl App {
     }
 }
 
+/// Where a request comes from. A proxy adds that at the end of what the sender claims.
+fn sender(headers: &HeaderMap, peer: IpAddr, behind_proxy: bool) -> IpAddr {
+    let told = || {
+        let last = headers.get_all("x-forwarded-for").iter().next_back()?;
+        last.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
+    };
+    let told = if behind_proxy { told() } else { None };
+    told.unwrap_or(peer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_proxy_is_believed_about_addresses() {
+        let peer: IpAddr = "127.0.0.1".parse().unwrap();
+        let from = |values: &[&str], behind_proxy| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append("x-forwarded-for", value.parse().unwrap());
+            }
+            sender(&headers, peer, behind_proxy).to_string()
+        };
+        assert_eq!(from(&["192.0.2.1"], false), "127.0.0.1");
+        assert_eq!(from(&["192.0.2.1"], true), "192.0.2.1");
+        // What the sender claimed itself comes first.
+        assert_eq!(from(&["192.0.2.9, 192.0.2.1"], true), "192.0.2.1");
+        assert_eq!(from(&["192.0.2.9", "2001:db8::1"], true), "2001:db8::1");
+        assert_eq!(from(&["192.0.2.1, nonsense"], true), "127.0.0.1");
+        assert_eq!(from(&[], true), "127.0.0.1");
+    }
 
     #[test]
     fn routes_have_one_spelling() {

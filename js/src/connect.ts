@@ -1,0 +1,291 @@
+// Connecting two devices through a relay nobody has to trust: spec/PROTOCOL.md section 14.
+// Not reviewed independently.
+
+import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
+import { hkdf } from "@noble/hashes/hkdf.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+
+import { compareBytes, concat, type Bytes } from "./bytes.ts";
+import { decode, encode, type Value } from "./cbor.ts";
+import type { Access } from "./control.ts";
+import { acceptPsk, publicKey, startPsk, type Export } from "./hpke.ts";
+
+const ascii = (text: string) => new TextEncoder().encode(text);
+const MAX_MESSAGE = 4096;
+
+export interface Held {
+  vault: Bytes;
+  generation: number;
+  /** The role an administrator offers, true for administrator. Null for a member. */
+  gives: boolean | null;
+}
+
+export interface Introduction {
+  app: string;
+  name: string;
+  deliveryPub: Bytes;
+  vault: Held | null;
+}
+
+export interface Granted {
+  origin: string;
+  vault: Bytes;
+  generation: number;
+  adminPub: Bytes;
+  access: Access;
+}
+
+export type Plan =
+  | { give: boolean }
+  | { take: boolean }
+  | "different apps"
+  | "no vault"
+  | "two vaults"
+  | "same vault"
+  | "no administrator";
+
+export function plan(own: Introduction, other: Introduction): Plan {
+  if (own.app !== other.app) return "different apps";
+  if (own.vault && other.vault) {
+    return compareBytes(own.vault.vault, other.vault.vault) === 0 ? "same vault" : "two vaults";
+  }
+  const held = own.vault ?? other.vault;
+  if (!held) return "no vault";
+  if (held.gives === null) return "no administrator";
+  return own.vault ? { give: held.gives } : { take: held.gives };
+}
+
+const toValue = (d: Introduction): Value => [
+  d.app,
+  d.name,
+  d.deliveryPub,
+  d.vault && [d.vault.vault, d.vault.generation, d.vault.gives],
+];
+
+const unexpected = () => new Error("the other device answered in an unknown way");
+
+function fixed(value: Value | undefined, length: number): Bytes {
+  if (!(value instanceof Uint8Array) || value.length !== length) throw unexpected();
+  return value;
+}
+
+function text(value: Value | undefined): string {
+  if (typeof value !== "string") throw unexpected();
+  return value;
+}
+
+function uint(value: Value | undefined): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw unexpected();
+  return value;
+}
+
+function parts(value: Value | undefined, length: number): Value[] {
+  if (!Array.isArray(value) || value.length !== length) throw unexpected();
+  return value;
+}
+
+function fromValue(value: Value | undefined): Introduction {
+  const [app, name, key, vault] = parts(value, 4);
+  let held: Held | null = null;
+  if (vault !== null) {
+    const [id, generation, gives] = parts(vault, 3);
+    if (gives !== null && typeof gives !== "boolean") throw unexpected();
+    held = { vault: fixed(id, 16), generation: uint(generation), gives };
+  }
+  return { app: text(app), name: text(name), deliveryPub: fixed(key, 32), vault: held };
+}
+
+/** The 64 bytes in the QR code: a secret, and the display's public key. */
+export const joinId = (code: Bytes): Bytes =>
+  hkdf(sha256, code.subarray(0, 32), undefined, ascii("ky1/connect-join"), 16);
+
+const context = (code: Bytes) => ({
+  info: encode(["ky1", "connect", code.slice(32)]),
+  psk: { key: code.slice(0, 32), id: ascii("ky1/connect") },
+});
+
+/** One direction of the channel. */
+class Line {
+  private count = 0;
+  private readonly key: Bytes;
+
+  constructor(key: Bytes) {
+    this.key = key;
+  }
+
+  private cipher() {
+    const nonce = new Uint8Array(12);
+    new DataView(nonce.buffer).setUint32(8, this.count++);
+    return chacha20poly1305(this.key, nonce);
+  }
+
+  seal(message: Value[]): Bytes {
+    const plaintext = encode(message);
+    if (plaintext.length + 48 > MAX_MESSAGE) throw new Error("the message is too long");
+    return this.cipher().encrypt(plaintext);
+  }
+
+  /** Throws for anything that is not the next message of the other side, unchanged. */
+  open(sealed: Bytes, name: string, length: number): Value[] {
+    const message = parts(this.next(sealed), length + 1);
+    if (message[0] !== name) throw unexpected();
+    return message.slice(1);
+  }
+
+  next(sealed: Bytes): Value {
+    return decode(this.cipher().decrypt(sealed));
+  }
+}
+
+const lines = (exported: Export) => ({
+  reader: new Line(exported(ascii("ky1 reader"), 32)),
+  display: new Line(exported(ascii("ky1 display"), 32)),
+  compare: exported(ascii("ky1 compare"), 32),
+});
+
+function digits(compare: Bytes, reader: Bytes, display: Bytes, hello: Bytes, reply: Bytes): string {
+  const ikm = concat(compare, reader, display);
+  const bytes = hkdf(sha256, ikm, sha256(concat(hello, reply)), ascii("ky1/connect-value"), 8);
+  // The remainder byte by byte, because 64 bits do not fit into a number.
+  const value = bytes.reduce((rest, byte) => (rest * 256 + byte) % 1000000, 0);
+  const padded = ("00000" + value).slice(-6);
+  return `${padded.slice(0, 3)} ${padded.slice(3)}`;
+}
+
+function readHello(line: Line, sealed: Bytes): [Bytes, Introduction] {
+  const [version, nonce, device] = line.open(sealed, "hello", 3);
+  if (version !== 1) throw unexpected();
+  return [fixed(nonce, 32), fromValue(device)];
+}
+
+/** All arguments but `own` are 32 fresh bytes from `crypto.getRandomValues`. */
+export function display(secret: Bytes, key: Bytes, nonce: Bytes, own: Introduction) {
+  const code = concat(secret, publicKey(key));
+  return {
+    code,
+    /** Takes the reader's first message. Send `reply`, then give the next message to `meet`. */
+    answer(hello: Bytes) {
+      const { info, psk } = context(code);
+      const { reader, display, compare } = lines(acceptPsk(key, hello.slice(0, 32), info, psk));
+      const [commitment, other] = readHello(reader, hello.slice(32));
+      const reply = display.seal(["hello", 1, nonce, toValue(own)]);
+      return {
+        reply,
+        meet(open: Bytes): Meeting {
+          const theirs = fixed(reader.open(open, "open", 1)[0], 32);
+          if (compareBytes(sha256(theirs), commitment) !== 0) {
+            throw new Error("the connection to the other device cannot be trusted");
+          }
+          const value = digits(compare, theirs, nonce, hello, reply);
+          return new Meeting(own, other, value, display, reader);
+        },
+      };
+    },
+  };
+}
+
+/** `nonce` and `random` are 32 fresh bytes each. Send `hello`, then give the answer to `meet`. */
+export function reader(code: Bytes, nonce: Bytes, random: Bytes, own: Introduction) {
+  if (code.length !== 64) throw new Error("this is not a code to connect a device");
+  const { info, psk } = context(code);
+  const start = startPsk(code.slice(32), info, psk, random);
+  const { reader, display, compare } = lines(start.export);
+  const hello = concat(start.enc, reader.seal(["hello", 1, sha256(nonce), toValue(own)]));
+  return {
+    hello,
+    /** `open` has to be sent before anything else. */
+    meet(reply: Bytes): { meeting: Meeting; open: Bytes } {
+      const [theirs, other] = readHello(display, reply);
+      const open = reader.seal(["open", nonce]);
+      const value = digits(compare, nonce, theirs, hello, reply);
+      return { meeting: new Meeting(own, other, value, reader, display), open };
+    },
+  };
+}
+
+export type Message = { kind: "yes" } | { kind: "done" } | { kind: "grant"; granted: Granted };
+
+/** Two devices that can talk. Access passes only after both users have confirmed. */
+export class Meeting {
+  readonly own: Introduction;
+  readonly other: Introduction;
+  /** Six digits. The user has to see that both devices show the same. */
+  readonly value: string;
+  private readonly outgoing: Line;
+  private readonly incoming: Line;
+  private confirmed = false;
+  private otherConfirmed = false;
+
+  constructor(own: Introduction, other: Introduction, value: string, outgoing: Line, incoming: Line) {
+    this.own = own;
+    this.other = other;
+    this.value = value;
+    this.outgoing = outgoing;
+    this.incoming = incoming;
+  }
+
+  plan(): Plan {
+    return plan(this.own, this.other);
+  }
+
+  /** The user has compared the values and agrees with the plan. */
+  confirm(): Bytes {
+    this.confirmed = true;
+    return this.outgoing.seal(["yes"]);
+  }
+
+  decline(): Bytes {
+    return this.outgoing.seal(["no"]);
+  }
+
+  done(): Bytes {
+    return this.outgoing.seal(["done"]);
+  }
+
+  grant(g: Granted): Bytes {
+    this.requireBoth();
+    const agreed = this.plan();
+    if (typeof agreed === "string" || !("give" in agreed) || agreed.give !== g.access.isAdmin) {
+      throw new Error("this is not what was agreed");
+    }
+    const { origin, vault, generation, adminPub, access } = g;
+    return this.outgoing.seal([
+      "grant", origin, vault, generation, adminPub, access.secret, access.isAdmin,
+    ]);
+  }
+
+  receive(sealed: Bytes): Message {
+    const message = this.incoming.next(sealed);
+    if (!Array.isArray(message)) throw unexpected();
+    const [name, ...rest] = message;
+    if (name === "grant") {
+      this.requireBoth();
+      const [origin, vault, generation, adminPub, secret, isAdmin] = parts(rest, 6);
+      const agreed = this.plan();
+      if (typeof isAdmin !== "boolean") throw unexpected();
+      if (typeof agreed === "string" || !("take" in agreed) || agreed.take !== isAdmin) {
+        throw new Error("this is not what was agreed");
+      }
+      const granted: Granted = {
+        origin: text(origin),
+        vault: fixed(vault, 16),
+        generation: uint(generation),
+        adminPub: fixed(adminPub, 32),
+        access: { secret: fixed(secret, 32), isAdmin },
+      };
+      return { kind: "grant", granted };
+    }
+    if (rest.length !== 0) throw unexpected();
+    if (name === "no") throw new Error("the other device declined");
+    if (name === "yes") {
+      this.otherConfirmed = true;
+      return { kind: "yes" };
+    }
+    if (name === "done") return { kind: "done" };
+    throw unexpected();
+  }
+
+  private requireBoth() {
+    if (!this.confirmed || !this.otherConfirmed) throw new Error("both devices have to confirm first");
+  }
+}

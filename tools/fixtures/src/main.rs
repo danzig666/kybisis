@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use kybisis_core::cbor::{self, Value};
+use kybisis_core::connect::{Granted, Held, Introduction, Invitation, Reader};
 use kybisis_core::control::{Note, Replace, StoredRoster, Successor, Transition, encode_notes};
 use kybisis_core::delivery::{Access, DeliveryKey};
 use kybisis_core::envelope::{Context, Kind, OVERHEAD, padded_len, seal};
@@ -19,8 +20,8 @@ use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::{Params, Role, Target, content_digest, sign_request};
 use kybisis_core::sync::Cursor;
 use kybisis_core::wire::{
-    Append, Code, Commit, Create, Failure, Info, Manifest, Page, SealedEntry, Snapshot, Upload,
-    Usage, to_text,
+    Append, Code, Commit, Create, Exchange, Failure, Info, Join, Manifest, Page, SealedEntry,
+    Snapshot, Upload, Usage, to_text,
 };
 use kybisis_sim::rng::Rng;
 use serde_json::{Value as Json, json};
@@ -724,6 +725,79 @@ fn control_fixtures() -> Json {
     })
 }
 
+/// One exchange in which a TV lets a laptop in, with every message.
+fn connect_fixtures() -> Json {
+    let (secret, key) = ([0x11; 32], [0x12; 32]);
+    let (display_nonce, reader_nonce, random) = ([0x13; 32], [0x14; 32], [0x15; 32]);
+    let vault = VaultId::new(5, [0xab; 12]).expect("a valid cell");
+    let introduction = |name: &str, delivery_pub, vault| Introduction {
+        app: "org.example.notes".to_owned(),
+        name: name.to_owned(),
+        delivery_pub,
+        vault,
+    };
+    let held = Held {
+        vault,
+        generation: 7,
+        gives: Some(false),
+    };
+    let tv = introduction("Tévé 📺", [0x16; 32], Some(held));
+    let laptop = introduction("Laptop", [0x17; 32], None);
+    let invitation = Invitation::new(secret, key);
+    let code = invitation.code().clone();
+    let (reader, hello) =
+        Reader::new(&code, laptop.clone(), reader_nonce, random).expect("a good key");
+    let (display, reply) = invitation
+        .answer(&hello, tv.clone(), display_nonce)
+        .expect("a good message");
+    let (mut reader, open) = reader.meet(&reply).expect("a good message");
+    let mut display = display.meet(&open).expect("a good message");
+    let granted = Granted {
+        origin: "https://sync.example.org".to_owned(),
+        vault,
+        generation: 7,
+        admin_pub: [0x18; 32],
+        access: Access {
+            secret: [0x19; 32],
+            is_admin: false,
+        },
+    };
+    let display_yes = display.confirm().expect("a short message");
+    let reader_yes = reader.confirm().expect("a short message");
+    display.receive(&reader_yes).expect("a good message");
+    reader.receive(&display_yes).expect("a good message");
+    let grant = display.grant(&granted).expect("both agreed");
+    reader.receive(&grant).expect("a good message");
+    let done = reader.done().expect("a short message");
+    let device = |d: &Introduction| json!({ "app": d.app, "name": d.name, "delivery_pub": hex(d.delivery_pub) });
+    json!({
+        "secret": hex(secret),
+        "display_secret_key": hex(key),
+        "display_nonce": hex(display_nonce),
+        "reader_nonce": hex(reader_nonce),
+        "reader_random": hex(random),
+        "code": to_text(code.expose()),
+        "join": hex(code.join()),
+        "display": device(&tv),
+        "reader": device(&laptop),
+        "vault": hex(vault.0),
+        "generation": 7,
+        "gives": false,
+        "value": display.value(),
+        "granted": {
+            "origin": granted.origin,
+            "admin_pub": hex(granted.admin_pub),
+            "secret": hex(granted.access.secret),
+        },
+        "from_reader": [hex(hello), hex(open), hex(reader_yes), hex(done)],
+        "from_display": [hex(reply), hex(display_yes), hex(grant)],
+        "join_request": hex(Join { join: code.join(), token: [0x1a; 16] }.encode().expect("encodable")),
+        "join_answer": hex(
+            Exchange { session: [0x1b; 16], expires_s: 600 }.encode().expect("encodable")
+        ),
+    })
+}
+
 fn main() -> ExitCode {
     let check = std::env::args().any(|a| a == "--check");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/fixtures");
@@ -734,6 +808,7 @@ fn main() -> ExitCode {
         ("crypto.json", crypto_fixtures()),
         ("http.json", http_fixtures()),
         ("control.json", control_fixtures()),
+        ("connect.json", connect_fixtures()),
     ] {
         let path = dir.join(name);
         let text = serde_json::to_string_pretty(&content).expect("valid JSON") + "\n";

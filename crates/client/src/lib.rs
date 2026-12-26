@@ -2,14 +2,15 @@
 //!
 //! The rules are in `kybisis_core::sync`. This crate adds storage, encryption and HTTP.
 
+mod connect;
 mod http;
 mod local;
 mod members;
 mod place;
 mod session;
 
+pub use connect::{Display, Met, NewDevice, read};
 pub use http::{Error, Http};
-pub use place::Grant;
 pub use session::{Outcome, Session};
 
 #[cfg(windows)]

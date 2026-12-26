@@ -114,10 +114,17 @@ pub struct Config {
     pub max_connections: u32,
     #[serde(default)]
     pub log_requests: bool,
+    /// Whether devices can meet here to connect.
+    #[serde(default = "yes")]
+    pub relay: bool,
     #[serde(default)]
     pub storage: Storage,
     #[serde(default)]
     pub backup: Backup,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn max_connections() -> u32 {
@@ -243,6 +250,7 @@ impl Config {
             create: self.create,
             browser_origins: self.browser_origins.clone(),
             log_requests: self.log_requests,
+            relay: self.relay,
         }
     }
 

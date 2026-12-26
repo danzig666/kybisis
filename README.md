@@ -44,8 +44,8 @@ cargo run -p kybisis-server                                 # prints a link
 cargo run -p kybisis-client -- create "<link>" --app notes
 cargo run -p kybisis-client -- put list 1 title=Hello
 cargo run -p kybisis-client -- sync
-cargo run -p kybisis-client -- grant second-device --name Laptop
-cargo run -p kybisis-client -- --data other.db join second-device
+cargo run -p kybisis-client -- connect                      # in a second terminal, the next line
+cargo run -p kybisis-client -- --data other.db connect "<the link it printed>" --app notes --name Laptop
 cargo run -p kybisis-client -- --data other.db list list
 ```
 

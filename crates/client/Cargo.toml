@@ -14,6 +14,7 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls"] }
 getrandom = "0.4"
 clap = { version = "4", features = ["derive"] }
+qrcodegen = "1.8.0"
 
 # Only for its feature: without it, building on Windows needs an assembler.
 [target.'cfg(windows)'.dependencies]

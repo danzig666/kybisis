@@ -1,0 +1,281 @@
+//! Connecting this device to another one through a relay (`spec/PROTOCOL.md` section 14).
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use kybisis_core::connect::{
+    ConnectCode, Held, Introduction, Invitation, Meeting, Message, Plan, Reader,
+};
+use kybisis_core::delivery::DeliveryKey;
+use kybisis_core::wire::{Code, Exchange, Join, bytes_from_text, to_text};
+use ureq::http::Method;
+
+use crate::http::{Error, Http, random};
+use crate::session::Session;
+
+/// The relay answers a waiting request at the latest after this many seconds.
+const WAIT_S: u64 = 20;
+const PAUSE: Duration = Duration::from_millis(500);
+
+/// A device without a vault, and the key it will be known by.
+#[derive(Debug)]
+pub struct NewDevice {
+    app: String,
+    name: String,
+    delivery: DeliveryKey,
+}
+
+impl NewDevice {
+    pub fn new(app: &str, name: &str) -> NewDevice {
+        NewDevice {
+            app: app.to_owned(),
+            name: name.to_owned(),
+            delivery: DeliveryKey::new(random()),
+        }
+    }
+
+    pub fn introduce(&self) -> Introduction {
+        Introduction {
+            app: self.app.clone(),
+            name: self.name.clone(),
+            delivery_pub: self.delivery.public(),
+            vault: None,
+        }
+    }
+}
+
+impl Session {
+    /// What this device tells another one that wants to connect. `as_admin` is the role it offers.
+    pub fn introduce(&self, as_admin: bool) -> Introduction {
+        let key = self.device();
+        let name = self.roster.get(&key).map(|d| d.name.clone());
+        Introduction {
+            app: self.identity.app.clone(),
+            name: name.unwrap_or_default(),
+            delivery_pub: key,
+            vault: Some(Held {
+                vault: self.place.vault,
+                generation: self.place.generation,
+                gives: self.is_admin().then_some(as_admin),
+            }),
+        }
+    }
+}
+
+/// One side of an exchange at the relay. The relay forgets it after ten minutes.
+#[derive(Debug)]
+struct Talk {
+    http: Http,
+    side: &'static str,
+    session: [u8; 16],
+    token: [u8; 16],
+    sent: u32,
+    received: u32,
+    until: Instant,
+}
+
+/// Repeats what fails because of the connection, until `until`.
+fn persist<T>(until: Instant, mut run: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
+    loop {
+        match run() {
+            Err(Error::Offline(_)) if Instant::now() + PAUSE < until => std::thread::sleep(PAUSE),
+            result => return result,
+        }
+    }
+}
+
+impl Talk {
+    fn enter(relay: &str, side: &'static str, join: [u8; 16]) -> Result<Talk, Error> {
+        let mut http = Http::new(relay)?;
+        let token = random();
+        let body = Join { join, token }.encode()?;
+        let path = if side == "reader" { "/join" } else { "" };
+        let soon = Instant::now() + Duration::from_secs(20);
+        let answer = persist(soon, || http.relay(&Method::POST, path, None, Some(&body)));
+        let Exchange { session, expires_s } = match answer {
+            Ok(answer) => Exchange::decode(&answer)?,
+            Err(Error::Refused(f)) if f.code == Code::NotFound => return Err(expired()),
+            Err(Error::Refused(f)) if f.code == Code::Conflict => {
+                return Err(Error::Invalid(
+                    "another device has used this code; show a new one".to_owned(),
+                ));
+            }
+            Err(other) => return Err(other),
+        };
+        Ok(Talk {
+            http,
+            side,
+            session,
+            token,
+            sent: 0,
+            received: 0,
+            until: Instant::now() + Duration::from_secs(expires_s),
+        })
+    }
+
+    fn path(&self, rest: &str) -> String {
+        format!("/{}/{}{rest}", to_text(&self.session), self.side)
+    }
+
+    fn call(&mut self, method: &Method, rest: &str, body: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+        let path = self.path(rest);
+        let Talk { http, token, .. } = self;
+        let answer = persist(self.until, || http.relay(method, &path, Some(token), body));
+        match answer {
+            // The other side ended it, or the time is up.
+            Err(Error::Refused(f)) if f.code == Code::NotFound => Err(expired()),
+            other => other,
+        }
+    }
+
+    fn send(&mut self, message: &[u8]) -> Result<(), Error> {
+        let rest = format!("/{}", self.sent);
+        self.call(&Method::POST, &rest, Some(message))?;
+        self.sent += 1;
+        Ok(())
+    }
+
+    fn receive(&mut self) -> Result<Vec<u8>, Error> {
+        while Instant::now() < self.until {
+            let rest = format!("/{}?wait={WAIT_S}", self.received);
+            let message = self.call(&Method::GET, &rest, None)?;
+            if !message.is_empty() {
+                self.received += 1;
+                return Ok(message);
+            }
+        }
+        Err(expired())
+    }
+}
+
+fn expired() -> Error {
+    Error::Invalid("the code has expired, or the other device stopped; show a new one".to_owned())
+}
+
+/// A code on this device's screen.
+#[derive(Debug)]
+pub struct Display {
+    talk: Talk,
+    invitation: Invitation,
+    own: Introduction,
+}
+
+impl Display {
+    /// Gets a place at the relay for a new code.
+    pub fn new(relay: &str, own: Introduction) -> Result<Display, Error> {
+        let invitation = Invitation::new(random(), random());
+        Ok(Display {
+            talk: Talk::enter(relay, "display", invitation.code().join())?,
+            invitation,
+            own,
+        })
+    }
+
+    /// The content of the QR code.
+    pub fn link(&self) -> String {
+        let code = to_text(self.invitation.code().expose());
+        format!("{}/c#connect={code}", self.talk.http.origin())
+    }
+
+    /// Waits for a device that has read the code.
+    pub fn wait(mut self) -> Result<Met, Error> {
+        let first = self.talk.receive()?;
+        let (answered, reply) = self.invitation.answer(&first, self.own, random())?;
+        self.talk.send(&reply)?;
+        let meeting = answered.meet(&self.talk.receive()?)?;
+        Ok(Met {
+            talk: self.talk,
+            meeting,
+        })
+    }
+}
+
+/// Connects to the device that shows `link`.
+pub fn read(link: &str, own: Introduction) -> Result<Met, Error> {
+    let bad = || Error::Invalid("this is not a link to connect a device".to_owned());
+    let (relay, code) = link.trim().split_once("/c#connect=").ok_or_else(bad)?;
+    let bytes = bytes_from_text(code).ok_or_else(bad)?;
+    let code = ConnectCode::new(bytes.try_into().map_err(|_| bad())?);
+    let (reader, first) = Reader::new(&code, own, random(), random())?;
+    let mut talk = Talk::enter(relay, "reader", code.join())?;
+    talk.send(&first)?;
+    let (meeting, open) = reader.meet(&talk.receive()?)?;
+    talk.send(&open)?;
+    Ok(Met { talk, meeting })
+}
+
+/// The other device has answered. Show both users [`Met::value`] and [`Met::plan`], and go on only
+/// if they say that the values are the same.
+#[derive(Debug)]
+pub struct Met {
+    talk: Talk,
+    meeting: Meeting,
+}
+
+impl Met {
+    pub fn value(&self) -> String {
+        self.meeting.value()
+    }
+
+    pub fn other(&self) -> &Introduction {
+        self.meeting.other()
+    }
+
+    pub fn plan(&self) -> Plan {
+        self.meeting.plan()
+    }
+
+    pub fn decline(self) -> Result<(), Error> {
+        let Met { mut talk, meeting } = self;
+        talk.send(&meeting.decline()?)
+    }
+
+    fn confirm(&mut self) -> Result<(), Error> {
+        let yes = self.meeting.confirm()?;
+        self.talk.send(&yes)?;
+        match self.receive()? {
+            Message::Yes => Ok(()),
+            _ => Err(kybisis_core::connect::Broken::Unexpected.into()),
+        }
+    }
+
+    fn receive(&mut self) -> Result<Message, Error> {
+        let message = self.talk.receive()?;
+        Ok(self.meeting.receive(&message)?)
+    }
+
+    /// The user agrees: adds the other device to this one's vault. Returns false if it is on the
+    /// list and did not say in time that it has stored its access.
+    pub fn give(mut self, session: &mut Session) -> Result<bool, Error> {
+        let Plan::Give(is_admin) = self.plan() else {
+            return Err(Error::Invalid("there is nothing to give".to_owned()));
+        };
+        self.confirm()?;
+        let other = self.other().clone();
+        let granted = session.admit(&other.name, other.delivery_pub, is_admin)?;
+        let grant = self.meeting.grant(&granted)?;
+        self.talk.send(&grant)?;
+        let done = matches!(self.receive(), Ok(Message::Done));
+        // Nobody needs the relay any longer. It would forget this by itself, only later.
+        let path = self.talk.path("");
+        let token = Some(&self.talk.token);
+        let _ = self.talk.http.relay(&Method::DELETE, &path, token, None);
+        Ok(done)
+    }
+
+    /// The user agrees: connects this device to the other one's vault.
+    pub fn take(mut self, path: &Path, device: NewDevice) -> Result<Session, Error> {
+        let Plan::Take(_) = self.plan() else {
+            return Err(Error::Invalid("there is nothing to receive".to_owned()));
+        };
+        self.confirm()?;
+        let Message::Grant(granted) = self.receive()? else {
+            return Err(kybisis_core::connect::Broken::Unexpected.into());
+        };
+        let session = Session::join(path, &device.app, device.delivery, &granted)?;
+        let done = self.meeting.done()?;
+        // It is connected either way. The other side can see that in its list.
+        let _ = self.talk.send(&done);
+        Ok(session)
+    }
+}

@@ -23,6 +23,8 @@ pub mod header {
     pub const RESTORE_ID: &str = "kybisis-restore-id";
     /// Allowance revision, on responses about a vault.
     pub const POLICY: &str = "kybisis-policy";
+    /// Proves which side of an exchange at the relay the request comes from.
+    pub const TOKEN: &str = "kybisis-token";
 }
 
 /// The form of binary values in paths and queries.
@@ -449,6 +451,57 @@ impl Commit {
         };
         r.end()?;
         Ok(commit)
+    }
+}
+
+/// `POST /v1/connect` and `POST /v1/connect/join`
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Join {
+    pub join: [u8; 16],
+    /// Chosen by this side at random. It proves with it later that it is the same side.
+    pub token: [u8; 16],
+}
+
+impl Join {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        map(vec![
+            ("join", Value::bytes(self.join)),
+            ("token", Value::bytes(self.token)),
+        ])
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Join, Error> {
+        let mut r = Reader::new(bytes)?;
+        let join = Join {
+            join: r.fixed("join")?,
+            token: r.fixed("token")?,
+        };
+        r.end()?;
+        Ok(join)
+    }
+}
+
+/// The answer to [`Join`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Exchange {
+    pub session: [u8; 16],
+    pub expires_s: u64,
+}
+
+impl Exchange {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        map(vec![
+            ("session", Value::bytes(self.session)),
+            ("expires_s", Value::uint(self.expires_s)?),
+        ])
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Exchange, Error> {
+        let mut r = Reader::new(bytes)?;
+        Ok(Exchange {
+            session: r.fixed("session")?,
+            expires_s: r.uint("expires_s")?,
+        })
     }
 }
 

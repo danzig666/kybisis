@@ -10,6 +10,7 @@ pub mod control;
 pub mod files;
 pub mod http;
 pub mod install;
+pub mod relay;
 pub mod serve;
 pub mod store;
 pub mod tls;

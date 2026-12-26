@@ -522,6 +522,25 @@ pub fn transition(db: &Connection, source: VaultId) -> Result<Option<Note>> {
         .optional()?)
 }
 
+/// The transition `back` steps before the vault, 0 being the one that led to it.
+pub fn history(db: &Connection, id: VaultId, back: u32) -> Result<Option<Note>> {
+    if open_vault(db, id)?.is_none() {
+        return Err(Code::UnknownVault.into());
+    }
+    let mut earlier =
+        db.prepare_cached("SELECT source_id FROM transitions WHERE successor_id = ?")?;
+    let mut vault = id;
+    for _ in 0..back {
+        let source = earlier.query_row([vault.0], |r| r.get(0)).optional()?;
+        match source {
+            Some(source) => vault = VaultId(source),
+            None => return Ok(None),
+        }
+    }
+    let source = earlier.query_row([vault.0], |r| r.get(0)).optional()?;
+    source.map_or(Ok(None), |source| transition(db, VaultId(source)))
+}
+
 /// Every transition, in an order in which they can be handed over.
 pub fn transitions(db: &Connection) -> Result<Vec<Note>> {
     Ok(db

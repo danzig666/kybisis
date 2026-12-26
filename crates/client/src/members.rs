@@ -8,8 +8,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kybisis_core::cbor::{self, Value};
-use kybisis_core::control::{Note, Replace, StoredRoster, Successor, Transition, encode_notes};
-use kybisis_core::delivery::{Access, DeliveryKey};
+use kybisis_core::connect::Granted;
+use kybisis_core::control::{
+    Note, Replace, StoredRoster, Successor, Transition, decode_notes, encode_notes,
+};
+use kybisis_core::delivery::Access;
 use kybisis_core::ids::{OpId, SnapshotId, VaultId};
 use kybisis_core::roster::{Device, Roster};
 use kybisis_core::sign::Role;
@@ -19,7 +22,7 @@ use ureq::http::Method;
 
 use crate::http::{Error, random};
 use crate::local::Touched;
-use crate::place::{Grant, Identity, Place, not_admin};
+use crate::place::{Place, not_admin};
 use crate::session::{Outcome, Session};
 
 /// Attempts at a change while other devices keep changing things too.
@@ -139,14 +142,14 @@ impl Session {
             .call(&mut self.http, Role::Admin, method, rest, body)
     }
 
-    /// Adds a device to the list and returns what it needs to connect.
-    pub fn grant(&mut self, name: &str, is_admin: bool) -> Result<Grant, Error> {
+    /// Adds a device to the list and returns what it needs to connect. Repeating it for the same
+    /// key changes nothing.
+    pub fn admit(&mut self, name: &str, key: [u8; 32], is_admin: bool) -> Result<Granted, Error> {
         if !self.is_admin() {
             return Err(not_admin());
         }
-        let delivery = DeliveryKey::new(random());
         let device = Device {
-            key: delivery.public(),
+            key,
             name: name.to_owned(),
             is_admin,
         };
@@ -155,30 +158,65 @@ impl Session {
                 Outcome::Current | Outcome::Full => {}
                 outcome => return Err(blocked(outcome)),
             }
-            if self.roster.get(&device.key).is_none() {
-                let mut roster = self.roster.clone();
-                roster.revision += 1;
-                roster.devices.push(device.clone());
-                match self.write_roster(roster) {
-                    Ok(()) => {}
-                    // Another administrator was faster, or an answer got lost.
-                    Err(Error::Refused(f)) if matches!(f.code, Code::Conflict | Code::Closed) => {
-                        continue;
+            match self.roster.get(&key) {
+                Some(known) if known.is_admin != is_admin => {
+                    return Err(Error::Invalid(
+                        "the device is connected already, in another role".to_owned(),
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    let mut roster = self.roster.clone();
+                    roster.revision += 1;
+                    roster.devices.push(device.clone());
+                    match self.write_roster(roster) {
+                        Ok(()) => {}
+                        // Another administrator was faster, or an answer got lost.
+                        Err(Error::Refused(f))
+                            if matches!(f.code, Code::Conflict | Code::Closed) =>
+                        {
+                            continue;
+                        }
+                        Err(other) => return Err(other),
                     }
-                    Err(other) => return Err(other),
                 }
             }
-            let access = self.place.access(is_admin).ok_or_else(not_admin)?;
-            let place = &self.place;
-            return Ok(Grant {
-                place: Place::new(place.vault, place.generation, place.admin_pub, &access)?,
-                identity: Identity {
-                    delivery,
-                    ..self.identity.clone()
-                },
+            return Ok(Granted {
+                origin: self.identity.origin.clone(),
+                vault: self.place.vault,
+                generation: self.place.generation,
+                admin_pub: self.place.admin_pub,
+                access: self.place.access(is_admin).ok_or_else(not_admin)?,
             });
         }
         Err(too_busy())
+    }
+
+    /// Asks for the transitions from before this administrator joined.
+    pub(crate) fn complete_chain(&mut self) -> Result<(), Error> {
+        let known = self.identity.chain.len() as u64;
+        if !self.is_admin() || known >= self.place.generation || self.chain_asked {
+            return Ok(());
+        }
+        self.chain_asked = true;
+        let mut earlier = Vec::new();
+        for back in known..self.place.generation {
+            let answer = match self.member(&Method::GET, &format!("/history/{back}"), &[]) {
+                Ok(answer) => answer,
+                // Replaced just now. The next start asks again.
+                Err(Error::Refused(_)) => return Ok(()),
+                Err(other) => return Err(other),
+            };
+            // Whether they are right is for the service to check, if it ever needs them.
+            match decode_notes(&answer)?.pop() {
+                Some(note) => earlier.insert(0, note),
+                None => break,
+            }
+        }
+        earlier.append(&mut self.identity.chain);
+        self.identity.chain = earlier;
+        let identity = self.identity.encode(&self.place)?;
+        self.local.set("identity", &identity)
     }
 
     /// Removes a device. It keeps what it has, and gets nothing that is written from now on.
@@ -396,7 +434,9 @@ impl Session {
             return Err(damaged());
         }
         let mut identity = self.identity.clone();
-        identity.chain.push(note);
+        if place.keys.admin.is_some() {
+            identity.chain.push(note);
+        }
         // If the program stops before the rest is stored, opening the file again starts from the
         // new vault with the old content and reads the difference.
         self.local.enter(&identity.encode(&place)?)?;

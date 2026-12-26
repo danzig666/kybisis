@@ -1,4 +1,4 @@
-// HPKE from RFC 9180: base mode, one message, with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and
+// HPKE from RFC 9180: one message in base mode, and exported keys in mode PSK, with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and
 // ChaCha20-Poly1305. The libraries for it use WebCrypto, which is missing on pages that are not
 // served securely and in some of the engines this runs in.
 
@@ -31,18 +31,27 @@ function deriveSecret(random: Bytes): Bytes {
   return labeledExpand(KEM, prk, "sk", EMPTY, 32);
 }
 
-function schedule(dh: Bytes, enc: Bytes, recipient: Bytes, info: Bytes) {
+export interface Psk {
+  /** At least 32 bytes that nobody can guess. */
+  key: Bytes;
+  id: Bytes;
+}
+
+function schedule(dh: Bytes, enc: Bytes, recipient: Bytes, info: Bytes, psk?: Psk) {
   const prk = labeledExtract(KEM, EMPTY, "eae_prk", dh);
   const shared = labeledExpand(KEM, prk, "shared_secret", concat(enc, recipient), 32);
   const context = concat(
-    Uint8Array.of(0),
-    labeledExtract(SUITE, EMPTY, "psk_id_hash", EMPTY),
+    Uint8Array.of(psk ? 1 : 0),
+    labeledExtract(SUITE, EMPTY, "psk_id_hash", psk ? psk.id : EMPTY),
     labeledExtract(SUITE, EMPTY, "info_hash", info),
   );
-  const secret = labeledExtract(SUITE, shared, "secret", EMPTY);
+  const secret = labeledExtract(SUITE, shared, "secret", psk ? psk.key : EMPTY);
+  const exporter = labeledExpand(SUITE, secret, "exp", context, 32);
   return {
     key: labeledExpand(SUITE, secret, "key", context, KEY),
     nonce: labeledExpand(SUITE, secret, "base_nonce", context, NONCE),
+    /** `Context.Export` in the RFC. */
+    export: (use: Bytes, length: number) => labeledExpand(SUITE, exporter, "sec", use, length),
   };
 }
 
@@ -72,4 +81,25 @@ export function openFrom(secret: Bytes, info: Bytes, sealed: Bytes, aad: Bytes =
   const enc = sealed.slice(0, 32);
   const { key, nonce } = schedule(x25519.getSharedSecret(secret, enc), enc, publicKey(secret), info);
   return chacha20poly1305(key, nonce, aad).decrypt(sealed.slice(32));
+}
+
+export type Export = (use: Bytes, length: number) => Bytes;
+
+/** The sender's side in mode PSK, to export keys. `random` is as for `sealTo`. */
+export function startPsk(
+  recipient: Bytes,
+  info: Bytes,
+  psk: Psk,
+  random: Bytes,
+): { enc: Bytes; export: Export } {
+  if (random.length !== 32) throw new Error("32 random bytes are needed");
+  const ephemeral = deriveSecret(random);
+  const enc = x25519.getPublicKey(ephemeral);
+  const dh = x25519.getSharedSecret(ephemeral, recipient);
+  return { enc, export: schedule(dh, enc, recipient, info, psk).export };
+}
+
+/** The recipient's side in mode PSK. A wrong secret shows only in what is exported. */
+export function acceptPsk(secret: Bytes, enc: Bytes, info: Bytes, psk: Psk): Export {
+  return schedule(x25519.getSharedSecret(secret, enc), enc, publicKey(secret), info, psk).export;
 }

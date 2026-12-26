@@ -347,7 +347,8 @@ An administrator then does one of these:
 
 `POST /v1/transitions` takes an array of notes and needs no signature of its own. The service accepts a
 note if it knows the source's administrator key, from the vault or from an earlier note, and refuses
-to close a vault that takes writes. An administrator therefore keeps every note since the first vault.
+to close a vault that takes writes. An administrator therefore keeps every note since
+the first vault. One that joins later asks for them with *history*.
 
 The service keeps a copy of all notes outside its database, and applies them during a restore. Without
 that, a restore would let a removed device in again until an administrator comes along.
@@ -469,6 +470,7 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 | `PUT /roster` (administrator) | *roster* | Empty. `conflict` unless the revision is the next one. |
 | `POST /successors` (administrator) | *successor* | Empty |
 | `POST /replace` (administrator) | *replace* | Empty |
+| `GET /history/{n}` | | An array with the note `n` steps back, 0 being the one that led to this vault. Empty if there is none. |
 | `POST /v1/transitions`, not signed | An array of notes | Empty |
 
 - Reading without `after` gets `full_required` and so the ID of the active snapshot.
