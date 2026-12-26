@@ -205,9 +205,12 @@ class Firefox implements Browser {
       this.inside<boolean>(`
         const { extension } = WebExtensionPolicy.getByID(args[0]);
         if (extension.backgroundState !== "running") return false;
-        await extension.terminateBackground({ ignoreDevToolsAttached: true });
-        if (extension.backgroundState === "running") throw new Error("the background is still running");
-        return true;
+        // An event, such as a changed bookmark, can start it again at the same moment.
+        for (let tries = 0; tries < 10; tries++) {
+          await extension.terminateBackground({ ignoreDevToolsAttached: true });
+          if (extension.backgroundState !== "running") return true;
+        }
+        throw new Error("the background is still running");
       `),
     );
   }
