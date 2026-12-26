@@ -118,6 +118,14 @@ answers, also for the notes and repairs.
 | Chrome and Firefox extensions | A first [extension](../extension) that saves pages to a list, with the panel for connecting devices. [Tests](../extension/test) load the packages into real browsers. They run with permission for the test server, so **not tested:** the browser's question for that permission. **Open:** bookmarks, icons, encryption of the local copy with a key that scripts cannot read, and publishing in the browsers' stores. |
 | Both browsers and the command line share one list across forced background termination | Chrome and Firefox each share a list with the command line, while the tests end the background at many moments, also in the middle of its work. Alarms send and fetch without an open page. **Open:** both browsers in one list, and a browser that ends completely. |
 
+## 0.7
+
+| Asked for | State |
+|---|---|
+| Android, Compose UI | A [library](native.md#kotlin-on-android) for Kotlin, a finished screen and a sample app. Tests run it on a computer, with a simulated Android and the real server: they connect two devices by link and by digits, share, recover and restore, and use the screen with touch and with arrow keys. **Not tested:** a phone, a television and an emulator, so also the camera, background work and the packaged library on ARM. **Open:** keys in the Android Keystore, undo, recent changes, export and import. |
+| A phone scans a television | The code of the QR code and the reader are tested with drawn pictures: turned, noisy and unevenly lit. **Open:** a real camera and screen. |
+| Home Assistant | Not begun |
+
 ## Measurements
 
 Native probe (`tools/probe`), run from the command line on an LG C3 TV with webOS 10.2.2:
@@ -139,4 +147,4 @@ the library functions that Chromium 68 lacks removed.
 The library for browsers has 220 KB, or 80 KB compressed, and 360 KB as one file for userscripts.
 
 **Not tested:** a real Chromium 68 or 94 engine, any browser other than Chromium, a real userscript
-manager, Android, iOS, TLS and root certificates on a TV, and storage that survives a power cut.
+manager, a real Android device, iOS, TLS and root certificates on a TV, and storage that survives a power cut.

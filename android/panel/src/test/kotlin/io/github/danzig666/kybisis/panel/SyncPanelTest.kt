@@ -1,0 +1,143 @@
+package io.github.danzig666.kybisis.panel
+
+import android.content.pm.PackageManager
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import io.github.danzig666.kybisis.Connecting
+import io.github.danzig666.kybisis.Edit
+import io.github.danzig666.kybisis.Options
+import io.github.danzig666.kybisis.Step
+import io.github.danzig666.kybisis.Sync
+import io.github.danzig666.kybisis.Value
+import io.github.danzig666.kybisis.testing.RealServer
+import io.github.danzig666.kybisis.testing.until
+import java.io.File
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** Presses the buttons of the panel, with a real server and another device. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SyncPanelTest {
+    @get:Rule
+    val screen = createComposeRule()
+
+    private val server = RealServer()
+    private val opened = mutableListOf<Sync>()
+
+    @Before
+    fun touch() = shadowOf(RuntimeEnvironment.getApplication().packageManager)
+        .setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN, true)
+
+    @After
+    fun end() {
+        opened.forEach { it.kybisis.shutDown() }
+        server.close()
+    }
+
+    private fun open(name: String) =
+        Sync.open(Options(File(server.dir, "$name.db").path, "org.example.test", name, server.origin, false))
+            .also { opened += it }
+
+    private fun show(sync: Sync) = screen.setContent { MaterialTheme { SyncPanel(sync) } }
+
+    private fun see(text: String) =
+        screen.waitUntil("“$text”", 15_000) { screen.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun press(text: String) {
+        see(text)
+        screen.onNodeWithText(text).performScrollTo().performClick()
+    }
+
+    private fun film(title: String) = listOf(Edit.Put("films", title, mapOf("title" to Value.Text(title))))
+
+    private inline fun <reified S : Step> Connecting.reach(crossinline isIt: (S) -> Boolean = { true }): S {
+        until("${S::class.simpleName}, but ${step()}") { step().let { it is S && isIt(it) } }
+        return step() as S
+    }
+
+    @Test
+    fun `a phone connects, and takes back what was changed`() {
+        server.start()
+        val (tv, phone) = listOf(open("Living room"), open("Phone"))
+        phone.kybisis.edit(film("Ran"))
+        val showing = tv.kybisis.connect()
+        showing.enter(server.setupLink())
+        val code = showing.reach<Step.ShowCode> { it.isCreated && it.code != null }.code!!
+
+        show(phone)
+        see("Not connected to other devices")
+        press("Connect to another device")
+        see("Enter the code from the other device")
+        screen.onNodeWithText("Enter the code from the other device").performTextInput(code.digits!!)
+        press("Continue")
+        see("Connect to Living room?")
+        see("The 1 item on this device will be added.")
+        see(showing.reach<Step.Confirm>().value)
+        showing.confirm(true)
+        press("Yes, it's the same")
+        see("Connected. 1 item synced.")
+        press("Done")
+        see("Everything is synced.")
+        see("Living room")
+
+        phone.kybisis.edit(listOf(Edit.Delete("films", "Ran")))
+        press("Earlier versions")
+        see("Choose a time")
+        screen.onNodeWithText("before connecting", substring = true).performScrollTo().performClick()
+        see("Ran: comes back")
+        press("Restore 1 item")
+        see("1 item restored.")
+        assertEquals(listOf("Ran"), phone.kybisis.list("films").map { it.id })
+    }
+
+    @Test
+    fun `it says why a code does not work`() {
+        show(open("Phone"))
+        press("Connect to another device")
+        see("The service can't be reached.")
+        screen.onNodeWithText("Enter the code from the other device").performTextInput("https://example.org/")
+        press("Continue")
+        see("That isn't a code for connecting.")
+        press("Back")
+        see("Not connected to other devices")
+    }
+
+    @Test
+    fun `a remote control has something to press on each screen`() {
+        shadowOf(RuntimeEnvironment.getApplication().packageManager)
+            .setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN, false)
+        server.start()
+        show(open("Living room"))
+        see("Connect to another device")
+        screen.onNodeWithText("Connect to another device").assertIsFocused()
+        press("Connect to another device")
+        // The pad for digits.
+        see("Enter the code from the other device")
+        see("7")
+        screen.onNodeWithText("1").assertIsFocused()
+        for (digit in listOf("4", "0", "7", "1")) press(digit)
+        see("407-1")
+        press("⌫")
+        see("407")
+        press("Back")
+        see("Not connected to other devices")
+        press("Earlier versions")
+        see("There are no earlier versions")
+        screen.onNodeWithText("Back").assertIsFocused()
+    }
+}

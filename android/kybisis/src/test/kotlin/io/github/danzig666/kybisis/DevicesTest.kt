@@ -1,11 +1,8 @@
 package io.github.danzig666.kybisis
 
+import io.github.danzig666.kybisis.testing.RealServer
+import io.github.danzig666.kybisis.testing.until
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.ServerSocket
-import java.net.URI
-import java.nio.file.Files
-import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -14,64 +11,21 @@ import org.junit.Test
 
 /** The Kotlin interface on this computer, with a real server. */
 class DevicesTest {
-    private val dir: File = Files.createTempDirectory("kybisis-").toFile()
+    private val server = RealServer()
     private val opened = mutableListOf<Kybisis>()
-    private var server: Process? = null
-    private val origin = "http://127.0.0.1:${ServerSocket(0).use { it.localPort }}"
-    private val program = System.getProperty("kybisis.programs") + "/kybisis"
 
     @After
     fun end() {
         opened.forEach { it.shutDown() }
-        server?.destroy()
-        server?.waitFor()
-        dir.deleteRecursively()
+        server.close()
     }
 
     private fun open(name: String): Kybisis {
-        val options = Options(File(dir, "$name.db").path, "org.example.test", name, origin, false)
+        val options = Options(File(server.dir, "$name.db").path, "org.example.test", name, server.origin, false)
         val listener = object : Listener {
             override fun changed() {}
         }
         return Kybisis.open(options, HttpNetwork(), listener).also { opened += it }
-    }
-
-    private fun serve() {
-        val config = File(dir, "kybisis.toml")
-        config.writeText(
-            """
-            origin = "$origin"
-            listen = "${origin.removePrefix("http://")}"
-            data_dir = "data"
-            create = "key"
-            [tls]
-            mode = "off"
-            """.trimIndent(),
-        )
-        server = ProcessBuilder(program, "serve", "--config", config.path)
-            .redirectErrorStream(true).redirectOutput(File(dir, "log")).start()
-        until("the server") {
-            try {
-                (URI("$origin/healthz").toURL().openConnection() as HttpURLConnection).responseCode == 200
-            } catch (_: java.io.IOException) {
-                false
-            }
-        }
-    }
-
-    private fun setupLink(): String {
-        val process = ProcessBuilder(program, "link", "--config", File(dir, "kybisis.toml").path).start()
-        val link = process.inputStream.bufferedReader().readLine().trim()
-        assertTrue(process.waitFor(10, TimeUnit.SECONDS))
-        return link
-    }
-
-    private fun until(what: String, isSo: () -> Boolean) {
-        val end = System.nanoTime() + 15_000_000_000
-        while (!isSo()) {
-            check(System.nanoTime() < end) { "not in time: $what" }
-            Thread.sleep(20)
-        }
     }
 
     private inline fun <reified S : Step> Connecting.reach(crossinline isIt: (S) -> Boolean = { true }): S {
@@ -104,11 +58,11 @@ class DevicesTest {
 
     @Test
     fun `two devices connect and share`() {
-        serve()
+        server.start()
         val (tv, phone) = listOf(open("tv"), open("phone"))
         phone.edit(film("from the phone"))
         val (showing, reading) = listOf(tv.connect(), phone.connect())
-        showing.enter(setupLink())
+        showing.enter(server.setupLink())
         val code = showing.reach<Step.ShowCode> { it.isCreated && it.code != null }.code!!
         assertEquals(code.width.toInt() * code.width.toInt(), code.modules.size)
         // What the phone's camera gives.

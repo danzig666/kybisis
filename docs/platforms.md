@@ -10,7 +10,7 @@ There are two implementations of the client. Everything else is a thin layer ove
 | Web page | TypeScript | IndexedDB | No, only while open | [Done](apps.md), tested in Chrome |
 | Chrome and Firefox extension | TypeScript | IndexedDB | Alarms wake it | [Works](../extension), not published |
 | Userscript | TypeScript | Userscript manager's storage | No, only while a matching page is open | [Done](apps.md#userscripts), not yet tried in a real manager |
-| Android | Rust through UniFFI (Kotlin) | App files, Keystore | Scheduled work | Planned, 0.7 |
+| Android | Rust through UniFFI (Kotlin) | App files | Scheduled work | [Works](native.md#kotlin-on-android) in tests on a computer, not yet tried on a device |
 | iOS and iPadOS | Rust through UniFFI (Swift) | App files, Keychain | When the system allows it | Not in the plan yet |
 | Windows, macOS, Linux | Rust, or C | App files | While the app runs | [Done](native.md), without a finished interface |
 | Command line | Rust | App files | On request | [Done](../crates/client) |

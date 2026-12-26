@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "kybisis-android"
-include(":kybisis")
+include(":kybisis", ":panel", ":sample")

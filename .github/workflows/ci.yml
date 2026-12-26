@@ -226,8 +226,8 @@ jobs:
       - run: cargo build --locked -p kybisis-server
       - run: sh android/native.sh
       - name: Test on this computer, and package
-        run: gradle -p android --no-daemon :kybisis:testDebugUnitTest :kybisis:assembleRelease
-      - run: unzip -l android/kybisis/build/outputs/aar/*.aar
+        run: gradle -p android --no-daemon --continue testDebugUnitTest assembleRelease
+      - run: unzip -l android/sample/build/outputs/apk/release/*.apk
 
   platforms:
     strategy:

@@ -55,6 +55,8 @@ reproduce every value of all four examples. These were the alternatives:
 | Command line, configuration | `clap`, `toml`, `serde` | |
 | QR code in the terminal | `qrcodegen` 1.8 | Small, without dependencies |
 | Calling Rust from Kotlin | `uniffi` 0.33, JNA 5.19 | It writes the Kotlin code, and could write Swift. Mozilla uses it in Firefox for Android. JNA is what its Kotlin code calls the library with. |
+| Reading QR codes from a camera, on Android | `rqrr` 0.11 | Small, in Rust, and needs no service of Google |
+| Background work, screens and camera on Android | WorkManager, Compose, CameraX | What Android recommends. Only the screen and the camera are in the module `panel`, so an app with its own can leave them out. |
 | Exported files | `age` 0.13 | An established format with several implementations, so a file can be opened without Kybisis |
 
 `aws-lc-rs` compiles C. Windows builds use its prebuilt assembly, so they need no assembler. The Linux
