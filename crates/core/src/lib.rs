@@ -19,6 +19,7 @@ pub mod hlc;
 pub mod ids;
 #[cfg(feature = "content")]
 pub mod keys;
+pub mod moving;
 pub mod pages;
 pub mod quota;
 pub mod record;

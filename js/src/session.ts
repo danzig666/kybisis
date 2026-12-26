@@ -3,7 +3,7 @@
 
 import { compareBytes, concat, type Bytes } from "./bytes.ts";
 import { encode } from "./cbor.ts";
-import { openGrant, openTransition, type Access, type Device as Member, type Transition } from "./control.ts";
+import { follows, openGrant, openTransition, type Access, type Device as Member, type Transition } from "./control.ts";
 import type { Granted, Introduction } from "./connect.ts";
 import { Device } from "./device.ts";
 import { pagesRoot } from "./envelope.ts";
@@ -59,6 +59,11 @@ export type Outcome =
   | "full"
   /** Everything was read. The service was restored, and an administrator has to confirm it. */
   | "read only"
+  /**
+   * Everything was read. The vault is on its way to another service, and takes edits again when it is
+   * there or the move was given up.
+   */
+  | "moving"
   /** The service does not know this vault. The local copy stays as it is. */
   | "unknown"
   /** This device was removed. The local copy stays as it is. */
@@ -90,6 +95,8 @@ export class Session {
   private tail = { entries: 0, bytes: 0, snapshot: 0 };
   /** The revision of the device list that the service named last. */
   private roster: { vault: Bytes; revision: number } | undefined;
+  /** Whether the vault takes no writes because it is moving to another service. */
+  private isMoving = false;
   private pinned: { snapshot: Bytes; at: number } | undefined;
   /**
    * Allowance revision and snapshot when the vault was found full. A change of either is a reason to
@@ -422,7 +429,7 @@ export class Session {
         await this.compact();
         continue;
       }
-      if (client.isReadOnly) return "read only";
+      if (client.isReadOnly) return this.isMoving ? "moving" : "read only";
       return client.isOutOfSpace || client.compactionRequired ? "full" : "current";
     }
   }
@@ -495,6 +502,12 @@ export class Session {
       const position = client.smallState();
       const reply = heard.reply(device);
       client.handle(question.request, { restoreId, reply }, this.time(), this.id);
+      if (!same(client.vault, device.place.vault)) {
+        // The service was restored since the last answer, and the client did not look at this one.
+        client.follow(device.place.vault);
+      }
+      // The first answer from another service that the vault moved to.
+      if (reply.is !== "closed" && device.extras.delete("moved")) device.epoch++;
       const changes = compare(outbox, before, visible(client.replica.state, outbox), "replaced");
       this.tell(device, this.id(), "replaced", changes);
       // Most waits end without news. Then there is nothing to store, and an earlier answer would do
@@ -559,6 +572,7 @@ export class Session {
     const page = checked("invalid", () => decodePage(answer.content));
     this.tail = { entries: page.tailCount, bytes: page.tailBytes, snapshot: page.snapshotBytes };
     this.roster = { vault: place.vault, revision: page.rosterRev };
+    this.isMoving = page.moving;
     const entries = page.entries.map(({ cursor, opId, batch }) => {
       const payload = place.open({ batch: opId }, batch);
       return { cursor, batch: { opId, changes: checked("invalid", () => decodeChanges(payload)) } };
@@ -692,7 +706,7 @@ function moveOn(device: Device, note: Note | undefined): Reply {
   } catch {
     throw damaged(FORGED);
   }
-  if (!same(transition.source, place.vault) || transition.generation !== place.generation + 1) throw damaged(FORGED);
+  if (!follows(transition, place.vault, place.generation)) throw damaged(FORGED);
   let access: Access | undefined;
   try {
     access = openGrant(identity.delivery, transition);
@@ -710,6 +724,13 @@ export function enter(device: Device, transition: Transition, access: Access, no
   const place = new Place(successor, generation, adminPub, access);
   if (!same(place.memberPub, memberPub)) throw damaged("the access to the new vault");
   const { identity } = device;
+  const { origin } = transition;
+  if (origin !== undefined) {
+    // Another service begins to count anew, and needs none of the notes from before.
+    device.enter({ ...identity, origin: checkOrigin(origin), chain: [] }, place);
+    device.extras.set("moved", encode(true));
+    return;
+  }
   const chain = place.isAdmin ? [...identity.chain, note] : identity.chain;
   device.enter({ ...identity, chain }, place);
 }

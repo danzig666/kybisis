@@ -588,6 +588,25 @@ function replacement(f: any, equal: Equal) {
     }),
     f.replace_request,
   );
+  // To another service.
+  const { origin } = f.move;
+  const opId = new Uint8Array(16).fill(0x5a);
+  const away = control.encodeTransition({ ...read, generation: 0, opId, origin });
+  equal("move", toHex(away), f.move.transition);
+  const awaySignature = control.sign(old.adminSeed, "transition", away);
+  equal("move signature", toHex(awaySignature), f.move.transition_signature);
+  const moved = control.openTransition(old.adminPub, away, awaySignature);
+  equal("move to", moved.origin, origin);
+  equal("move follows", control.follows(moved, source, 7) && !control.follows(moved, successor, 7), true);
+  equal("replacement follows", control.follows(read, source, 0) && !control.follows(read, source, 1), true);
+  const departure = { note: [away, awaySignature], roster: new Uint8Array(40).fill(4) };
+  equal("departure", map({ ...departure, head: new Uint8Array(16).fill(0xc1), roster_rev: 7 }), f.move.request);
+  equal("departure read", map(departure), f.move.answer);
+  equal("activate", map({ snapshot: opId, roster: departure.roster }), f.move.activate_request);
+  equal("waiting", map({ state: "waiting", snapshot: opId }), f.move.arrival.waiting);
+  equal("active", map({ state: "active", snapshot: opId }), f.move.arrival.active);
+  equal("withdrawn", map({ state: "withdrawn" }), f.move.arrival.withdrawn);
+
   const failure = decode(fromHex(f.closed_failure));
   const note = failure instanceof Map ? failure.get("note") : undefined;
   equal("closed", toHex(encode(note ?? null)), toHex(encode([body, signature])));

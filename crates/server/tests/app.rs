@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use common::{Server, dial, field, free_port, text};
 use kybisis_client::{
-    App, Batch, Connecting, Error, Options, Reason, RecordKey, State, Status, Step, Transport,
-    Trouble, Value, Why, default_transport, read,
+    App, Batch, Connecting, Error, Moved, Options, Reason, RecordKey, State, Status, Step,
+    Transport, Trouble, Value, Why, default_transport, read,
 };
 use ureq::http::{Request, Response};
 
@@ -22,6 +22,8 @@ struct Wire {
     delay: Mutex<Duration>,
     /// Loses the answer to the next request with this method and end of its path.
     lose: Mutex<Option<(&'static str, &'static str)>>,
+    /// Whether nothing works any more after that.
+    cut_then: AtomicBool,
     seen: Mutex<Vec<(String, Vec<u8>)>>,
     open: AtomicUsize,
 }
@@ -33,6 +35,7 @@ impl Wire {
             is_cut: AtomicBool::new(false),
             delay: Mutex::default(),
             lose: Mutex::default(),
+            cut_then: AtomicBool::new(false),
             seen: Mutex::default(),
             open: AtomicUsize::new(0),
         })
@@ -73,7 +76,10 @@ impl Transport for Wire {
             .unwrap()
             .take_if(|(method, end)| line.starts_with(*method) && line.ends_with(*end));
         match lost {
-            Some(_) => Err("lost".to_owned()),
+            Some(_) => {
+                self.cut(self.cut_then.load(Ordering::Relaxed));
+                Err("lost".to_owned())
+            }
             None => answer,
         }
     }
@@ -832,4 +838,35 @@ fn an_app_can_be_closed_at_any_time() {
     let mut session = kybisis_client::Session::open(&server.path("a")).unwrap();
     session.put("notes", "1", field(Value::text("x"))).unwrap();
     assert_eq!(text(&session, "1").unwrap(), "x");
+}
+
+#[test]
+fn an_app_moves_to_another_service_and_goes_on_by_itself() {
+    let (server, other) = (Server::new(), Server::new());
+    let mut a = with_vault(&server, "a");
+    let b = Device::new(&server, "b");
+    pair(&a, &b, true);
+    a.put("1", "before");
+    b.until("1", SOON, |d| d.notes().contains_key("1"));
+    a.until_idle();
+    assert_eq!(a.app.cancel_move().unwrap(), Moved::Not);
+    // The vault takes no writes any more, and then this device is switched off.
+    a.wire.cut_then.store(true, Ordering::Relaxed);
+    *a.wire.lose.lock().unwrap() = Some(("POST", "/arrival/activate"));
+    assert!(a.app.move_to(&setup_link(&other)).is_err());
+    a.app.close();
+    b.put("2", "while it moves");
+    b.until_state(State::Moving);
+    assert_eq!(b.app.status().pending, 1);
+    a.wire.cut(false);
+    a.restart();
+    for device in [&a, &b] {
+        device.until("the move", Duration::from_secs(40), |d| {
+            d.notes().len() == 2 && d.app.status().state == State::Current
+        });
+        device.until_idle();
+        assert!(device.wire.seen("POST").len() > 1);
+        let seen = device.wire.seen("GET");
+        assert!(seen.last().unwrap().0.contains(&other.origin));
+    }
 }

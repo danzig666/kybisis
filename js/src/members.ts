@@ -44,7 +44,7 @@ const tooBusy = () => new SyncError("offline", "other devices keep changing the 
 async function ready(session: Session): Promise<void> {
   const outcome = await session.exchange(0);
   if (outcome === "current" || outcome === "full") return;
-  const codes = { "read only": "read_only", unknown: "unknown_vault", removed: "not_allowed" } as const;
+  const codes = { "read only": "read_only", moving: "read_only", unknown: "unknown_vault", removed: "not_allowed" } as const;
   throw refusal(codes[outcome]);
 }
 
@@ -377,6 +377,7 @@ export async function recover(
     // Replaced between the two calls. The service has another note now.
     if (outcome === "removed") continue;
     if (outcome === "unknown") throw refusal("unknown_vault");
+    if (outcome === "moving") throw refusal("read_only");
     if (outcome === "read only") {
       if (!acceptRestored) throw refusal("read_only");
       await confirm(draft);

@@ -126,6 +126,14 @@ answers, also for the notes and repairs.
 | Android, Compose UI | A [library](native.md#kotlin-on-android) for Kotlin, a finished screen and a sample app. Tests run it on a computer, with a simulated Android and the real server: they connect two devices by link and by digits, share, recover and restore, and use the screen with touch and with arrow keys. **Not tested:** a phone, a television and an emulator, so also the camera, background work and the packaged library on ARM. **Open:** keys in the Android Keystore, undo, recent changes, export and import. |
 | A phone scans a television | The code of the QR code and the reader are tested with drawn pictures: turned, noisy and unevenly lit. **Open:** a real camera and screen. |
 
+## 0.8
+
+| Asked for | State |
+|---|---|
+| Move a vault to another server | [Done](server.md#moving-to-another-server) for native apps, C and the command line. The [rules](../sim/src/moving.rs) were searched for every order of events, with lost and late requests and restored backups. [Tests](../crates/server/tests/moving.rs) move vaults between two real servers and lose every request in turn, or its answer, or end the server right after it. Each time the same device goes on, gives up, or another administrator goes on, and all devices end in one vault with every edit. Browsers follow. **Open:** starting a move in a browser, and a real browser that asks for permission. If the old server is restored to before the move and has also lost its notes, its administrator's other devices could accept that copy, and there would be two vaults. |
+| Combine two vaults | Not begun |
+| Load tests with measured numbers, maintenance | Not begun |
+
 ## Measurements
 
 Native probe (`tools/probe`), run from the command line on an LG C3 TV with webOS 10.2.2:

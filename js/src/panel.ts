@@ -394,6 +394,9 @@ class Drawn {
     const bad = state === "full" || state === "storage" || state === "failing" || state === "clock" || state === "restored";
     return [
       this.p(t.state[state], bad ? "bad" : ""),
+      status.movedTo !== undefined && (state === "unavailable" || state === "failing")
+        ? this.p(t.movedTo(status.movedTo.replace(/^https?:\/\//, "")), "bad")
+        : undefined,
       state === "failing" && status.error ? this.p(status.error.message, "dim") : undefined,
       progress && this.progress(progress.done, progress.of),
       !isOut && status.pending > 0 ? this.p(t.pending(status.pending), "dim") : undefined,

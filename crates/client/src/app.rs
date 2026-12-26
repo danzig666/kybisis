@@ -24,6 +24,7 @@ use crate::connecting::{Connecting, Flow};
 use crate::data::{Content, Data, Held, Item, Items, NOWHERE, Shared};
 use crate::history::{Difference, Point};
 use crate::http::{Dial, Error, Interrupt, Offset, random, time, wall_ms};
+use crate::moving::Moved;
 use crate::recovery::NewSheet;
 use crate::session::{Entrance, Outcome, Session, not_connected};
 use crate::transport::{Transport, default_transport};
@@ -98,6 +99,8 @@ pub enum State {
     Storage,
     /// Something is wrong that waiting does not resolve. See [`Status::error`].
     Failing,
+    /// The vault is moving to another service. Edits stay here until it has arrived.
+    Moving,
 }
 
 #[derive(Clone, Debug)]
@@ -624,6 +627,39 @@ impl App {
         })?
     }
 
+    /// Moves the vault to another service, and all devices with it. `link` is a setup link from its
+    /// operator, or its address if anyone can create a vault there. Only for administrators. Waits for
+    /// the network, for as long as copying takes.
+    ///
+    /// If this fails, the vault is still here or on its way. This device goes on by itself while it says
+    /// [`State::Moving`], otherwise with [`App::resume_move`]. There is no recovery sheet at the other
+    /// service. Offer a new one.
+    pub fn move_to(&self, link: &str) -> Result<Moved, Error> {
+        let link = link.to_owned();
+        self.moving(move |session| session.move_to(&link))
+    }
+
+    /// Goes on with a move that was interrupted, also one that another administrator began.
+    pub fn resume_move(&self) -> Result<Moved, Error> {
+        self.moving(Session::resume_move)
+    }
+
+    /// Gives a move up. It may be too late for that, see the result.
+    pub fn cancel_move(&self) -> Result<Moved, Error> {
+        self.moving(Session::cancel_move)
+    }
+
+    fn moving(
+        &self,
+        run: impl FnOnce(&mut Session) -> Result<Moved, Error> + Send + 'static,
+    ) -> Result<Moved, Error> {
+        self.inner.call(|worker| {
+            let result = worker.work(run);
+            worker.sync();
+            result
+        })?
+    }
+
     /// Asks the service how full the vault is. Waits for the network.
     pub fn usage(&self) -> Result<Usage, Error> {
         self.inner.call(|worker| worker.work(Session::usage))?
@@ -722,6 +758,7 @@ impl Inner {
                 Outcome::Current => State::Current,
                 Outcome::Full => State::Full,
                 Outcome::ReadOnly | Outcome::Unknown => State::Restored,
+                Outcome::Moving => State::Moving,
                 Outcome::Removed => State::Removed,
             },
         }
@@ -832,10 +869,15 @@ impl Worker {
     /// devices, unless there was an interruption after those.
     fn exchange(&mut self, since: Option<u64>) -> Result<Outcome, Error> {
         let result = self.work(|session| {
-            let outcome = match since {
+            let mut outcome = match since {
                 Some(since) => session.wait_until(WAIT_S, since)?,
                 None => session.sync()?,
             };
+            if outcome == Outcome::Moving && session.is_mover() {
+                // Nobody can write until this has ended.
+                session.resume_move()?;
+                outcome = session.sync()?;
+            }
             if outcome == Outcome::Current {
                 let now = wall_ms();
                 let stored = session.data.local.get("synced")?;

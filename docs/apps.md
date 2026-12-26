@@ -81,6 +81,17 @@ await sync.restore(newest.id, different.filter((d) => d.collection === "favorite
 - They hold what was deleted, secrets too, until they make room for newer ones. `sync.forgetPoints()`
   deletes all of them at once.
 
+## When the vault moves
+
+An administrator can [move the vault to another server](server.md#moving-to-another-server), for now with a
+native device or the command line. This library follows by itself. While `status.state` is `moving`, changes wait
+here.
+
+A page may not be allowed to use the new server. Then `status.movedTo` has its address, and everything stays
+here until it works. The server needs the page under `browser_origins`, the page's own content security policy has
+to name it, an extension has to ask the user for permission, and a userscript needs a `@connect` line. The panel
+shows the address.
+
 ## The panel
 
 `panel(sync, { language, remote, describe })` returns an element. It speaks English and Hungarian, works

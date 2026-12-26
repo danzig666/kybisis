@@ -17,12 +17,16 @@ use kybisis_core::cbor::{self, Value};
 use kybisis_core::connect::{
     DigitReader, Digits, Granted, Held, Holding, Introduction, Invitation, Plan, Reader, plan,
 };
-use kybisis_core::control::{Note, Replace, StoredRoster, Successor, Transition, encode_notes};
+use kybisis_core::control::{
+    Activate, Departure, Note, Replace, StoredRoster, Successor, Transition, encode_arrival,
+    encode_notes,
+};
 use kybisis_core::delivery::{Access, DeliveryKey};
 use kybisis_core::envelope::{Context, Kind, OVERHEAD, padded_len, seal};
 use kybisis_core::hlc::{Stamp, TimeSource};
 use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
 use kybisis_core::keys::AdminSecret;
+use kybisis_core::moving::Destination;
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
 use kybisis_core::quota::MIB;
 use kybisis_core::record::{DeletionVector, FieldOp, FieldWrite, RecordState};
@@ -538,6 +542,24 @@ fn http_fixtures() -> Json {
                 tail_bytes: 400,
                 snapshot_bytes: MIB,
                 roster_rev: 1,
+                moving: false,
+            }
+            .encode(),
+        ),
+        (
+            "log page of a vault that moves",
+            Page {
+                entries: Vec::new(),
+                through: cursor(10),
+                head: cursor(10),
+                snapshot,
+                read_only: true,
+                receipt: None,
+                tail_count: 10,
+                tail_bytes: 400,
+                snapshot_bytes: MIB,
+                roster_rev: 1,
+                moving: true,
             }
             .encode(),
         ),
@@ -697,8 +719,23 @@ fn control_fixtures() -> Json {
         admin_pub: public(new.signing_key()),
         member_pub: public(new.member_secret().signing_key()),
         grants,
+        origin: None,
     };
     let note = Note::new(&old.signing_key(), &transition).expect("encodable");
+    let moved = Transition {
+        generation: 0,
+        op_id: OpId([0x5a; 16]),
+        origin: Some("https://sync.example.net".to_owned()),
+        ..transition.clone()
+    };
+    let moved = Note::new(&old.signing_key(), &moved).expect("encodable");
+    let departure = |position| Departure {
+        position,
+        note: moved.clone(),
+        roster: vec![4; 40],
+    };
+    let snapshot = SnapshotId([0x5a; 16]);
+    let hex_of = |bytes: Result<Vec<u8>, kybisis_core::cbor::Error>| hex(bytes.expect("encodable"));
     let create = Create {
         admin_pub: transition.admin_pub,
         member_pub: transition.member_pub,
@@ -747,6 +784,20 @@ fn control_fixtures() -> Json {
             }.encode().expect("encodable")),
         },
         "replace_request": hex(replace.encode().expect("encodable")),
+        // The grants are the ones above, so only the form of the statement is meant to be right.
+        "move": {
+            "origin": "https://sync.example.net",
+            "transition": hex(&moved.body),
+            "transition_signature": hex(moved.signature),
+            "request": hex_of(departure(Some((Cursor([0xc1; 16]), 7))).encode()),
+            "answer": hex_of(departure(None).encode()),
+            "activate_request": hex_of(Activate { snapshot, roster: vec![4; 40] }.encode()),
+            "arrival": {
+                "waiting": hex_of(encode_arrival(Destination::Waiting(snapshot))),
+                "active": hex_of(encode_arrival(Destination::Active(snapshot))),
+                "withdrawn": hex_of(encode_arrival(Destination::Absent)),
+            },
+        },
         "closed_failure": hex(Failure {
             note: Some(Box::new((note.body, note.signature))),
             ..Code::Closed.into()

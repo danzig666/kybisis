@@ -60,12 +60,20 @@ export interface Transition {
   memberPub: Bytes;
   /** Sorted by the first part, the device's public delivery key. */
   grants: [Bytes, Bytes][];
+  /** Where the successor is, if that is another service. It counts generations from zero. */
+  origin?: string;
 }
+
+/** Whether a transition leads on from this vault. */
+export const follows = (t: Transition, vault: Bytes, generation: number): boolean =>
+  compareBytes(t.source, vault) === 0 && t.generation === (t.origin === undefined ? generation + 1 : 0);
 
 export function encodeTransition(t: Transition): Bytes {
   const grants = [...t.grants].sort((a, b) => compareBytes(a[0], b[0]));
+  const where = t.origin === undefined ? [] : [t.origin];
+  const kind = where.length ? "move" : "replace";
   return encode([
-    1, "replace", t.source, t.successor, t.generation, t.opId, t.adminPub, t.memberPub, grants,
+    1, kind, t.source, t.successor, t.generation, t.opId, t.adminPub, t.memberPub, grants, ...where,
   ]);
 }
 
@@ -77,8 +85,13 @@ export function openTransition(adminPub: Bytes, body: Bytes, signature: Bytes): 
   if (!verify(adminPub, "transition", body, signature)) {
     throw new Error("the administrator did not sign this");
   }
-  const parts = list(decode(body), 9);
-  if (parts[0] !== 1 || parts[1] !== "replace") throw new Error("unknown kind of transition");
+  const parts = list(decode(body));
+  const [version, kind] = parts;
+  const origin = parts[9];
+  const isMove = kind === "move" && parts.length === 10 && typeof origin === "string";
+  if (version !== 1 || !(isMove || (kind === "replace" && parts.length === 9))) {
+    throw new Error("unknown kind of transition");
+  }
   const grants = list(parts[8]).map((grant): [Bytes, Bytes] => {
     const [key, sealed] = list(grant, 2);
     return [bytes(key, 32), bytes(sealed)];
@@ -94,6 +107,7 @@ export function openTransition(adminPub: Bytes, body: Bytes, signature: Bytes): 
     adminPub: bytes(parts[6], 32),
     memberPub: bytes(parts[7], 32),
     grants,
+    ...(isMove ? { origin } : {}),
   };
 }
 

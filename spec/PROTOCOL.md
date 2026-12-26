@@ -28,6 +28,8 @@ significant byte first.
 13. [Compatibility](#13-compatibility)
 14. [Connecting devices](#14-connecting-devices)
 15. [Recovery sheet](#15-recovery-sheet)
+16. [Exported files](#16-exported-files)
+17. [Moving to another service](#17-moving-to-another-service)
 
 ## 1. Vocabulary
 
@@ -290,7 +292,7 @@ administrator of the source. It is at most 128 KiB.
 A device that receives a note must check all of this before it changes anything:
 
 1. The signature belongs to the administrator key it keeps.
-2. `source` is its present vault, and `generation` is one more than its own.
+2. `source` is its present vault, and `generation` is one more than its own, or as section 17 says.
 3. If there is no grant for its own key, it was removed. It stops, and keeps its local copy.
 4. Its grant opens, and the keys derived from the secret inside are `member_pub` and, for an
    administrator, `admin_pub`.
@@ -480,6 +482,14 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 | `PUT /roster` (administrator) | *roster* | Empty. `conflict` unless the revision is the next one. |
 | `POST /successors` (administrator) | *successor* | Empty |
 | `POST /replace` (administrator) | *replace* | Empty |
+| `POST /move` (administrator) | *departure* | Empty. The vault takes no more writes. |
+| `GET /move` (administrator) | | *departure*, or `not_found` |
+| `DELETE /move/{attempt}` (administrator) | | Empty. The vault takes writes again. |
+| `POST /move/{attempt}/finish` (administrator) | Empty, or an array with the *note* | Empty. From now on the vault is `closed`. |
+| `POST /arrival` (its administrator) | *create* | Empty |
+| `GET /arrival` (its administrator) | | *arrival* |
+| `POST /arrival/activate` (its administrator) | *activate* | Empty |
+| `DELETE /arrival` (its administrator) | | Empty |
 | `GET /history/{n}` | | An array with the note `n` steps back, 0 being the one that led to this vault. Empty if there is none. |
 | `GET /v1/recovery/{cell}/{lookup}`, not signed | | The recovery note (section 15), or `not_found` |
 | `POST /v1/transitions`, not signed | An array of notes | Empty |
@@ -505,13 +515,16 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 | *info* | `versions` (integers), `service` (16 bytes), `cell`, `create` (`key`, `open` or `closed`), `default_vault_bytes`, `max_batch_bytes`, `max_page_bytes` (both integers, for the envelope), `max_wait_s` |
 | *create* | `admin_pub`, `member_pub` (32 bytes), `cursor`, `snapshot`, `manifest` (envelope), `roster` (section 8, revision 1), `authorization`? |
 | *append* | `after`, `op_id`, `batch` (envelope) |
-| *log page* | `entries`: arrays of cursor, operation ID and envelope; `through`, `head`, `snapshot` (the active one), `read_only`, `receipt`?, `tail_count` (integer), `tail_bytes`, `snapshot_bytes`, `roster_rev` (integer) |
+| *log page* | `entries`: arrays of cursor, operation ID and envelope; `through`, `head`, `snapshot` (the active one), `read_only`, `receipt`?, `moving`? (section 17), `tail_count` (integer), `tail_bytes`, `snapshot_bytes`, `roster_rev` (integer) |
 | *snapshot* | `through`, `data_pages`, `index_pages` (integers), `bytes`, `manifest`, `pinned_until`? (ms) |
 | *upload* | `snapshot`, `previous`, `through`, `bytes` (all envelopes with the manifest) |
 | *commit* | `data_pages`, `index_pages`, `pages_root` (section 6), `manifest` |
 | *roster* | `revision` (integer), `roster` (section 8), `recovery`? (section 15, only when writing) |
 | *successor* | `vault`, `create` (*create* as bytes), `proof` |
 | *replace* | `head`?, `roster_rev` (integer, the source's), `roster`, `snapshot` (the successor's), `note`, `recovery`? (section 15) |
+| *departure* | `head`, `roster_rev` (both only in the request), `note`, `roster` (section 17) |
+| *activate* | `snapshot`, `roster` |
+| *arrival* | `state` (`waiting`, `active` or `withdrawn`), `snapshot`? |
 | *usage* | `limit_bytes`, `used_bytes`, `remaining_bytes`, `over_quota`, `inherited`, `policy_revision` |
 
 ### Encrypted content
@@ -816,3 +829,108 @@ with new stamps. The file's stamps and deletions belong to another history and a
 | Deleted | Anything | Nothing |
 
 An app shows these numbers first. A file from another `app` is refused.
+
+## 17. Moving to another service
+
+*The rules are modelled: [`sim/src/moving.rs`](../sim/src/moving.rs) goes through every order of events. The
+messages have fixtures in [`control.json`](fixtures/control.json). The service, the
+Rust client and, for following, the TypeScript client do it.*
+
+A vault can move to another service, and its devices follow without being connected again. The two services
+do not know each other and do not talk to each other. An administrator's device asks both and does one step
+after the other.
+
+At most one of the two vaults takes writes at any time. In between there can be none, and then edits
+wait on the devices. One case is not covered: the source's service is restored from a backup, and an administrator
+accepts what it has although the vault had moved. That ends with *finish* if the device that moved it had
+not finished yet. If it had, and the service has also lost its copy of the note, there are two vaults.
+
+### Parts
+
+The vault that is left is the **source**. The other service gets a **new vault** with new secrets and an ID
+of its own. An **attempt** fills the new vault with a snapshot. It is named by the ID of that snapshot, because
+only one attempt can be the one that counts.
+
+The new vault begins with generation 0. The other service has no notes from before, and needs none.
+
+### Note
+
+As in section 8, with another kind and a tenth part:
+
+`[1, "move", source, successor, 0, attempt, admin_pub, member_pub, grants, origin]`
+
+`origin` is the address of the other service without a path, such as `https://sync.example.org`. The
+`generation` is the new vault's, here and in `info` of the grants.
+
+A device must take the address from this note alone, after it has checked the signature with the key it
+keeps. A redirect, a header or an unsigned answer never leads to another service. It must refuse an address
+that it would not accept from the user (section 12).
+
+### The new vault
+
+1. *arrival* announces it. `create` has an empty `roster`, and it needs the operator's permission like any
+   new vault. It is signed by the new vault's administrator.
+2. It can be filled with snapshots and read, but takes no other writes.
+3. *activate* makes it an ordinary vault, if its active snapshot is the one that is named. It gets
+   `roster` as its device list, with revision 1.
+4. It is **withdrawn** when its administrator asks for that or after 24 hours, also by restoring
+   the service. **A withdrawn vault never comes back.** The service keeps its ID, and refuses to
+   announce or activate it again. Otherwise a late request could open it after the source is open again.
+   A vault that is active cannot be withdrawn.
+
+Every call can be repeated and then succeeds again. *activate* for another snapshot than the first one, and
+*activate* for a withdrawn vault, get `conflict`.
+
+### The source
+
+1. `POST /move` **freezes** it, if its head and the revision of its device list are what the request says.
+   So the snapshot has everything that was ever accepted. The service checks the signature of the note
+   and keeps it, but shows it to administrators only.
+2. A frozen vault can be read. Everything that changes it gets `read_only`, also a replacement and a
+   changed device list. *log page* has `read_only` and `moving`.
+3. `DELETE /move/{attempt}` opens it again. `POST /move/{attempt}/finish` closes it for good, and publishes the
+   note like any other. Both do nothing but answer `conflict` if another attempt froze the vault.
+
+### Order
+
+An administrator asks the source first and then the new vault, and does what follows from the two answers:
+
+| Source | New vault | Moving | Giving up |
+|---|---|---|---|
+| Open | Unknown | Announce it | Done |
+| Open | Withdrawn | Announce another one | Done |
+| Open | Waiting | Upload a snapshot for a new attempt, then freeze the source | Withdraw the new vault |
+| Frozen | Waiting, with the snapshot of this attempt | Activate it | Withdraw it |
+| Frozen | Waiting, with another snapshot | Withdraw it | Withdraw it |
+| Frozen | Unknown or withdrawn | Open the source | Open the source |
+| Not closed | Active | Finish at the source | Finish at the source |
+| Closed | | Done | Done |
+
+- The order of the two questions matters. The other way round, an old answer about the new vault could lead
+  to opening the source again after the new vault was activated.
+- An answer that got lost is no answer. The administrator asks again. It must never conclude from a
+  timeout that something did not happen.
+- Everyone can stop at any point and go on later. Any other administrator can go on as soon as the source
+  is frozen: `GET /move` has the note, and in it are the address and a grant for each administrator.
+- The device that decides stores the new vault's ID and secrets before it sends anything.
+- If the source was restored from a backup and is not frozen any longer, the administrator sends the note
+  with *finish*. The service checks it as if the vault was being frozen, except for the position: the new vault
+  takes writes already, so there is no way back. That also works after another administrator has confirmed the
+  backup. What devices have written there since, they bring along. A note from anyone but an administrator's signed
+  request must not close a vault that was not restored, because it can belong to an attempt that was given up.
+- If the source was replaced after such a restore, the note does not fit any more. The administrator then forgets
+  the new vault, which no other device knows.
+
+### Afterwards
+
+- The new vault has no recovery sheet. An earlier one has the address of the old service. The app must
+  say so and offer a new sheet.
+- The old service only knows the note. A device that comes back after the old service is gone has to be
+  connected again.
+- The operator of the old service sees where the vault went.
+
+### What a dishonest service can do
+
+The source's service has the note from the moment it freezes the vault. If it shows it to devices too early,
+or shows one from an attempt that was given up, those devices arrive at a vault that takes no writes, and
+keep their edits. It gains nothing it could not do by refusing to answer.

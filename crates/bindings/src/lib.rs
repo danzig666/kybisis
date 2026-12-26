@@ -291,6 +291,8 @@ pub enum State {
     Full,
     /// The service was restored from a backup, or lost the vault. An administrator has to confirm.
     Restored,
+    /// The vault is moving to another service. Edits stay here until it has arrived.
+    Moving,
     Removed,
     /// The device cannot store anything more.
     Storage,
@@ -308,9 +310,28 @@ impl From<client::State> for State {
             client::State::Clock => State::Clock,
             client::State::Full => State::Full,
             client::State::Restored => State::Restored,
+            client::State::Moving => State::Moving,
             client::State::Removed => State::Removed,
             client::State::Storage => State::Storage,
             client::State::Failing => State::Failing,
+        }
+    }
+}
+
+/// How a move ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Moved {
+    /// The vault has just moved to the other service, and this device with it.
+    There,
+    /// No move is under way.
+    Not,
+}
+
+impl From<client::Moved> for Moved {
+    fn from(moved: client::Moved) -> Moved {
+        match moved {
+            client::Moved::There => Moved::There,
+            client::Moved::Not => Moved::Not,
         }
     }
 }
@@ -575,6 +596,27 @@ impl Kybisis {
     /// The vault's service was restored from a backup, and the user accepts that.
     pub fn confirm_restored(&self) -> Result<()> {
         Ok(self.0.confirm_restored()?)
+    }
+
+    /// Moves the vault to another service, and all devices with it. The link is a setup link from there.
+    /// Only for administrators. Waits for the network, for as long as copying takes. Offer a new recovery
+    /// code afterwards, because the earlier one leads to the old service.
+    ///
+    /// If this fails, the vault is still here or on its way. This device goes on by itself while the state
+    /// is `Moving`, otherwise with `resume_move`.
+    pub fn move_to(&self, link: String) -> Result<Moved> {
+        Ok(self.0.move_to(&link)?.into())
+    }
+
+    /// Goes on with a move that was interrupted, also one that another administrator began. Waits for
+    /// the network.
+    pub fn resume_move(&self) -> Result<Moved> {
+        Ok(self.0.resume_move()?.into())
+    }
+
+    /// Gives a move up. It can be too late for that, as the result tells. Waits for the network.
+    pub fn cancel_move(&self) -> Result<Moved> {
+        Ok(self.0.cancel_move()?.into())
     }
 
     /// Leaves the vault. The content stays on this device.
