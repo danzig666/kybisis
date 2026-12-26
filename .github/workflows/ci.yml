@@ -59,7 +59,22 @@ jobs:
           path: sim/failures/
           if-no-files-found: ignore
 
+  # The oldest supported compiler. The other jobs use a recent one.
+  oldest-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup default 1.88.0
+      - run: cargo test --workspace --locked --no-run
+
   javascript:
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22.18.0", "26"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,7 +82,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version: ${{ matrix.node }}
       - run: npm ci
       - run: npm run check -w js
       - run: npm test -w js

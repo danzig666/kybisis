@@ -10,7 +10,7 @@ as done only if something in this repository, or a result recorded here, shows i
 | UI prototype | Done: [`prototypes/connect`](../prototypes/connect) |
 | Five people connect without help | **Open.** Needs five people. The prototype's README has the session sheet. |
 | Feasibility on target hardware | Partly. See the measurements below. |
-| Real target hardware completes a protected round trip | Done for the native client. **Open** for the web client on old engines. |
+| Real target hardware completes a protected round trip | Partly. The native client did it on an LG C3 with webOS 10, which is newer than the plan's targets. **Open** for those, and for the web client on any TV. |
 | Protocol draft | Done: [`spec/PROTOCOL.md`](../spec/PROTOCOL.md). It lists what is undecided. |
 | Dependency selection | Done for what is built. SPAKE2 and HPKE are **open**: [`dependencies.md`](dependencies.md) |
 | Independent design review | **Open.** Needs a reviewer. The findings so far are the implementer's own: [`plan-review.md`](plan-review.md) |
@@ -39,12 +39,16 @@ not modelled: HTTP, signatures, SQLite, pairing and recovery.
 ### An earlier run of the gate failed
 
 The first run had 10 failures in the `removal-restore` scenario, all reported as an edit accepted
-from a removed device. In the one that was traced, a removal was committed and a member had moved
-to the new generation, but the reply to the administrator was lost, and then the service was
-restored to a backup from before the removal. The check counted the removal as complete because a
-*member* had seen it. The plan promises completion to the *administrator*, who still had an
-unresolved attempt, and later made the removal again. The check now follows the plan, and the same
-seeds pass. The protocol was not changed for this.
+from a removed device. They have one cause. The service committed a removal, but only a *member*
+heard of it, and the reply to the administrator was lost. Then the service was restored to a backup
+from before the removal. The administrator still had an unresolved attempt and made the removal
+again, but in between the removed device could write.
+
+The check had counted the removal as complete from the moment any device heard of it. Now a removal
+stands as long as the service or an administrator knows of it. Without a restore that is as strict
+as before. The same seeds pass, and one of these schedules is kept as
+`sim/regressions/removal-undone-by-restore.trace`. The protocol was not changed for this, so whoever
+reviews it should decide whether they agree.
 
 So there is a window: until the administrator's device has learned that a removal is complete, a
 restore of the server can undo it. The user interface must not say "removed" before that.

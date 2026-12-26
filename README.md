@@ -25,7 +25,7 @@ Android and iOS apps, desktop programs, command line tools and TV apps. See
 
 ## Build and test
 
-Needs Rust 1.88 or newer, and Node 22.18 or newer for the JavaScript parts.
+Needs Rust 1.88 or newer, and Node 22.18 or newer for the JavaScript parts. CI checks both limits.
 
 ```sh
 cargo test --workspace
