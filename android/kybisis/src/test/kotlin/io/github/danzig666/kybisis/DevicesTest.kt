@@ -29,7 +29,7 @@ class DevicesTest {
     }
 
     private inline fun <reified S : Step> Connecting.reach(crossinline isIt: (S) -> Boolean = { true }): S {
-        until("${S::class.simpleName}, but ${step()}") { step().let { it is S && isIt(it) } }
+        until({ "${S::class.simpleName}, but ${step()}" }) { step().let { it is S && isIt(it) } }
         return step() as S
     }
 
@@ -101,7 +101,6 @@ class DevicesTest {
         val phone = open("phone")
         val connecting = phone.connect()
         connecting.start(false)
-        val step = connecting.reach<Step.ShowCode> { it.trouble != null }
-        assertEquals(Trouble.OFFLINE, step.trouble)
+        assertEquals(Trouble.OFFLINE, connecting.reach<Step.Failed>().trouble)
     }
 }

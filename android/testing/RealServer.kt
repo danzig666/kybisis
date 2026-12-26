@@ -53,10 +53,12 @@ class RealServer : AutoCloseable {
     }
 }
 
-fun until(what: String, isSo: () -> Boolean) {
+fun until(what: String, isSo: () -> Boolean) = until({ what }, isSo)
+
+fun until(what: () -> String, isSo: () -> Boolean) {
     val end = System.nanoTime() + 15_000_000_000
     while (!isSo()) {
-        check(System.nanoTime() < end) { "not in time: $what" }
+        check(System.nanoTime() < end) { "not in time: ${what()}" }
         Thread.sleep(20)
     }
 }
