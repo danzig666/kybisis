@@ -1,0 +1,27 @@
+[package]
+name = "kybisis-server"
+description = "The Kybisis storage service: SQLite, HTTPS and operator commands. It never sees content."
+version.workspace = true
+edition.workspace = true
+# The SQLite binding needs it. The core stays usable with the workspace's older minimum.
+rust-version = "1.89"
+license = "AGPL-3.0-only"
+publish.workspace = true
+
+[[bin]]
+name = "kybisis"
+path = "src/main.rs"
+
+[dependencies]
+kybisis-core = { path = "../core", default-features = false, features = ["sign"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint"] }
+sha2 = "0.11"
+fs4 = "1.1"
+tokio = { version = "1.55", features = ["rt-multi-thread", "sync", "time", "net", "macros", "signal"] }
+
+[dev-dependencies]
+kybisis-sim = { path = "../../sim" }
+tempfile = "3"
+
+[lints]
+workspace = true

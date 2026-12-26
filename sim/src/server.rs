@@ -13,15 +13,15 @@ use crate::check::{self, Violation};
 use crate::scenario::Bug;
 
 /// Entries per response, kept small so paging happens constantly.
-const READ_LIMIT: usize = 3;
+pub const READ_LIMIT: usize = 3;
 /// Changes per page of a snapshot.
 pub const PER_PAGE: Budget = Budget {
     changes: 2,
     bytes: usize::MAX,
 };
 /// Hard bound on the live tail.
-const MAX_TAIL: usize = 12;
-const PIN_MS: u64 = 10 * 60 * 1000;
+pub const MAX_TAIL: usize = 12;
+pub const PIN_MS: u64 = 10 * 60 * 1000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Roster {

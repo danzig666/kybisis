@@ -92,8 +92,28 @@ impl Counter {
     }
 }
 
+/// What reached the service, for comparing another implementation with the model.
+#[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)] // Nearly every event is the large one.
+pub enum Event {
+    /// Time passed: pins may have run out.
+    Reclaim {
+        now: u64,
+    },
+    Handled {
+        now: u64,
+        tag: [u8; 8],
+        message: Message,
+        response: Response,
+    },
+    Backup,
+    Restore,
+}
+
 #[derive(Clone, Debug)]
 pub struct World {
+    /// Filled when present.
+    pub tape: Option<Vec<Event>>,
     scenario: &'static Scenario,
     bug: Option<Bug>,
     now: u64,
@@ -204,6 +224,7 @@ impl World {
             })
             .collect();
         World {
+            tape: None,
             scenario,
             bug,
             now: START_MS,
@@ -219,6 +240,19 @@ impl World {
             removed: BTreeMap::new(),
             removals: 0,
         }
+    }
+
+    fn record(&mut self, event: impl FnOnce() -> Event) {
+        if let Some(tape) = &mut self.tape {
+            tape.push(event());
+        }
+    }
+
+    /// Lets the service drop what nobody needs any more.
+    fn reclaim(&mut self) {
+        let now = self.now;
+        self.record(|| Event::Reclaim { now });
+        self.server.reclaim(now);
     }
 
     pub fn step(&mut self, action: Action) -> Result<(), Violation> {
@@ -278,7 +312,7 @@ impl World {
             }
             Action::Tick(seconds) => {
                 self.now += u64::from(seconds) * 1000;
-                self.server.reclaim(self.now);
+                self.reclaim();
             }
             Action::Clock(i, kind) => {
                 let device = &mut self.devices[d(i)];
@@ -295,11 +329,15 @@ impl World {
                 device.rogue = !device.rogue;
             }
             Action::Backup => {
+                self.record(|| Event::Backup);
                 self.backup = Some(self.server.clone());
                 self.journal = self.server.transitions.clone();
             }
             Action::Restore => {
                 if let Some(backup) = &self.backup {
+                    if let Some(tape) = &mut self.tape {
+                        tape.push(Event::Restore);
+                    }
                     let id = self.server.restore_id + 1;
                     self.server = Server::restored(backup, &self.journal, id);
                     self.forget_undone_removals();
@@ -570,9 +608,16 @@ impl World {
         i: usize,
         message: &Message,
     ) -> Result<(Response, Option<Note>), Violation> {
-        self.server.reclaim(self.now);
+        self.reclaim();
         let tag = self.ids.tag();
         let response = self.server.handle(i, message, self.now, tag)?;
+        let now = self.now;
+        self.record(|| Event::Handled {
+            now,
+            tag,
+            message: message.clone(),
+            response: response.clone(),
+        });
         if self.scenario.journal_current {
             self.journal
                 .extend(self.server.transitions.iter().map(|(k, v)| (*k, v.clone())));
@@ -715,7 +760,7 @@ impl World {
         }
         // Past every stamp a rogue device can have issued.
         self.now += 3 * HOUR_MS;
-        self.server.reclaim(self.now);
+        self.reclaim();
         // Only what came from the service: unsent drafts may still be stamped, and are checked as
         // each device's own edits.
         let seen: Vec<View> = self
