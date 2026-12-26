@@ -50,7 +50,7 @@ async function join(page: Page, digits: string, other: Page) {
   await button(other, "Done").click();
 }
 
-test("everything works without what is newer than Chromium 68", async () => {
+test("everything works without library functions newer than Chromium 68", async () => {
   const old = async () => {
     const context = await site.device();
     await context.addInitScript(() => {
@@ -74,7 +74,7 @@ test("everything works without what is newer than Chromium 68", async () => {
         [Crypto.prototype, ["randomUUID"]],
         [IDBFactory.prototype, ["databases"]],
         [IDBTransaction.prototype, ["commit", "durability"]],
-        [window, ["queueMicrotask", "structuredClone", "WeakRef", "FinalizationRegistry", "AggregateError", "scheduler"]],
+        [window, ["queueMicrotask", "structuredClone", "WeakRef", "FinalizationRegistry", "AggregateError", "scheduler", "globalThis"]],
       ];
       for (const [target, names] of missing) for (const name of names) delete (target as any)[name];
     });
@@ -181,6 +181,7 @@ test("a userscript syncs on sites that forbid every connection", async () => {
   const other = await site.page(b, {}, `http://localhost:${port}/foreign`);
   // The page's own style hides every button. The panel's are not the page's.
   await button(shop, "Connect to another device").waitFor();
+  assert.equal(await shop.locator("main > button").isVisible(), false);
   await put(shop, "1", "Ran");
   await list(news, "Ran");
   await join(other, await setUp(shop), shop);
@@ -189,6 +190,7 @@ test("a userscript syncs on sites that forbid every connection", async () => {
   await put(news, "2", "Heat");
   await put(other, "3", "Alien");
   for (const page of [shop, news, other]) await list(page, "Ran,Heat,Alien");
+  assert.deepEqual(site.errors, []);
+  // Nothing of this went through the page itself, which may not do it.
   assert.equal(await shop.evaluate((url) => fetch(url).then(() => "reached", () => "refused"), server.origin), "refused");
-  assert.deepEqual(site.errors.filter((e) => !/Refused to connect|Connecting to|style/i.test(e)), []);
 });

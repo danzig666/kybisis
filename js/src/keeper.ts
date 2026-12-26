@@ -43,7 +43,7 @@ export class Keeper {
   /** Reads what others wrote. Undefined if the store has no device. */
   refresh(): Promise<Device | undefined> {
     return this.queue(async () => {
-      if (await this.reload()) this.onChange();
+      await this.reload();
       return this.current;
     });
   }
@@ -128,24 +128,24 @@ export class Keeper {
     this.stale = true;
     try {
       await this.reload();
-      this.onChange();
     } catch {
       // The next step tries again.
     }
   }
 
-  private async reload(): Promise<boolean> {
-    if (!this.stale) return false;
+  /** Whichever step gets here first has to say what is new. The others find nothing to load. */
+  private async reload(): Promise<void> {
+    if (!this.stale) return;
     // First, because somebody may write again while this reads.
     this.stale = false;
     try {
       const { revision, entries } = await this.store.load();
       this.current = Device.load(entries);
       this.revision = revision;
-      return true;
     } catch (error) {
       this.stale = true;
       throw failed(error);
     }
+    this.onChange();
   }
 }

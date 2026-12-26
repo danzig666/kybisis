@@ -66,7 +66,12 @@ where it then has no style. The policy needs `connect-src` with the address of t
 
 An app that draws its own screens can use `Connecting`, which has the same steps without any drawing.
 
+On a television, `settings.focus()` puts the focus into the panel when the user moves to it, and the arrow
+keys that lead out of it are left to the app.
+
 ## Userscripts
+
+Not tried in a real manager yet.
 
 ```js
 // ==UserScript==
@@ -82,19 +87,21 @@ An app that draws its own screens can use `Connecting`, which has the same steps
 // @connect  sync.example.org
 // ==/UserScript==
 
-const manager = {
-  getValue: GM.getValue, setValue: GM.setValue, deleteValue: GM.deleteValue, listValues: GM.listValues,
-  xmlHttpRequest: GM.xmlHttpRequest,
-  // Without this one, tabs hear of each other a few seconds later.
-  addValueChangeListener: typeof GM_addValueChangeListener === "function" ? GM_addValueChangeListener : undefined,
-};
-const host = Kybisis.userscriptHost(manager);
-const sync = await Kybisis.Kybisis.open({
-  app: "org.example.favourites",
-  relay: "https://sync.example.org",
-  host,
-  store: new Kybisis.UserscriptStore(manager, "favourites", host),
-});
+(async () => {
+  const manager = {
+    getValue: GM.getValue, setValue: GM.setValue, deleteValue: GM.deleteValue, listValues: GM.listValues,
+    xmlHttpRequest: GM.xmlHttpRequest,
+    // Without this one, tabs hear of each other a few seconds later.
+    addValueChangeListener: typeof GM_addValueChangeListener === "function" ? GM_addValueChangeListener : undefined,
+  };
+  const host = Kybisis.userscriptHost(manager);
+  const sync = await Kybisis.Kybisis.open({
+    app: "org.example.favourites",
+    relay: "https://sync.example.org",
+    host,
+    store: new Kybisis.UserscriptStore(manager, "favourites", host),
+  });
+})();
 ```
 
 Read [what a userscript cannot protect](platforms.md#userscripts) first. Do not put `sync` on `window`, and

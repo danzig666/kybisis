@@ -13,7 +13,7 @@ const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="v
 
 /** Somebody else's page, for userscripts. */
 const FOREIGN = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Shop</title>
-<style>button { display: none }</style><main><ul></ul></main></html>`;
+<style>button { display: none !important }</style><main><ul></ul><button>Buy</button></main></html>`;
 
 /** Another origin than the service, with a policy as strict as a careful website's. */
 export class Site {
@@ -34,10 +34,11 @@ export class Site {
     const server = createServer((request, response) => {
       const { pathname, searchParams } = new URL(request.url!, "http://localhost");
       const connect = pathname === "/foreign" ? "'none'" : service;
+      const styles = pathname === "/foreign" ? "style-src 'unsafe-inline'; " : "";
       if (!searchParams.has("lax")) {
         response.setHeader(
           "content-security-policy",
-          `default-src 'none'; script-src 'self'; connect-src ${connect}; frame-ancestors 'none'; ` +
+          `default-src 'none'; script-src 'self'; connect-src ${connect}; ${styles}frame-ancestors 'none'; ` +
             "require-trusted-types-for 'script'",
         );
       }

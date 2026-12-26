@@ -342,3 +342,18 @@ test("a tab that was idle syncs once another tab has connected the device", asyn
   assert.equal(two.devices().length, 1);
   assert.deepEqual(titles(two), ["Ran"]);
 });
+
+test("a tab shows what another one wrote, whatever it is doing at that moment", async () => {
+  const share = storage();
+  const [one, two] = [await open({ store: share() }), await open({ store: share() })];
+  let shown = "";
+  films(two).subscribe((items) => (shown = items.map((f) => f.fields.title).join()));
+  for (let steps = 0; steps < 60; steps++) {
+    const edit = films(one).put("1", { title: `edit ${steps}` });
+    for (let n = 0; n < steps; n++) await Promise.resolve();
+    // Such steps change nothing: asking what to send, or an answer without news.
+    const idle = Array.from({ length: 5 }, () => two.session.keeper.update(() => undefined));
+    await Promise.all([edit, ...idle]);
+    await until(`edit ${steps} is shown`, () => shown === `edit ${steps}`, 5000);
+  }
+});

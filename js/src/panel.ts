@@ -21,6 +21,12 @@ export interface PanelOptions {
 
 export interface Panel {
   element: HTMLElement;
+  /**
+   * Puts the focus on what the user most likely wants. Nothing outside can reach the buttons inside,
+   * so an app for a remote control calls this, or `element.focus()`, when the user goes to the panel.
+   * At the edge of the panel, arrow keys are left to the app.
+   */
+  focus(): void;
   /** Ends a connection that is not complete. Call this when the page with the element closes. */
   close(): void;
 }
@@ -78,7 +84,7 @@ const isTelevision = () => typeof navigator !== "undefined" && /Web0S|WebOS|Tize
 
 export function panel(sync: Kybisis, options: PanelOptions = {}): Panel {
   const drawn = new Drawn(sync, options);
-  return { element: drawn.element, close: () => drawn.close() };
+  return { element: drawn.element, focus: () => drawn.focus(), close: () => drawn.close() };
 }
 
 /** Asks before something that cannot be taken back. */
@@ -145,6 +151,12 @@ class Drawn {
     root.appendChild(this.body);
     root.appendChild(this.live);
     this.body.addEventListener("keydown", (event) => this.key(event));
+    if (this.remote) {
+      this.element.tabIndex = -1;
+      this.element.style.outline = "none";
+      // This also hears when something inside gets the focus. Then there is nothing to do.
+      this.element.addEventListener("focus", () => this.focus());
+    }
 
     this.status = sync.status;
     this.flow = new Connecting(sync, (step) => this.onStep(step));
@@ -160,6 +172,15 @@ class Drawn {
     });
     this.draw();
     void this.ask();
+  }
+
+  focus(): void {
+    if (this.focused()) return;
+    const all = Array.from(this.body.querySelectorAll<HTMLElement>("[data-name]"));
+    const first = all.filter((e) => e.classList.contains("main"))[0] ?? all[0];
+    const title = this.body.querySelector("h2")!;
+    // A remote control needs something to press. A screen reader starts with the title.
+    (this.remote ? (first ?? title) : title).focus();
   }
 
   close(): void {
@@ -343,9 +364,7 @@ class Drawn {
       again.focus();
       if (selection !== null && again instanceof HTMLInputElement) again.setSelectionRange(selection, selection);
     } else if (isNew || hadFocus) {
-      // A remote control needs something to press. A screen reader starts with the title.
-      const first = all.filter((e) => e.classList.contains("main"))[0] ?? all[0];
-      (this.remote ? (first ?? title) : title).focus();
+      this.focus();
     }
   }
 

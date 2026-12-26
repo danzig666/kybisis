@@ -11,7 +11,7 @@ import { build } from "esbuild";
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 
 /** webOS 5.x. Newer syntax is rewritten. `src/old-engines.ts` has the missing library functions. */
-const common = { bundle: true, minify: true, target: "chrome68", charset: "ascii", metafile: true };
+const common = { bundle: true, minify: !process.env.KYBISIS_READABLE, target: "chrome68", charset: "ascii", metafile: true };
 
 rmSync(here("dist"), { recursive: true, force: true });
 const results = await Promise.all([

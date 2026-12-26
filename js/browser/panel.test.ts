@@ -124,10 +124,9 @@ test("a remote control is enough", async () => {
     const active = document.activeElement?.shadowRoot?.activeElement;
     return (active as HTMLElement | null)?.dataset.name;
   });
-  await tv.evaluate(() => {
-    const root = document.querySelector("main > div")!.shadowRoot!;
-    root.querySelector<HTMLElement>("button")!.focus();
-  });
+  // As an app does when the user moves to the panel.
+  await tv.evaluate(() => document.querySelector<HTMLElement>("main > div")!.focus());
+  assert.equal(await focused(), "connect");
   await tv.keyboard.press("Enter");
   await tv.locator(".qr").waitFor();
   await picture(tv, "code-tv");
