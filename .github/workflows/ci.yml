@@ -1,0 +1,98 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST: 1.100.0
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install ${{ env.RUST }} --profile minimal --component clippy,rustfmt
+      - run: rustup default ${{ env.RUST }}
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo run --locked -p kybisis-fixtures -- --check
+
+  simulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install ${{ env.RUST }} --profile minimal
+      - run: rustup default ${{ env.RUST }}
+      - run: cargo build --release --locked -p kybisis-sim
+      - name: Broken rules are noticed
+        run: target/release/kybisis-sim bugs
+      - name: Every short schedule
+        run: target/release/kybisis-sim exhaustive --depth 5
+      # New schedules on every run. The seed is in the log and in the trace.
+      - name: Random schedules
+        run: target/release/kybisis-sim random --schedules 900_000 --seed $((GITHUB_RUN_ID * 1000000))
+      - name: Merge rule against the plan's own check
+        run: python3 tools/merge_oracle.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failing-traces
+          path: sim/failures/
+          if-no-files-found: ignore
+
+  javascript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run check -w js
+      - run: npm test -w js
+      - run: npm test -w prototypes/probe
+
+  # Shows that the core compiles for each platform, not that a client works there.
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - aarch64-apple-ios
+          - aarch64-linux-android
+          - armv7-linux-androideabi
+          - armv7-unknown-linux-gnueabi
+          - aarch64-unknown-linux-musl
+          - wasm32-unknown-unknown
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The oldest supported compiler.
+      - run: rustup toolchain install 1.88.0 --profile minimal --target ${{ matrix.target }}
+      - run: rustup default 1.88.0
+      - run: cargo build --locked -p kybisis-core --target ${{ matrix.target }}
+      - name: Without content encryption, as in the server
+        run: cargo build --locked -p kybisis-core --no-default-features --target ${{ matrix.target }}
