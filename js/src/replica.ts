@@ -235,6 +235,35 @@ export class Replica {
     this.id = id;
   }
 
+  /**
+   * Keeps what the app sees, and forgets the history it comes from. Goes on as a new author.
+   *
+   * Call this before the content becomes part of another vault. Deletions only mean something in the
+   * history they were made in. Elsewhere they would delete or replace records that have the same ID by
+   * chance.
+   */
+  leaveHistory(id: Bytes): void {
+    const seen = new Map(this.view().map((change) => [keyOf(change), change.state]));
+    // Only the parts of what is seen. An earlier deletion has beaten all others.
+    const kept = (change: Change): Change[] => {
+      const { vector, fields } = change.state;
+      const now = seen.get(keyOf(change));
+      const counts = fields && now?.fields && sameVector(now.vector, vector);
+      return counts ? [{ ...change, state: { vector: new Map(), fields } }] : [];
+    };
+    const confirmed = new View();
+    for (const [key, change] of this.confirmed.records) {
+      for (const record of kept(change)) {
+        confirmed.records.set(key, record);
+        confirmed.touched.add(key);
+      }
+    }
+    confirmed.held = this.confirmed.held.flatMap(kept);
+    this.confirmed = confirmed;
+    this.outbox = this.outbox.flatMap((p) => kept(p.change).map((change) => ({ ...p, change })));
+    this.id = id;
+  }
+
   get(collection: string, id: string): RecordState | undefined {
     const key = keyOf({ collection, id });
     let state = this.confirmed.records.get(key)?.state;

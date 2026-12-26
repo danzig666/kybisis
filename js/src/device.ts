@@ -29,7 +29,7 @@ import { Client, type StoredDownload } from "./sync.ts";
 import { decodeRoster } from "./wire.ts";
 
 const PHASES: readonly Phase[] = ["draft", "sent", "accepted"];
-const EXTRAS = ["roster", "batch", "pages_root", "create", "decision", "synced", "usage", "moved"] as const;
+const EXTRAS = ["roster", "batch", "pages_root", "create", "decision", "synced", "usage", "moved", "left", "afresh"] as const;
 export type Extra = (typeof EXTRAS)[number];
 
 /** Stands for the vault while there is none. */
@@ -170,6 +170,11 @@ export class Device {
     this.extras.clear();
   }
 
+  /** The vault that the content is from. */
+  get comesFrom(): Bytes | undefined {
+    return this.link ? this.link.place.vault : this.extras.get("left");
+  }
+
   /** What `identity` in a store says. */
   static linkOf(content: Bytes): { identity: Identity; place: Place } {
     return decodeIdentity(content);
@@ -192,13 +197,6 @@ export class Device {
     return remember([], history.map(([, content]) => decodeEntry(content)));
   }
 
-  /** Who writes the edits in a store. */
-  static authorIn(entries: ReadonlyMap<string, Bytes>): Bytes {
-    const state = entries.get("state");
-    const small = state && parts(decode(state), 2)[1];
-    return Array.isArray(small) && small[1] instanceof Uint8Array ? small[1] : NOWHERE;
-  }
-
   /** The confirmed records in a store. */
   static recordsIn(entries: ReadonlyMap<string, Bytes>): Map<string, Change> {
     const records = new Map<string, Change>();
@@ -208,24 +206,34 @@ export class Device {
     return records;
   }
 
-  /** Connects to a vault. What is here becomes part of it, unless `fresh` starts a new local copy. */
-  connect(identity: Identity, place: Place, fresh?: Bytes): void {
+  /**
+   * Connects to a vault as a new author with this `id`. What is here becomes part of it, unless this
+   * device starts `afresh`. Its deletions only count if it comes back to the vault that they were made in.
+   */
+  connect(identity: Identity, place: Place, id: Bytes, afresh = false): void {
     this.marked = "connect";
-    if (fresh) {
-      this.client = new Client(new Replica(fresh), place.vault);
+    const left = this.comesFrom;
+    if (afresh) {
+      this.client = new Client(new Replica(id), place.vault);
       this.history = [];
     } else {
+      if (!left || compareBytes(left, place.vault) !== 0) this.client.replica.leaveHistory(id);
       this.client.follow(place.vault);
     }
     this.enter(identity, place);
+    // Other tabs of a userscript have to give up what was here too.
+    if (afresh) this.extras.set("afresh", id);
     this.epoch++;
   }
 
   /** Forgets the vault and its keys, and keeps the content. */
   disconnect(): void {
+    const left = this.comesFrom;
     this.link = undefined;
     this.members = NOBODY;
     this.extras.clear();
+    // Where the content comes from.
+    if (left) this.extras.set("left", left);
     this.client.follow(NOWHERE);
     this.epoch++;
   }
