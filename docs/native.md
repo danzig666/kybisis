@@ -76,6 +76,8 @@ kyb_list_free(films);
 `text` makes a `KybText` from a string, see [the example](../crates/ffi/tests/app.c), which connects two
 apps with digits. The rules for memory and threads are at the top of the header.
 
+The library has all of it by default. `--no-default-features` leaves out the network stack and exported files.
+
 ## Kotlin, on Android
 
 Needs Android 8 or newer. Nothing is published, so an app takes [`android`](../android) into its own build.
@@ -188,7 +190,8 @@ let import = app.preview_import(&archive)?;              // what is missing here
 app.import(&archive, false)?;                            // true: the file's values replace those here
 ```
 
-In Kotlin these are `exportFile`, `previewImport` and `importFile`. They take a path. To let the user choose the
+In C these are `kyb_export`, `kyb_preview_import` and `kyb_import`, in Kotlin `exportFile`, `previewImport` and
+`importFile`. They take a path. To let the user choose the
 place on Android, write to the app's cache directory, copy the file to where the user wants it, and delete the first
 one.
 
@@ -245,5 +248,5 @@ the content.
 
 ## Not there yet
 
-These are only in the [TypeScript library](apps.md): Undo and the list of recent changes. The C interface
-cannot export and import yet, and the Android panel does not offer it.
+These are only in the [TypeScript library](apps.md): Undo and the list of recent changes. The
+Android panel does not offer exporting yet.

@@ -1623,6 +1623,112 @@ pub unsafe extern "C" fn kyb_forget_points(app: *const KybApp) -> i32 {
     })
 }
 
+// Exported files -------------------------------------------------------------------------------
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct KybImport {
+    size: usize,
+    added: usize,
+    different: usize,
+    deleted_here: usize,
+    same: usize,
+    created_ms: u64,
+}
+
+#[cfg(feature = "archive")]
+fn export(app: &App, path: &str) -> Result<String, Failure> {
+    Ok(app.export(path.as_ref())?)
+}
+
+/// Imports a file, or only looks at it if `overwrite` is absent.
+#[cfg(feature = "archive")]
+fn import(
+    app: &App,
+    path: &str,
+    passphrase: &str,
+    overwrite: Option<bool>,
+) -> Result<KybImport, Failure> {
+    let archive = kybisis_client::read_archive(path.as_ref(), passphrase)?;
+    let import = match overwrite {
+        Some(overwrite) => app.import(&archive, overwrite)?,
+        None => app.preview_import(&archive)?,
+    };
+    Ok(KybImport {
+        size: size_of::<KybImport>(),
+        added: import.added.len(),
+        different: import.different.len(),
+        deleted_here: import.deleted_here.len(),
+        same: import.same,
+        created_ms: archive.header.created_ms,
+    })
+}
+
+#[cfg(not(feature = "archive"))]
+fn export(_: &App, _: &str) -> Result<String, Failure> {
+    Err(invalid("this library was built without exported files"))
+}
+
+#[cfg(not(feature = "archive"))]
+fn import(_: &App, _: &str, _: &str, _: Option<bool>) -> Result<KybImport, Failure> {
+    Err(invalid("this library was built without exported files"))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_export(
+    app: *const KybApp,
+    path: KybText,
+    passphrase: *mut *mut KybBuffer,
+) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let (app, path, place) = unsafe { (see(app)?, text(path)?, change(passphrase)?) };
+        *place = give(KybBuffer(export(&app.app, path)?.into_bytes()));
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_preview_import(
+    app: *const KybApp,
+    path: KybText,
+    passphrase: KybText,
+    result: *mut KybImport,
+) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let (app, path) = unsafe { (see(app)?, text(path)?) };
+        // SAFETY: The rules of the header.
+        let (passphrase, place) = unsafe { (text(passphrase)?, change(result)?) };
+        check_size::<KybImport>(place.size)?;
+        *place = import(&app.app, path, passphrase, None)?;
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_import(
+    app: *const KybApp,
+    path: KybText,
+    passphrase: KybText,
+    overwrite: bool,
+    result: *mut KybImport,
+) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let (app, path, passphrase) = unsafe { (see(app)?, text(path)?, text(passphrase)?) };
+        // Before anything is changed.
+        if !result.is_null() {
+            // SAFETY: The rules of the header.
+            check_size::<KybImport>(unsafe { see(result) }?.size)?;
+        }
+        let done = import(&app.app, path, passphrase, Some(overwrite))?;
+        // SAFETY: The rules of the header.
+        unsafe { put(result, done) };
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicUsize;
