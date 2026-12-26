@@ -1,0 +1,45 @@
+[package]
+name = "kybisis-server"
+description = "The Kybisis storage service: SQLite, HTTPS and operator commands. It never sees content."
+version.workspace = true
+edition.workspace = true
+# The SQLite binding needs it. The core stays usable with the workspace's older minimum.
+rust-version = "1.89"
+license = "AGPL-3.0-only"
+publish.workspace = true
+
+[[bin]]
+name = "kybisis"
+path = "src/main.rs"
+
+[dependencies]
+kybisis-core = { path = "../core", default-features = false, features = ["sign"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint"] }
+sha2 = "0.11"
+fs4 = "1.1"
+tokio = { version = "1.55", features = ["rt-multi-thread", "sync", "time", "net", "macros", "signal"] }
+hyper = { version = "1", default-features = false, features = ["server", "http1", "http2"] }
+http-body-util = "0.1"
+hyper-util = { version = "0.1", default-features = false, features = ["server-auto", "tokio"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "hyper-rustls", "rcgen"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+x509-parser = { version = "0.18", default-features = false }
+toml = { version = "1", default-features = false, features = ["display", "parse", "serde", "std"] }
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+
+# Only for its feature: without it, building on Windows needs an assembler.
+[target.'cfg(windows)'.dependencies]
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+
+[dev-dependencies]
+kybisis-client = { path = "../client" }
+kybisis-sim = { path = "../../sim" }
+tempfile = "3"
+ureq = { version = "3.6", default-features = false }
+
+[lints]
+workspace = true

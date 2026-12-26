@@ -32,6 +32,9 @@ impl RecordKey {
     }
 }
 
+/// Largest encoded change an application may submit. Batches and pages have room for several.
+pub const MAX_CHANGE_BYTES: usize = 64 * 1024;
+
 /// One change as it travels: a record and the state to merge into it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
@@ -65,6 +68,42 @@ impl Change {
     pub fn decode(bytes: &[u8]) -> Result<Change, Error> {
         Change::from_value(&cbor::decode(bytes)?)
     }
+
+    /// Bytes this change takes on the wire. Zero if it cannot be encoded, which `Replica` rules
+    /// out before a change gets in.
+    pub fn size(&self) -> usize {
+        self.encode().map_or(0, |bytes| bytes.len())
+    }
+
+    /// Divides a record that has grown past `max` bytes over several changes with the same
+    /// deletion vector. Merging them gives the record back. Every part has at least one field.
+    pub fn split(self, max: usize) -> Vec<Change> {
+        if self.size() <= max {
+            return vec![self];
+        }
+        let Change { key, state } = self;
+        let Body::Live(fields) = state.body else {
+            return vec![Change { key, state }];
+        };
+        let part = |fields: Fields| Change {
+            key: key.clone(),
+            state: RecordState::live(state.vector.clone(), fields),
+        };
+        let empty = part(Fields::new()).size();
+        let (mut parts, mut open, mut used) = (Vec::new(), Fields::new(), empty);
+        for (name, write) in fields {
+            let one = Fields::from([(name, write)]);
+            let size = part(one.clone()).size() - empty;
+            if !open.is_empty() && used + size > max {
+                parts.push(part(std::mem::take(&mut open)));
+                used = empty;
+            }
+            open.extend(one);
+            used += size;
+        }
+        parts.push(part(open));
+        parts
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +132,8 @@ pub enum EditError {
     NotDeleted,
     /// A value cannot be encoded.
     Unencodable(Error),
+    /// The edit exceeds [`MAX_CHANGE_BYTES`].
+    TooLarge { bytes: usize },
 }
 
 /// Everything the service holds through some cursor, in the form a snapshot carries.
@@ -234,6 +275,26 @@ impl Replica {
         }
     }
 
+    /// The parts that have to be stored, besides `confirmed` and `outbox`.
+    pub fn clocks(&self) -> (Hlc, Hlc) {
+        (self.settled, self.clock)
+    }
+
+    pub fn from_stored(
+        id: ReplicaId,
+        (settled, clock): (Hlc, Hlc),
+        confirmed: View,
+        outbox: Vec<Pending>,
+    ) -> Replica {
+        Replica {
+            id,
+            confirmed,
+            outbox,
+            settled,
+            clock,
+        }
+    }
+
     pub fn id(&self) -> ReplicaId {
         self.id
     }
@@ -365,17 +426,24 @@ impl Replica {
         }
         // With an unusable clock the stamp only orders local drafts; `settle_drafts` replaces it.
         let now = time.adjusted().unwrap_or(0);
-        let stamp = self.clock.tick(now, self.id);
+        let mut clock = self.clock;
+        let stamp = clock.tick(now, self.id);
         let fields = ops
             .into_iter()
             .map(|(name, op)| (name, FieldWrite { stamp, op }))
             .collect();
+        let change = Change {
+            key,
+            state: RecordState::live(vector, fields),
+        };
+        let bytes = change.size();
+        if bytes > MAX_CHANGE_BYTES {
+            return Err(EditError::TooLarge { bytes });
+        }
+        self.clock = clock;
         self.outbox.push(Pending {
             op_id,
-            change: Change {
-                key,
-                state: RecordState::live(vector, fields),
-            },
+            change,
             phase: Phase::Draft,
         });
         Ok(())
@@ -424,14 +492,19 @@ impl Replica {
 
     /// The drafts and possibly-lost sends to submit next. They become immutable: persist that
     /// before the request leaves the device.
-    pub fn take_batch(&mut self, max: usize) -> Vec<Pending> {
+    pub fn take_batch(&mut self, max: usize, max_bytes: usize) -> Vec<Pending> {
         let mut batch = Vec::new();
+        let mut used = 0;
         for pending in &mut self.outbox {
             if batch.len() == max {
                 break;
             }
             if pending.phase == Phase::Accepted {
                 continue;
+            }
+            used += pending.change.size();
+            if used > max_bytes && !batch.is_empty() {
+                break;
             }
             pending.phase = Phase::Sent;
             // Republished state can carry other authors' stamps, which say nothing about our clock.
@@ -492,6 +565,7 @@ impl Replica {
         let mut missing: Vec<Pending> = previous
             .changes()
             .filter(|c| !self.confirmed.contains(c))
+            .flat_map(|c| c.split(MAX_CHANGE_BYTES))
             .map(|change| Pending {
                 op_id: fresh_op_id(),
                 change,

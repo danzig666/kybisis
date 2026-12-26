@@ -1,0 +1,119 @@
+#!/bin/bash
+# Installs the server on THIS machine with a certificate from a test authority, uses it, restores a
+# backup and puts nginx in front. It changes system files, so run it only on a throwaway machine.
+#
+#   sudo tools/install-test.sh <directory with kybisis and kybisis-client> <Pebble's source, built>
+set -euo pipefail
+
+bin=$(realpath "$1")
+pebble=$(realpath "$2")
+name=sync.example.test
+work=$(mktemp -d)
+chmod 755 "$work"
+[ "${CI:-}" = true ] || { echo "Set CI=true to say that this machine can be thrown away." >&2; exit 1; }
+
+step() { printf '\n== %s\n' "$*"; }
+fail() { echo "FAILED: $*" >&2; journalctl -u kybisis --no-pager -n 40 >&2; tail -n 20 "$work/pebble.log" >&2; exit 1; }
+client() { "$bin/kybisis-client" --data "$work/$1.db" "${@:2}"; }
+
+step "DNS and a certificate authority, which a real installation has already"
+echo "127.0.0.1 $name" >> /etc/hosts
+cat > "$work/pebble.json" <<END
+{"pebble": {"listenAddress": "127.0.0.1:14000", "managementListenAddress": "127.0.0.1:15000",
+ "certificate": "$pebble/test/certs/localhost/cert.pem", "privateKey": "$pebble/test/certs/localhost/key.pem",
+ "httpPort": 80, "tlsPort": 443, "profiles": {"default": {"description": "", "validityPeriod": 7776000}}}}
+END
+(cd "$pebble" && exec ./pebble -config "$work/pebble.json") > "$work/pebble.log" 2>&1 &
+trap 'kill %1' EXIT
+trap 'fail "line $LINENO"' ERR
+install -m 644 "$pebble/test/certs/pebble.minica.pem" /etc/pebble-ca.pem
+for _ in $(seq 50); do curl -sk -o /dev/null https://localhost:15000/roots/0 && break; sleep 0.2; done
+curl -skf https://localhost:15000/roots/0 > /usr/local/share/ca-certificates/pebble-root.crt
+update-ca-certificates > /dev/null
+
+step "Install"
+begun=$SECONDS
+"$bin/kybisis" install --domain "$name" --agree-tos \
+  --acme-directory https://localhost:14000/dir --acme-ca /etc/pebble-ca.pem | tee "$work/install.txt" || fail "install"
+link=$(grep -o "https://$name/c#setup=.*" "$work/install.txt") || fail "no link"
+client a create "$link" --app test
+client a put notes 1 text=hello
+client a sync
+took=$((SECONDS - begun))
+echo "From nothing to a synced edit: $took seconds"
+[ "$took" -lt 300 ] || fail "it took longer than five minutes"
+
+step "HTTPS"
+[ "$(curl -sS --http2 -o /dev/null -w '%{http_code} %{http_version}' "https://$name/healthz")" = "200 2" ] || fail "HTTP/2"
+[ "$(curl -sS --http1.1 -o /dev/null -w '%{http_code}' "https://$name/healthz")" = 200 ] || fail "HTTP/1.1"
+
+step "Another device"
+client a grant "$work/grant"
+client b join "$work/grant"
+client b get notes 1 | grep hello > /dev/null || fail "the second device lacks the edit"
+
+step "Permissions"
+[ "$(ps -o user= -C kybisis | sort -u)" = kybisis ] || fail "it runs as another user"
+[ "$(stat -c '%U %a' /var/lib/kybisis)" = "kybisis 700" ] || fail "the data directory is open"
+[ "$(stat -c %a /var/lib/kybisis/control)" = 600 ] || fail "the control file is open"
+systemd-analyze security kybisis --no-pager | tail -n 1
+
+step "A changed configuration"
+sed -i 's/^default_vault_mib = 1$/default_vault_mib = 8/' /etc/kybisis/kybisis.toml
+kybisis config check | grep "from 1 to 8 MiB for 1 of 1" || fail "no preview"
+systemctl reload kybisis
+client a usage | grep "of 8388608" || fail "the allowance did not change"
+
+step "Restart, and update with the same command"
+before=$(md5sum /var/lib/kybisis/acme/*)
+systemctl restart kybisis
+"$bin/kybisis" install --domain "$name" --agree-tos > /dev/null || fail "update"
+[ "$before" = "$(md5sum /var/lib/kybisis/acme/*)" ] || fail "it requested another certificate"
+client b sync
+
+step "Backup and restore"
+backup=$(kybisis backup "$work/backups")
+client a put notes 2 text=later
+client a sync
+systemctl stop kybisis
+kybisis restore --from "$backup"
+systemctl start kybisis
+for _ in $(seq 50); do kybisis status > /dev/null 2>&1 && break; sleep 0.2; done
+kybisis status
+kybisis status | grep "awaiting confirmation  1" > /dev/null || fail "the vault is not held"
+client b sync | grep restored > /dev/null || fail "the device does not notice"
+client a confirm
+client b sync
+client b get notes 2 | grep later > /dev/null || fail "the later edit is lost"
+
+step "Behind nginx"
+cat /var/lib/kybisis/acme/$name-*.pem > /etc/nginx/kybisis.pem
+python3 - <<'END'
+import re
+path = "/etc/kybisis/kybisis.toml"
+text = open(path).read()
+text = re.sub(r'(?m)^listen = .*', 'listen = "127.0.0.1:8787"', text)
+text = re.sub(r'(?s)\[tls\].*?\n\n', '[tls]\nmode = "off"\nbehind_proxy = true\n\n', text)
+open(path, "w").write(text)
+END
+cat > /etc/nginx/nginx.conf <<END
+events {}
+http {
+  server {
+    listen 443 ssl;
+    server_name $name;
+    ssl_certificate /etc/nginx/kybisis.pem;
+    ssl_certificate_key /etc/nginx/kybisis.pem;
+$(sed -n '/^```nginx$/,/^```$/p' "$(dirname "$0")/../docs/server.md" | sed '/^```/d')
+  }
+}
+END
+systemctl restart kybisis
+systemctl restart nginx
+for _ in $(seq 50); do curl -sf -o /dev/null "https://$name/healthz" && break; sleep 0.2; done
+client a put notes 3 text=proxied
+client a sync
+client b sync
+client b get notes 3 | grep proxied > /dev/null || fail "it does not work behind a proxy"
+
+step "Everything works"

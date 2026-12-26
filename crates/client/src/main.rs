@@ -1,0 +1,270 @@
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::{Parser, Subcommand};
+use kybisis_client::{Error, Grant, Outcome, Session};
+use kybisis_core::cbor::Value;
+use kybisis_core::wire::to_text;
+
+/// A Kybisis device on the command line
+#[derive(Debug, Parser)]
+#[command(version)]
+struct Cli {
+    /// The local copy. It contains the keys of the vault.
+    #[arg(long, global = true, default_value = "kybisis-device.db")]
+    data: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Create a vault with a link from the operator of a service
+    Create {
+        link: String,
+        /// Name of the application the data belongs to
+        #[arg(long)]
+        app: String,
+    },
+    /// Write a file that connects another device. Whoever reads it can read the vault.
+    Grant {
+        file: PathBuf,
+        /// Let the other device manage the vault as well
+        #[arg(long)]
+        admin: bool,
+    },
+    /// Connect to a vault with a file from `grant`
+    Join {
+        file: PathBuf,
+    },
+    /// Add or change a record: name=text, or name:=5, name:=true, name:=null
+    Put {
+        collection: String,
+        id: String,
+        #[arg(required = true)]
+        fields: Vec<String>,
+    },
+    /// Remove one field of a record
+    Clear {
+        collection: String,
+        id: String,
+        field: String,
+    },
+    Delete {
+        collection: String,
+        id: String,
+    },
+    Get {
+        collection: String,
+        id: String,
+    },
+    List {
+        collection: String,
+    },
+    /// Send and receive once
+    Sync,
+    /// Keep synchronizing and say when something arrives
+    Watch,
+    /// Replace the log of changes with a new snapshot
+    Compact,
+    /// Show how much of its allowance the vault uses
+    Usage,
+    /// After the service was restored: accept its copy of this vault
+    Confirm,
+}
+
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("kybisis-client: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<(), Error> {
+    let data = &cli.data;
+    match cli.command {
+        Command::Create { link, app } => {
+            let session = Session::create(data, &link, &app)?;
+            println!("Created vault {}", to_text(&session.vault().0));
+        }
+        Command::Grant { file, admin } => {
+            let grant = Session::open(data)?.grant(admin)?;
+            write_secret(&file, &grant.encode()?)?;
+            println!(
+                "Move {} to the other device and delete it afterwards.",
+                file.display()
+            );
+        }
+        Command::Join { file } => {
+            let text = std::fs::read_to_string(&file)
+                .map_err(|e| Error::Local(format!("{}: {e}", file.display())))?;
+            let mut session = Session::join(data, &Grant::decode(&text)?)?;
+            report(session.sync()?, &session);
+        }
+        Command::Put {
+            collection,
+            id,
+            fields,
+        } => {
+            let fields = fields
+                .iter()
+                .map(|text| parse_field(text))
+                .collect::<Result<BTreeMap<_, _>, _>>()?;
+            Session::open(data)?.put(&collection, &id, fields)?;
+        }
+        Command::Clear {
+            collection,
+            id,
+            field,
+        } => Session::open(data)?.clear(&collection, &id, &field)?,
+        Command::Delete { collection, id } => Session::open(data)?.delete(&collection, &id)?,
+        Command::Get { collection, id } => match Session::open(data)?.get(&collection, &id) {
+            Some(fields) => print_record(&id, &fields),
+            None => return Err(Error::Local("there is no such record".to_owned())),
+        },
+        Command::List { collection } => {
+            for (id, fields) in Session::open(data)?.list(&collection) {
+                print_record(&id, &fields);
+            }
+        }
+        Command::Sync => {
+            let mut session = Session::open(data)?;
+            report(session.sync()?, &session);
+        }
+        Command::Watch => watch(Session::open(data)?)?,
+        Command::Compact => {
+            let mut session = Session::open(data)?;
+            session.sync()?;
+            let done = session.compact()?;
+            println!(
+                "{}",
+                if done {
+                    "Compacted"
+                } else {
+                    "Nothing was changed"
+                }
+            );
+        }
+        Command::Usage => {
+            let usage = Session::open(data)?.usage()?;
+            println!("{} of {} bytes", usage.used_bytes, usage.limit_bytes);
+        }
+        Command::Confirm => {
+            let mut session = Session::open(data)?;
+            session.confirm()?;
+            report(session.sync()?, &session);
+        }
+    }
+    Ok(())
+}
+
+fn watch(mut session: Session) -> Result<(), Error> {
+    let mut last = None;
+    let mut pause = 1;
+    loop {
+        match session.wait(25) {
+            Ok(outcome) => {
+                pause = 1;
+                if last != Some(outcome) {
+                    report(outcome, &session);
+                    last = Some(outcome);
+                }
+                if matches!(outcome, Outcome::Removed | Outcome::Unknown) {
+                    return Ok(());
+                }
+            }
+            Err(error @ Error::Offline(_)) => {
+                if last.take().is_some() {
+                    println!("{error}");
+                }
+                std::thread::sleep(Duration::from_secs(pause));
+                pause = (pause * 2).min(60);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn report(outcome: Outcome, session: &Session) {
+    println!(
+        "{}",
+        match outcome {
+            Outcome::Current => "Up to date",
+            Outcome::Full => "The vault is full. Edits are kept on this device.",
+            Outcome::ReadOnly => "The service was restored. An administrator has to run `confirm`.",
+            Outcome::Unknown => "The service does not know this vault. The local copy is kept.",
+            Outcome::Removed => "This device was removed. The local copy is kept.",
+        }
+    );
+    if session.waiting() > 0 {
+        println!("{} edits wait to be sent", session.waiting());
+    }
+}
+
+fn parse_field(text: &str) -> Result<(String, Value), Error> {
+    let bad = || Error::Invalid(format!("{text} is not name=text or name:=value"));
+    let (name, value) = text.split_once('=').ok_or_else(bad)?;
+    let (name, value) = match name.strip_suffix(':') {
+        None => (name, Value::text(value)),
+        Some(name) => (
+            name,
+            match value {
+                "null" => Value::Null,
+                "true" => Value::Bool(true),
+                "false" => Value::Bool(false),
+                number => Value::number(number.parse().map_err(|_| bad())?)?,
+            },
+        ),
+    };
+    if name.is_empty() {
+        return Err(bad());
+    }
+    Ok((name.to_owned(), value))
+}
+
+fn print_record(id: &str, fields: &BTreeMap<String, Value>) {
+    println!("{id}");
+    for (name, value) in fields {
+        println!("  {name}: {}", show(value));
+    }
+}
+
+fn show(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_owned(),
+        Value::Bool(b) => b.to_string(),
+        Value::Int(n) => n.to_string(),
+        Value::Float(n) => n.to_string(),
+        Value::Bytes(b) => format!("{} bytes", b.len()),
+        // Quoted, so that content cannot pretend to be other output or control the terminal.
+        Value::Text(t) => format!("{t:?}"),
+        Value::Array(items) => format!(
+            "[{}]",
+            items.iter().map(show).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Map(map) => format!(
+            "{{{}}}",
+            map.iter()
+                .map(|(k, v)| format!("{k:?}: {}", show(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+fn write_secret(path: &Path, text: &str) -> Result<(), Error> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(path)
+        .and_then(|mut file| writeln!(file, "{text}"))
+        .map_err(|e| Error::Local(format!("{}: {e}", path.display())))
+}

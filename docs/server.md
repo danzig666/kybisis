@@ -1,0 +1,149 @@
+# Running a server
+
+**Experimental. Do not use it for real data.** The protocol will change without a way to convert what
+is stored.
+
+One program, `kybisis`, is the service and its administration. It keeps everything in one SQLite file.
+It stores only encrypted content, but it does see IP addresses, sizes and times.
+
+## Get the program
+
+There is no release yet. Either build it with `cargo build --release -p kybisis-server`, which needs
+Rust 1.89 and a C compiler, or take the artifact `kybisis-x86_64-unknown-linux-musl` or
+`kybisis-aarch64-unknown-linux-musl` from a run of the `ci` workflow on GitHub. Those run on any Linux.
+Build the server alone: a build of the whole workspace also puts the client's encryption code into it.
+
+## Try it
+
+```sh
+kybisis
+```
+
+This starts a service in `./kybisis-data` that only the same machine can reach, and prints a link for
+the first app.
+
+## Install on Linux
+
+You need:
+
+- a Linux machine with systemd, on x86-64 or 64-bit ARM;
+- a DNS name with an A or AAAA record for this machine. If both exist, both must be right;
+- port 443 reachable from the internet and free on the machine. Port 80 is not used.
+
+```sh
+sudo ./kybisis install --domain sync.example.org --agree-tos
+```
+
+`--agree-tos` accepts the terms of Let's Encrypt, which issues the certificate. `--dry-run` shows what
+would be done. The installer creates the user `kybisis`, puts the program in `/usr/local/bin`, writes
+`/etc/kybisis/kybisis.toml` and a systemd unit, waits for the certificate and prints a link for the
+first app. Data is in `/var/lib/kybisis`.
+
+To **update**, run the same command with the new program. It keeps configuration and data.
+
+## Behind another web server or a tunnel
+
+```sh
+sudo ./kybisis install --domain sync.example.org --behind-proxy
+```
+
+The service then listens on `127.0.0.1:8787` without encryption, and the other server does HTTPS. It
+must pass on path, query and headers unchanged, not cache, and wait at least 60 seconds for an answer.
+For nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8787;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_read_timeout 90s;
+}
+```
+
+`proxy_pass` must have nothing after the port, or nginx rewrites the path and signatures fail. A
+Cloudflare Tunnel that points to `http://127.0.0.1:8787` should work the same way. That has not been
+tried yet.
+
+## Everyday commands
+
+| Command | |
+|---|---|
+| `sudo kybisis link` | A link that creates one vault. It works once, for 15 minutes. |
+| `sudo kybisis status` | Certificate, number of vaults, disk space, last backup |
+| `sudo kybisis quota show` | What each vault uses |
+| `sudo kybisis quota set --vault=ID --mib 64` | A larger or smaller allowance for one vault |
+| `sudo kybisis quota clear --vault=ID` | Back to the default |
+| `sudo kybisis config check` | What is wrong with the edited configuration, or what it would change |
+| `sudo kybisis reload` | Apply it without a restart |
+
+Allowances apply at once, also to connected devices. A vault above its allowance keeps everything and
+can be read, but cannot grow.
+
+## Configuration
+
+`/etc/kybisis/kybisis.toml`. Only `origin`, `listen`, `data_dir` and `[tls]` are required. Unknown names
+are errors.
+
+| Name | Default | |
+|---|---|---|
+| `origin` | | What apps connect to, such as `https://sync.example.org`. Do not change it later: devices store it. |
+| `listen` | | Address and port |
+| `data_dir` | | Relative to the configuration file |
+| `create` | `"key"` | `"key"`: a new vault needs a link. `"closed"`: no new vaults. |
+| `browser_origins` | `[]` | Web pages that may use the service, such as `["https://app.example"]` |
+| `max_connections` | `4096` | |
+| `log_requests` | `false` | Kind, status and duration of each request. Never which vault. |
+| `[tls] mode` | | `"acme"`, `"files"` or `"off"` |
+| `[tls] agree_tos`, `contact`, `directory`, `directory_ca` | | For `acme`. The default directory is Let's Encrypt. |
+| `[tls] certificate`, `key` | | For `files`, in PEM. `reload` reads them again. |
+| `[tls] behind_proxy` | `false` | For `off`, when `origin` is `https` |
+| `[storage] default_vault_mib` | `1` | For every vault without an allowance of its own |
+| `[storage] fragment_kib`, `snapshot_page_kib` | `256` | Largest encrypted batch and page |
+| `[storage] read_page_kib` | `1024` | Largest answer to one read of the log |
+| `[storage] max_tail_entries` | `1024` | A device has to compact at this length of the log |
+| `[storage] staging_pool_mib` | `512` | Shared by all unfinished uploads |
+| `[storage] disk_reserve_mib` | `1024` | Writes stop when less is free |
+| `[backup] keep` | `7` | Daily copies in `data_dir/backups`. `0` turns them off. |
+
+`origin`, `listen`, `data_dir`, `max_connections`, `[tls]` and `[backup]` need a restart:
+`sudo systemctl restart kybisis`.
+
+## Backup and restore
+
+The daily copies are on the same disk, so they do not help when the machine is lost. Copy them
+elsewhere, or write one to another place while the service runs:
+
+```sh
+sudo kybisis backup /mnt/backup
+```
+
+The copy is checked before it gets its final name. Never copy `cell-0.db` with ordinary tools while the
+service runs.
+
+```sh
+sudo systemctl stop kybisis
+sudo kybisis restore --from /mnt/backup/kybisis-20261231T030000Z
+sudo systemctl start kybisis
+```
+
+On a new machine, install first with the same domain, then restore. The database that was there is kept
+beside the new one. After a restore every vault can be read but not changed, until one of its
+administrators confirms it: a backup can be older than what the devices have seen. The devices then
+send again what the backup lacks. `kybisis status` counts the vaults that still wait.
+
+A disk image or snapshot of a machine that was put back is also a restore, but the service cannot know
+that. Run `kybisis restore` with a backup from it instead of just starting it.
+
+## Not there yet
+
+Limits per address, removing a vault, moving to another address, a container image, and connecting
+devices by QR code or digits. Until then `kybisis-client` moves access between devices with a file:
+
+```sh
+kybisis-client create "https://sync.example.org/c#setup=..." --app notes
+kybisis-client put list 1 title="Hello" done:=false
+kybisis-client sync
+kybisis-client grant second-device       # move this file over a channel you trust, then delete it
+kybisis-client --data other.db join second-device
+kybisis-client --data other.db list list
+```

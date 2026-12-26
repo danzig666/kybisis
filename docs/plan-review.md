@@ -1,6 +1,6 @@
 # Review of the implementation plan, draft 6
 
-Written by the implementer while building milestones 0.0 and 0.1. It is **not** the independent
+Written by the implementer while building milestones 0.0 to 0.2. It is **not** the independent
 review the plan asks for. The plan's design holds up: per-record deletion vectors, stamps that never
 change once sent, one immutable generation per membership, and storage that cannot read content.
 These are the points where building it showed a gap.
@@ -73,6 +73,32 @@ is restored without the procedure. Keep both, and test the tags without a restor
 
 See [status](status.md#an-earlier-run-of-the-gate-failed). The interface must report a removal as
 pending until then.
+
+### 13. Resending needs the same bytes, not the same content
+
+The service recognizes a repeated batch by the digest of what it received, and that is ciphertext.
+Sealing the same changes again gives other bytes, which the service must refuse as a reused operation
+ID. *Built:* a device stores the sealed batch before it sends it.
+
+### 14. A restored vault needs a call to release it
+
+Section 9 holds writes after a restore until an administrator confirms, but names no endpoint.
+*Built:* `POST /confirm`, signed by the administrator. The repair for a vault the service has never
+heard of is still missing. It needs generation changes, which come with 0.3.
+
+### 15. Smaller differences from the plan's HTTP interface
+
+- A wait that ends without news answers 200 with an empty page, not 204, so clients have one form.
+- There is no call for receipts. Repeating the append returns the receipt.
+- An upload is addressed by the ID of the snapshot it becomes, not by a second one.
+- A pin is a time on the snapshot, not a row for each device. The service does not learn who reads.
+- `decoded_page_kib` is not a setting. The service cannot decode pages.
+- Tables for membership, recovery and transitions wait for the milestones that use them.
+
+### 16. Operator commands use a loopback port
+
+They go to the running service, so allowances change without a second writer to the database. The port
+is random, and a secret in the data directory protects it. That works the same way on every system.
 
 ## Scope
 

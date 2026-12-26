@@ -1,0 +1,647 @@
+{
+  "requests": [
+    {
+      "method": "GET",
+      "uri": "https://sync.example.org/v1/vaults/AAAABaurq6urq6urq6urqw?after=AAAAAAAAAAnAwMDAwMDAwA&wait=25",
+      "body": null,
+      "created": 1800000000,
+      "expires": 1800000060,
+      "nonce": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+      "role": "member",
+      "content-digest": null,
+      "signature-input": "ky=(\"@method\" \"@target-uri\");created=1800000000;expires=1800000060;nonce=\"8PDw8PDw8PDw8PDw8PDw8A\";keyid=\"member\";alg=\"ed25519\";tag=\"ky1\"",
+      "signature": "ky=:8b8A3oK1hA9qoomXdRaf47Xv/RMdBhMnV6HGMaz9f0XGRSktvX9mD9NO3t4SlMlYh3e5OdCzx0txlqcmXgBKAg==:"
+    },
+    {
+      "method": "POST",
+      "uri": "https://sync.example.org/v1/vaults/AAAABaurq6urq6urq6urqw/log",
+      "body": "616e79206279746573",
+      "created": 1800000001,
+      "expires": 1800000060,
+      "nonce": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+      "role": "member",
+      "content-digest": "sha-256=:I5FKg8PHCAmItKq5V+jBq/Sigd+cx3x+HUPT6B856U4=:",
+      "signature-input": "ky=(\"@method\" \"@target-uri\" \"content-digest\");created=1800000001;expires=1800000060;nonce=\"8fHx8fHx8fHx8fHx8fHx8Q\";keyid=\"member\";alg=\"ed25519\";tag=\"ky1\"",
+      "signature": "ky=:+U9dhGJb5RYPr9jiLDRlWGPcj6amdlhAn5hOP4bjBwHL76kUGnsYBrEON55Dy3Re40keBKACtujy+x+lSYQ7Bg==:"
+    },
+    {
+      "method": "POST",
+      "uri": "https://sync.example.org/v1/vaults/AAAABaurq6urq6urq6urqw/confirm",
+      "body": "",
+      "created": 1800000002,
+      "expires": 1800000060,
+      "nonce": "f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+      "role": "admin",
+      "content-digest": "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:",
+      "signature-input": "ky=(\"@method\" \"@target-uri\" \"content-digest\");created=1800000002;expires=1800000060;nonce=\"8vLy8vLy8vLy8vLy8vLy8g\";keyid=\"admin\";alg=\"ed25519\";tag=\"ky1\"",
+      "signature": "ky=:stKw0PqTQxL38dL/jqgT0bmZoyDT7j9XyzmqFd97Qkg5C2dK4NalR7hMo575OXR/mD5hrM+RaI9z/vKP2M9ZBg==:"
+    },
+    {
+      "method": "PUT",
+      "uri": "https://sync.example.org/v1/vaults/AAAABaurq6urq6urq6urqw/uploads/WlpaWlpaWlpaWlpaWlpaWg/pages/data/0",
+      "body": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "created": 1800000003,
+      "expires": 1800000060,
+      "nonce": "f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+      "role": "member",
+      "content-digest": "sha-256=:UmMlAznTlhyR8LsRUOlf+GL4zWpMqHO8jSdNvob9bOc=:",
+      "signature-input": "ky=(\"@method\" \"@target-uri\" \"content-digest\");created=1800000003;expires=1800000060;nonce=\"8_Pz8_Pz8_Pz8_Pz8_Pz8w\";keyid=\"member\";alg=\"ed25519\";tag=\"ky1\"",
+      "signature": "ky=:uvpYK7E20VNXdUtnPAQBVfn/LLzVH3vritQL5E3I8EMKVxiGTgQRNrFuuc+rTMGsg1xwgbEo4shuMnpiOhvNDA==:"
+    },
+    {
+      "method": "DELETE",
+      "uri": "https://sync.example.org/v1/vaults/AAAABaurq6urq6urq6urqw/uploads/WlpaWlpaWlpaWlpaWlpaWg",
+      "body": null,
+      "created": 1800000004,
+      "expires": 1800000060,
+      "nonce": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+      "role": "member",
+      "content-digest": null,
+      "signature-input": "ky=(\"@method\" \"@target-uri\");created=1800000004;expires=1800000060;nonce=\"9PT09PT09PT09PT09PT09A\";keyid=\"member\";alg=\"ed25519\";tag=\"ky1\"",
+      "signature": "ky=:aBHJnMdTW8M4vaEpvTnMaz/jfzyHan47CE6qK7bzXjwELuafHKXIPajVaFCoaXkkp3q1Tdww2GBuga+TYLf4AQ==:"
+    }
+  ],
+  "messages": [
+    {
+      "name": "manifest payload",
+      "value": [
+        "array",
+        [
+          [
+            "int",
+            "1"
+          ],
+          [
+            "text",
+            "org.example.notes"
+          ],
+          [
+            "bytes",
+            "0000000000000009c0c0c0c0c0c0c0c0"
+          ],
+          [
+            "int",
+            "1"
+          ],
+          [
+            "int",
+            "0"
+          ],
+          [
+            "bytes",
+            "3cfea80453e5d34bd111f9721d9bb70f38878b6f9d9e2e1fffccd990102b8ac5"
+          ]
+        ]
+      ],
+      "hex": "8601716f72672e6578616d706c652e6e6f746573500000000000000009c0c0c0c0c0c0c0c0010058203cfea80453e5d34bd111f9721d9bb70f38878b6f9d9e2e1fffccd990102b8ac5"
+    },
+    {
+      "name": "create",
+      "value": [
+        "map",
+        [
+          [
+            "admin_pub",
+            [
+              "bytes",
+              "0101010101010101010101010101010101010101010101010101010101010101"
+            ]
+          ],
+          [
+            "authorization",
+            [
+              "bytes",
+              "04040404040404040404040404040404"
+            ]
+          ],
+          [
+            "cursor",
+            [
+              "bytes",
+              "0000000000000000c0c0c0c0c0c0c0c0"
+            ]
+          ],
+          [
+            "manifest",
+            [
+              "bytes",
+              "03030303030303030303030303030303030303030303030303030303030303030303030303030303"
+            ]
+          ],
+          [
+            "member_pub",
+            [
+              "bytes",
+              "0202020202020202020202020202020202020202020202020202020202020202"
+            ]
+          ],
+          [
+            "snapshot",
+            [
+              "bytes",
+              "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+            ]
+          ]
+        ]
+      ],
+      "hex": "a666637572736f72500000000000000000c0c0c0c0c0c0c0c0686d616e696665737458280303030303030303030303030303030303030303030303030303030303030303030303030303030368736e617073686f74505a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a6961646d696e5f707562582001010101010101010101010101010101010101010101010101010101010101016a6d656d6265725f707562582002020202020202020202020202020202020202020202020202020202020202026d617574686f72697a6174696f6e5004040404040404040404040404040404"
+    },
+    {
+      "name": "append",
+      "value": [
+        "map",
+        [
+          [
+            "after",
+            [
+              "bytes",
+              "0000000000000009c0c0c0c0c0c0c0c0"
+            ]
+          ],
+          [
+            "batch",
+            [
+              "bytes",
+              "05050505050505050505050505050505050505050505050505050505050505050505050505050505"
+            ]
+          ],
+          [
+            "op_id",
+            [
+              "bytes",
+              "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+            ]
+          ]
+        ]
+      ],
+      "hex": "a3656166746572500000000000000009c0c0c0c0c0c0c0c0656261746368582805050505050505050505050505050505050505050505050505050505050505050505050505050505656f705f6964500f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+    },
+    {
+      "name": "log page",
+      "value": [
+        "map",
+        [
+          [
+            "entries",
+            [
+              "array",
+              [
+                [
+                  "array",
+                  [
+                    [
+                      "bytes",
+                      "000000000000000ac0c0c0c0c0c0c0c0"
+                    ],
+                    [
+                      "bytes",
+                      "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+                    ],
+                    [
+                      "bytes",
+                      "05050505050505050505050505050505050505050505050505050505050505050505050505050505"
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ],
+          [
+            "head",
+            [
+              "bytes",
+              "000000000000000ac0c0c0c0c0c0c0c0"
+            ]
+          ],
+          [
+            "read_only",
+            [
+              "bool",
+              false
+            ]
+          ],
+          [
+            "receipt",
+            [
+              "bytes",
+              "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+            ]
+          ],
+          [
+            "snapshot",
+            [
+              "bytes",
+              "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+            ]
+          ],
+          [
+            "snapshot_bytes",
+            [
+              "text",
+              "1048576"
+            ]
+          ],
+          [
+            "tail_bytes",
+            [
+              "text",
+              "400"
+            ]
+          ],
+          [
+            "tail_count",
+            [
+              "int",
+              "10"
+            ]
+          ],
+          [
+            "through",
+            [
+              "bytes",
+              "000000000000000ac0c0c0c0c0c0c0c0"
+            ]
+          ]
+        ]
+      ],
+      "hex": "a9646865616450000000000000000ac0c0c0c0c0c0c0c067656e7472696573818350000000000000000ac0c0c0c0c0c0c0c0500f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f5828050505050505050505050505050505050505050505050505050505050505050505050505050505056772656365697074500f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f677468726f75676850000000000000000ac0c0c0c0c0c0c0c068736e617073686f74505a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a69726561645f6f6e6c79f46a7461696c5f6279746573633430306a7461696c5f636f756e740a6e736e617073686f745f62797465736731303438353736"
+    },
+    {
+      "name": "snapshot",
+      "value": [
+        "map",
+        [
+          [
+            "bytes",
+            [
+              "text",
+              "1048576"
+            ]
+          ],
+          [
+            "data_pages",
+            [
+              "int",
+              "1"
+            ]
+          ],
+          [
+            "index_pages",
+            [
+              "int",
+              "0"
+            ]
+          ],
+          [
+            "manifest",
+            [
+              "bytes",
+              "03030303030303030303030303030303030303030303030303030303030303030303030303030303"
+            ]
+          ],
+          [
+            "pinned_until",
+            [
+              "int",
+              "1800000000000"
+            ]
+          ],
+          [
+            "through",
+            [
+              "bytes",
+              "0000000000000009c0c0c0c0c0c0c0c0"
+            ]
+          ]
+        ]
+      ],
+      "hex": "a66562797465736731303438353736677468726f756768500000000000000009c0c0c0c0c0c0c0c0686d616e69666573745828030303030303030303030303030303030303030303030303030303030303030303030303030303036a646174615f7061676573016b696e6465785f7061676573006c70696e6e65645f756e74696c1b000001a3185c5000"
+    },
+    {
+      "name": "upload",
+      "value": [
+        "map",
+        [
+          [
+            "bytes",
+            [
+              "text",
+              "1048576"
+            ]
+          ],
+          [
+            "previous",
+            [
+              "bytes",
+              "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b"
+            ]
+          ],
+          [
+            "snapshot",
+            [
+              "bytes",
+              "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+            ]
+          ],
+          [
+            "through",
+            [
+              "bytes",
+              "0000000000000009c0c0c0c0c0c0c0c0"
+            ]
+          ]
+        ]
+      ],
+      "hex": "a46562797465736731303438353736677468726f756768500000000000000009c0c0c0c0c0c0c0c06870726576696f7573505b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b68736e617073686f74505a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+    },
+    {
+      "name": "commit",
+      "value": [
+        "map",
+        [
+          [
+            "data_pages",
+            [
+              "int",
+              "1"
+            ]
+          ],
+          [
+            "index_pages",
+            [
+              "int",
+              "0"
+            ]
+          ],
+          [
+            "manifest",
+            [
+              "bytes",
+              "03030303030303030303030303030303030303030303030303030303030303030303030303030303"
+            ]
+          ],
+          [
+            "pages_root",
+            [
+              "bytes",
+              "3cfea80453e5d34bd111f9721d9bb70f38878b6f9d9e2e1fffccd990102b8ac5"
+            ]
+          ]
+        ]
+      ],
+      "hex": "a4686d616e69666573745828030303030303030303030303030303030303030303030303030303030303030303030303030303036a646174615f7061676573016a70616765735f726f6f7458203cfea80453e5d34bd111f9721d9bb70f38878b6f9d9e2e1fffccd990102b8ac56b696e6465785f706167657300"
+    },
+    {
+      "name": "usage",
+      "value": [
+        "map",
+        [
+          [
+            "inherited",
+            [
+              "bool",
+              false
+            ]
+          ],
+          [
+            "limit_bytes",
+            [
+              "text",
+              "4194304"
+            ]
+          ],
+          [
+            "over_quota",
+            [
+              "bool",
+              false
+            ]
+          ],
+          [
+            "policy_revision",
+            [
+              "text",
+              "3:1"
+            ]
+          ],
+          [
+            "remaining_bytes",
+            [
+              "text",
+              "3145728"
+            ]
+          ],
+          [
+            "used_bytes",
+            [
+              "text",
+              "1048576"
+            ]
+          ]
+        ]
+      ],
+      "hex": "a669696e68657269746564f46a6f7665725f71756f7461f46a757365645f627974657367313034383537366b6c696d69745f627974657367343139343330346f706f6c6963795f7265766973696f6e63333a316f72656d61696e696e675f62797465736733313435373238"
+    },
+    {
+      "name": "info",
+      "value": [
+        "map",
+        [
+          [
+            "cell",
+            [
+              "int",
+              "5"
+            ]
+          ],
+          [
+            "create",
+            [
+              "text",
+              "key"
+            ]
+          ],
+          [
+            "default_vault_bytes",
+            [
+              "text",
+              "1048576"
+            ]
+          ],
+          [
+            "max_batch_bytes",
+            [
+              "int",
+              "262144"
+            ]
+          ],
+          [
+            "max_page_bytes",
+            [
+              "int",
+              "262144"
+            ]
+          ],
+          [
+            "max_wait_s",
+            [
+              "int",
+              "25"
+            ]
+          ],
+          [
+            "service",
+            [
+              "bytes",
+              "06060606060606060606060606060606"
+            ]
+          ],
+          [
+            "versions",
+            [
+              "array",
+              [
+                [
+                  "int",
+                  "1"
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "hex": "a86463656c6c0566637265617465636b6579677365727669636550060606060606060606060606060606066876657273696f6e7381016a6d61785f776169745f7318196e6d61785f706167655f62797465731a000400006f6d61785f62617463685f62797465731a000400007364656661756c745f7661756c745f62797465736731303438353736"
+    },
+    {
+      "name": "failure: full_required",
+      "value": [
+        "map",
+        [
+          [
+            "error",
+            [
+              "text",
+              "full_required"
+            ]
+          ],
+          [
+            "snapshot",
+            [
+              "bytes",
+              "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+            ]
+          ]
+        ]
+      ],
+      "hex": "a2656572726f726d66756c6c5f726571756972656468736e617073686f74505a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+    },
+    {
+      "name": "failure: vault_quota",
+      "value": [
+        "map",
+        [
+          [
+            "error",
+            [
+              "text",
+              "vault_quota"
+            ]
+          ],
+          [
+            "limit_bytes",
+            [
+              "text",
+              "1048576"
+            ]
+          ],
+          [
+            "needed_bytes",
+            [
+              "text",
+              "1048577"
+            ]
+          ]
+        ]
+      ],
+      "hex": "a3656572726f726b7661756c745f71756f74616b6c696d69745f627974657367313034383537366c6e65656465645f62797465736731303438353737"
+    }
+  ],
+  "errors": [
+    [
+      "bad_request",
+      400
+    ],
+    [
+      "clock_skew",
+      401
+    ],
+    [
+      "bad_signature",
+      401
+    ],
+    [
+      "replayed",
+      401
+    ],
+    [
+      "not_allowed",
+      403
+    ],
+    [
+      "not_found",
+      404
+    ],
+    [
+      "unknown_vault",
+      404
+    ],
+    [
+      "snapshot_gone",
+      404
+    ],
+    [
+      "full_required",
+      409
+    ],
+    [
+      "conflict",
+      409
+    ],
+    [
+      "compaction_required",
+      409
+    ],
+    [
+      "operation_reused",
+      409
+    ],
+    [
+      "too_large",
+      413
+    ],
+    [
+      "read_only",
+      423
+    ],
+    [
+      "busy",
+      503
+    ],
+    [
+      "internal",
+      500
+    ],
+    [
+      "vault_quota",
+      507
+    ],
+    [
+      "staging_capacity",
+      507
+    ],
+    [
+      "host_disk_full",
+      507
+    ]
+  ]
+}

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use kybisis_core::cbor::Value;
+use kybisis_core::cbor::{self, Value};
 use kybisis_core::hlc::{EARLIEST_PLAUSIBLE_MS, Stamp, TimeSource};
 use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
 use kybisis_core::record::RecordState;
@@ -12,11 +12,10 @@ use kybisis_core::sync::{Client, Closure, Cursor, Reply, Request, Response, Stat
 use crate::action::Action;
 use crate::check::{self, Records, Violation};
 use crate::scenario::{Bug, Scenario};
-use crate::server::{Message, Note, Plan, Roster, Server};
+use crate::server::{Message, Note, PER_PAGE, Plan, Roster, Server};
 
 const START_MS: u64 = EARLIEST_PLAUSIBLE_MS + 30 * 86_400_000;
 const HOUR_MS: u64 = 3_600_000;
-const RECORDS_PER_PAGE: usize = 2;
 /// Rounds in which every device completes one exchange. Healthy runs need far fewer.
 const SETTLE_ROUNDS: usize = 300;
 
@@ -93,8 +92,28 @@ impl Counter {
     }
 }
 
+/// What reached the service, for comparing another implementation with the model.
+#[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)] // Nearly every event is the large one.
+pub enum Event {
+    /// Time passed: pins may have run out.
+    Reclaim {
+        now: u64,
+    },
+    Handled {
+        now: u64,
+        tag: [u8; 8],
+        message: Message,
+        response: Response,
+    },
+    Backup,
+    Restore,
+}
+
 #[derive(Clone, Debug)]
 pub struct World {
+    /// Filled when present.
+    pub tape: Option<Vec<Event>>,
     scenario: &'static Scenario,
     bug: Option<Bug>,
     now: u64,
@@ -140,7 +159,17 @@ impl Device {
         }
     }
 
+    /// Continues from storage, the way a restarted program does.
     fn crash(&mut self) {
+        let old = &self.client;
+        let small = cbor::encode(&old.small_state()).expect("the state encodes");
+        self.client = Client::from_stored(
+            &cbor::decode(&small).expect("and decodes"),
+            old.replica.confirmed().clone(),
+            old.replica.outbox().to_vec(),
+            old.download(),
+        )
+        .expect("into a client");
         self.flight = None;
         self.offset_ms = None;
         self.caught_up = false;
@@ -195,6 +224,7 @@ impl World {
             })
             .collect();
         World {
+            tape: None,
             scenario,
             bug,
             now: START_MS,
@@ -210,6 +240,19 @@ impl World {
             removed: BTreeMap::new(),
             removals: 0,
         }
+    }
+
+    fn record(&mut self, event: impl FnOnce() -> Event) {
+        if let Some(tape) = &mut self.tape {
+            tape.push(event());
+        }
+    }
+
+    /// Lets the service drop what nobody needs any more.
+    fn reclaim(&mut self) {
+        let now = self.now;
+        self.record(|| Event::Reclaim { now });
+        self.server.reclaim(now);
     }
 
     pub fn step(&mut self, action: Action) -> Result<(), Violation> {
@@ -269,7 +312,7 @@ impl World {
             }
             Action::Tick(seconds) => {
                 self.now += u64::from(seconds) * 1000;
-                self.server.reclaim(self.now);
+                self.reclaim();
             }
             Action::Clock(i, kind) => {
                 let device = &mut self.devices[d(i)];
@@ -286,11 +329,15 @@ impl World {
                 device.rogue = !device.rogue;
             }
             Action::Backup => {
+                self.record(|| Event::Backup);
                 self.backup = Some(self.server.clone());
                 self.journal = self.server.transitions.clone();
             }
             Action::Restore => {
                 if let Some(backup) = &self.backup {
+                    if let Some(tape) = &mut self.tape {
+                        tape.push(Event::Restore);
+                    }
                     let id = self.server.restore_id + 1;
                     self.server = Server::restored(backup, &self.journal, id);
                     self.forget_undone_removals();
@@ -405,11 +452,11 @@ impl World {
     fn compaction(&mut self, i: usize) -> Option<Request> {
         let ids = &mut self.ids;
         let client = &self.devices[i].client;
-        let mut request = client.compaction(RECORDS_PER_PAGE, &mut || ids.id())?;
+        let mut request = client.compaction(PER_PAGE, &mut || ids.id())?;
         if self.bug == Some(Bug::PendingInSnapshot)
             && let Request::Publish { pages, .. } = &mut request
         {
-            *pages = paginate(&self.devices[i].everything(), RECORDS_PER_PAGE);
+            *pages = paginate(&self.devices[i].everything(), PER_PAGE);
         }
         Some(request)
     }
@@ -561,9 +608,16 @@ impl World {
         i: usize,
         message: &Message,
     ) -> Result<(Response, Option<Note>), Violation> {
-        self.server.reclaim(self.now);
+        self.reclaim();
         let tag = self.ids.tag();
         let response = self.server.handle(i, message, self.now, tag)?;
+        let now = self.now;
+        self.record(|| Event::Handled {
+            now,
+            tag,
+            message: message.clone(),
+            response: response.clone(),
+        });
         if self.scenario.journal_current {
             self.journal
                 .extend(self.server.transitions.iter().map(|(k, v)| (*k, v.clone())));
@@ -706,7 +760,7 @@ impl World {
         }
         // Past every stamp a rogue device can have issued.
         self.now += 3 * HOUR_MS;
-        self.server.reclaim(self.now);
+        self.reclaim();
         // Only what came from the service: unsent drafts may still be stamped, and are checked as
         // each device's own edits.
         let seen: Vec<View> = self

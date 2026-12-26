@@ -21,7 +21,7 @@ as done only if something in this repository, or a result recorded here, shows i
 |---|---|
 | Rust core, merge model | Done: [`crates/core`](../crates/core) |
 | Simulator, replayable traces, trace reduction | Done: [`sim`](../sim) |
-| Protocol fixtures | Done for encoding, merge, keys, envelopes and page digests, checked in Rust and TypeScript |
+| Protocol fixtures | Done for encoding, merge, keys, envelopes, page digests, signed requests and messages, checked in Rust and TypeScript |
 | Exhaustive small worlds | Done: every schedule of 7 actions in three small worlds, 3 × 2,097,152, no failures |
 | Ten million randomized schedules, no unexplained failure | Done: 10,000,008 schedules over nine scenarios, no failures |
 | Deliberately broken rules are noticed | Done: 11 rules. Random schedules find 7, directed tests cover the other 4. |
@@ -34,7 +34,7 @@ cargo run --release -p kybisis-sim -- exhaustive --depth 7
 ```
 
 These numbers say that the model and its checks agree. They say nothing about the parts that are
-not modelled: HTTP, signatures, SQLite, pairing and recovery.
+not modelled: HTTP, signatures, pairing and recovery. SQLite is covered below, in 0.2.
 
 ### An earlier run of the gate failed
 
@@ -52,6 +52,27 @@ reviews it should decide whether they agree.
 
 So there is a window: until the administrator's device has learned that a removal is complete, a
 restore of the server can undo it. The user interface must not say "removed" before that.
+
+## 0.2
+
+| Asked for | State |
+|---|---|
+| SQLite server | Done: [`crates/server`](../crates/server). Random schedules of the simulator run against both the model and SQLite and must give the same answers. |
+| HTTP, signed requests | Done, with [fixtures](../spec/fixtures/http.json) |
+| Paging, pins | Done. 16 MiB arrive over a connection that breaks after every 3 MiB, with a new process each time. |
+| Adjustable allowances | Done: default and per vault, in effect at once |
+| Command line | Done for the server and for [a device](../crates/client). Devices are connected with a file until 0.3. |
+| Backup and restore | Done. Not in the plan's row, but the installer is of little use without it. |
+| Standalone installation in under five minutes | Done with a test authority: 6 seconds on x86-64 and 5 on ARM from running the installer to a synced edit, on Ubuntu 24.04 in CI. CI fails above five minutes. **Open:** the same with a public DNS name and Let's Encrypt. |
+| A vault grows beyond 1 MiB while connected | Done: `a_vault_grows_past_its_allowance_while_devices_are_connected` in [`end_to_end.rs`](../crates/server/tests/end_to_end.rs) |
+
+The end-to-end tests run the real program. They also kill it while a device writes, lose answers,
+repeat and alter requests, and restore a backup.
+
+**Not tested:** power loss (only the death of the process), a full disk (only a simulated lack of
+space), many vaults or devices at once, certificate renewal, Cloudflare Tunnel, and any Linux other
+than Ubuntu 24.04. **Not built:** limits per address or per vault, compression, removing a vault, a
+container image and the Home Assistant app.
 
 ## Measurements
 

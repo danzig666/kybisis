@@ -50,6 +50,10 @@ jobs:
       # New schedules on every run. The seed is in the log and in the trace.
       - name: Random schedules
         run: target/release/kybisis-sim random --schedules 900_000 --seed $((GITHUB_RUN_ID * 1000000))
+      - name: The SQLite store against the simulator's server
+        run: cargo test --release --locked -p kybisis-server --test model
+        env:
+          KYBISIS_SEEDS: 1000
       - name: Merge rule against the plan's own check
         run: python3 tools/merge_oracle.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -68,7 +72,63 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.88.0 --profile minimal
       - run: rustup default 1.88.0
-      - run: cargo test --workspace --locked --no-run
+      - run: cargo test --workspace --exclude kybisis-server --exclude kybisis-client --locked --no-run
+      # SQLite's binding needs a newer one.
+      - run: rustup toolchain install 1.89.0 --profile minimal
+      - run: cargo +1.89.0 test -p kybisis-server -p kybisis-client --locked --no-run
+
+  # Programs that run on any Linux, and a real installation of them.
+  server:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The server cannot decrypt content
+        run: |
+          rustup toolchain install ${{ env.RUST }} --profile minimal --target ${{ matrix.target }}
+          rustup default ${{ env.RUST }}
+          cargo tree --locked -p kybisis-server -e normal > tree.txt
+          grep -q kybisis-core tree.txt
+          if grep -E 'chacha20poly1305|hkdf' tree.txt; then exit 1; fi
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet ziglang==0.13.0 cargo-zigbuild==0.24.1
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      # One at a time. Together, Cargo would give the server the client's build of the core, which
+      # can decrypt.
+      - run: cargo zigbuild --release --locked --target ${{ matrix.target }} -p kybisis-server
+      - run: cargo zigbuild --release --locked --target ${{ matrix.target }} -p kybisis-client
+      - name: Collect
+        run: |
+          mkdir dist
+          cp target/${{ matrix.target }}/release/kybisis target/${{ matrix.target }}/release/kybisis-client dist/
+          cp LICENSE LICENSE-AGPL docs/server.md dist/
+          file dist/kybisis | grep -E 'static(ally|-pie) linked'
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS && ls -l)
+      - name: Build the test certificate authority
+        run: |
+          git init --quiet "$RUNNER_TEMP/pebble" && cd "$RUNNER_TEMP/pebble"
+          # v2.10.3
+          git fetch --quiet --depth 1 https://github.com/letsencrypt/pebble 5caaab384f267491d407b1ecaf2286cb69078fc4
+          git checkout --quiet FETCH_HEAD
+          go build ./cmd/pebble
+      - name: Install, use, restore and put behind a proxy
+        run: |
+          command -v nginx > /dev/null || { sudo apt-get update -q && sudo apt-get install -yq nginx-light; }
+          sudo CI=true tools/install-test.sh dist "$RUNNER_TEMP/pebble"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kybisis-${{ matrix.target }}
+          path: dist/
 
   javascript:
     strategy:

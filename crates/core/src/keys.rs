@@ -31,6 +31,10 @@ impl AdminSecret {
         AdminSecret(random)
     }
 
+    pub fn expose(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     pub fn member_secret(&self) -> MemberSecret {
         MemberSecret(derive(&self.0, "ky1/member"))
     }
