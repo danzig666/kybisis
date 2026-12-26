@@ -29,7 +29,7 @@ Tests in `sim` run against a model of the service, and `model.rs` compares that 
 | Q01 | The last byte | `q01_the_last_byte_fits_and_the_next_does_not` | |
 | Q02, Q03 | Allowances change while devices are connected | `q02_q03_allowances_follow_the_default_or_the_override`, `a_vault_grows_past_its_allowance_while_devices_are_connected` | |
 | Q04 | A vault above its allowance | `q04_a_vault_over_its_allowance_can_shrink_and_be_read`, `an_administrator_makes_room_where_not_even_a_deletion_fits` | |
-| Q05 | Large vaults | `sixteen_mebibytes_arrive_over_a_connection_that_keeps_failing`, `a_large_vault_arrives_whole` | RESULT |
+| Q05 | Large vaults | `sixteen_mebibytes_arrive_over_a_connection_that_keeps_failing`, `a_large_vault_arrives_whole` | 1 GiB. 256 MiB was tried once: 170 s to write, 18 s to read |
 | Q06 | Two writers and the last bytes, and repeating | `a_race_for_the_last_bytes_cannot_overcommit`, `q06_an_accepted_operation_is_charged_once` | |
 | Q07 | Compacting in a full vault, with and without space on the disk | `a_full_disk_stops_growth_before_it_stops_compaction`, `unfinished_uploads_share_a_bounded_pool` | A disk that is really full |
 | Q08 | Allowances after a removal or a move | `q08_the_successor_keeps_the_allowance_and_what_was_over_it`, `q08_a_removal_and_a_move_do_not_meet_halfway` | |

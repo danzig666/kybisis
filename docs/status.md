@@ -133,6 +133,15 @@ answers, also for the notes and repairs.
 | Load tests with measured numbers | [Done](load.md) with [a tool](../tools/load) that fills a server with a million vaults, and loads it with up to 30,000 devices. It found writes that waited while the server looked at every vault, and devices that came back slowly, or in vain at first, when all lost the connection at once. Both are fixed. **Open:** a pause of several seconds in two of five runs, a server on a machine of its own, and one that is up for weeks. |
 | Maintenance | Housekeeping takes small steps. Deleting something makes room [in a full vault](../spec/PROTOCOL.md#7-ordinary-sync), also where not even the deletion fits. **Open:** discarding old deletion markers. That needs a signed rule that every device follows, because the others would put them back. |
 
+## 0.9
+
+| Asked for | State |
+|---|---|
+| Independent review | **Open.** Needs a reviewer. The [guide](review.md) says what is claimed, where to look and what the author is unsure about. |
+| Recovery drill | Done in CI on x86-64 and ARM: a machine is lost with everything on it, and a server on an empty one starts from a copied backup. Edits from after the backup and from the time without a server come back, and a device that was removed after the backup stays out. **Open:** the same by an operator who has only the [instructions](server.md#backup-and-restore). |
+| Compatibility suite | [Which test shows what](tests.md), for every situation in the plan, with what is open. CI checks that the tests exist. |
+| Operational runbooks | Done: [what to do when something is wrong](server.md#when-something-is-wrong). |
+
 ## Measurements
 
 Native probe (`tools/probe`), run from the command line on an LG C3 TV with webOS 10.2.2:

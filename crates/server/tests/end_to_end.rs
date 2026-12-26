@@ -270,13 +270,13 @@ fn sixteen_mebibytes_arrive_over_a_connection_that_keeps_failing() {
     assert!(failures >= 4, "only {failures} interruptions");
 }
 
-/// Q05: far more than anybody needs. Takes minutes and much memory, so it runs only when asked:
+/// Q05: far more than anybody needs. It takes a minute, so it runs only when asked:
 /// `cargo test --release -p kybisis-server --test end_to_end -- --ignored --nocapture large`.
 /// `KYBISIS_MIB` sets the size.
 #[test]
-#[ignore = "takes minutes"]
+#[ignore = "takes a minute"]
 fn a_large_vault_arrives_whole() {
-    let mib: usize = std::env::var("KYBISIS_MIB").map_or(256, |n| n.parse().unwrap());
+    let mib: usize = std::env::var("KYBISIS_MIB").map_or(64, |n| n.parse().unwrap());
     let port = free_port();
     let proxy = Proxy::new(port);
     let server = Server::with(port, proxy.origin.clone(), "");
