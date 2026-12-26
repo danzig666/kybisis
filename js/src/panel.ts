@@ -453,6 +453,7 @@ class Drawn {
 
   private confirmTitle(step: Extract<Step, { is: "confirm" }>): string {
     const other = step.other || this.texts.unnamed;
+    if (step.makes) return this.texts.confirmMake(other);
     return step.direction === "give" ? this.texts.confirmGive(other) : this.texts.confirmTake(other);
   }
 

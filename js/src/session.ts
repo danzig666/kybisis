@@ -369,7 +369,7 @@ export class Session {
     } catch (error) {
       // The service does not want it, and there is no such vault: repeating a request that had arrived
       // succeeds. After any other refusal there may be one. Then the keys must not get lost.
-      if (isRefusal(error, "not_allowed")) {
+      if (isRefusal(error, "not_allowed", "rate_limited")) {
         await this.keeper.update((device) => {
           // Another tab may have used the link, and this one may be in that vault by now.
           if (device.isConnected && same(device.place.vault, place.vault)) device.disconnect();

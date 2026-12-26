@@ -127,7 +127,8 @@ impl Session {
     /// Completes a creation that was begun, also by an earlier attempt.
     pub(crate) fn settle(mut self, path: &Path) -> Result<Session, Error> {
         if let Err(error) = self.finish_creation() {
-            if matches!(&error, Error::Refused(f) if f.code == Code::NotAllowed) {
+            let refused = [Code::NotAllowed, Code::RateLimited];
+            if matches!(&error, Error::Refused(f) if refused.contains(&f.code)) {
                 // The service does not want it, and there is no such vault: repeating a request
                 // that had arrived succeeds. After any other refusal there may be one. Then the
                 // keys must not get lost.

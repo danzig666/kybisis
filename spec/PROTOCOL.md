@@ -492,7 +492,9 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 - `authorization` in *create* is the one-time value from the operator's link,
   `{origin}/c#setup={base64url of 16 bytes}`. The part after `#` never reaches the server by itself.
   Without it, *create* gets `not_allowed`, except where `create` in *info* is `open`. There the service
-  limits how many vaults one address makes (`rate_limited`) and how many there are (`not_allowed`).
+  limits how many vaults one address makes (`rate_limited`) and how many there are (`not_allowed`). After
+  either there is no such vault, because repeating a *create* that had arrived succeeds. A service that has
+  no room for more says `key` in *info*.
 
 ### Messages
 

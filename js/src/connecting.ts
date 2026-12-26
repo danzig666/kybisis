@@ -22,6 +22,8 @@ export type Trouble =
   | "same vault"
   /** The setup link was used already or is too old. */
   | "setup refused"
+  /** The service lets this address make no more vaults for now. */
+  | "too many"
   | "failed";
 
 export type Step =
@@ -47,6 +49,8 @@ export type Step =
       other: string;
       /** Whether this device lets the other one in, or is let in by it. */
       direction: "give" | "take";
+      /** Neither has a vault. This device makes one, and manages the other. */
+      makes: boolean;
       /** Whether the new device will manage devices too. */
       asAdmin: boolean;
       /** Records on this device. */
@@ -231,6 +235,7 @@ export class Connecting {
       value,
       other: met.other.name,
       direction: give ? "give" : "take",
+      makes: give && !!plan.makes,
       asAdmin: give ? plan.give : plan.take,
       count: this.sync.count,
     });
@@ -259,9 +264,11 @@ export class Connecting {
   private async fail(signal: AbortSignal, error: unknown): Promise<void> {
     if (error instanceof Cancelled) return;
     // The service lets nobody make a vault any more, or not from here. Nothing else is refused so.
-    const isFull = this.sync.session.isFree && isRefusal(error, "not_allowed");
-    const trouble = isFull ? "no vault" : troubleOf(error);
-    if (trouble === "no vault") return this.set(signal, { is: "failed", trouble, error: error as Error });
+    if (this.sync.session.isFree && isRefusal(error, "not_allowed", "rate_limited")) {
+      const trouble = isRefusal(error, "not_allowed") ? "no vault" : "too many";
+      return this.set(signal, { is: "failed", trouble, error });
+    }
+    const trouble = troubleOf(error);
     // A code that nobody has used in time is no trouble.
     if (trouble === "expired" && this.present.is === "code") return this.retry(signal, { isRenewed: true });
     if (trouble === "failed" || trouble === "offline") {

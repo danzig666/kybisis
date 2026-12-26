@@ -176,7 +176,7 @@ test("two new devices need nothing but each other", async () => {
     const digits = await tv.locator(".value").first().textContent();
     await laptop.getByRole("textbox").fill(digits!.replace("Digits: ", ""));
     await laptop.getByRole("textbox").press("Enter");
-    await on(laptop).getByText("Let Television in?").waitFor();
+    await on(laptop).getByText("Sync with Television, and manage it from here?").waitFor();
     await on(tv).getByText("Connect to Laptop?").waitFor();
     await button(tv, "Yes").click();
     await button(laptop, "Yes").click();

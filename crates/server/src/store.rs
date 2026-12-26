@@ -425,17 +425,27 @@ pub fn create(
             )?;
             used > 0
         }
-        None if limits.open_vaults == 0 => false,
-        None => {
-            let sql = "SELECT COUNT(*) FROM vaults WHERE state = 'active'";
-            let vaults: u64 = db.query_row(sql, [], |r| r.get(0))?;
-            vaults < limits.open_vaults
-        }
+        None => has_room(db, limits)?,
     };
     if !allowed {
         return Err(Code::NotAllowed.into());
     }
     insert(db, limits, id, request, &Origin::default())
+}
+
+/// Whether a vault can be created without a link.
+pub fn has_room(db: &Connection, limits: &Limits) -> Result<bool> {
+    if limits.open_vaults == 0 {
+        return Ok(false);
+    }
+    let sql = "SELECT COUNT(*) FROM vaults WHERE state = 'active'";
+    let vaults: u64 = db.query_row(sql, [], |r| r.get(0))?;
+    Ok(vaults < limits.open_vaults)
+}
+
+pub fn exists(db: &Connection, id: VaultId) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM vaults WHERE id = ?)";
+    Ok(db.query_row(sql, [id.0], |r| r.get(0))?)
 }
 
 fn create_digest(request: &Create) -> [u8; 32] {

@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -549,13 +550,19 @@ fn an_open_service_has_a_limit_and_others_ask_for_a_link() {
         (sides, display, reader)
     };
     let ((display, reader), shown, typed) = both();
+    let late = both();
     let (first, second) = (server.path("1"), server.path("2"));
     let making = thread::spawn(move || reader.found(&first, typed).unwrap());
     display.take(&second, shown).unwrap();
     let (mut a, _) = making.join().unwrap();
 
-    // The service notices only when the vault is made, so both users have agreed by then.
-    let ((display, reader), shown, typed) = both();
+    // Now it is full. New devices learn that at once, and those that met before when they go on.
+    let ((display, reader), ..) = both();
+    assert_eq!(
+        (display.plan(), reader.plan()),
+        (Plan::NoVault, Plan::NoVault)
+    );
+    let ((display, reader), shown, typed) = late;
     assert_eq!(reader.plan(), Plan::Found);
     let (third, fourth) = (server.path("3"), server.path("4"));
     let refused = thread::spawn({
@@ -583,25 +590,25 @@ fn an_open_service_has_a_limit_and_others_ask_for_a_link() {
 fn a_vault_refused_at_the_second_attempt_leaves_no_file() {
     let port = free_port();
     let proxy = Proxy::new(port);
-    let server = open_server_at(port, proxy.origin.clone(), "open_vaults = 0");
+    let server = Arc::new(open_server_at(
+        port,
+        proxy.origin.clone(),
+        "open_vaults = 1",
+    ));
     let new = || NewDevice::new("test", "x", PERSONAL);
     let (shown, typed) = (new(), new());
     let (display, reader) = meet(&proxy.origin, shown.introduce(), typed.introduce());
     let (first, second) = (server.path("1"), server.path("2"));
+    let other = server.clone();
+    proxy.lose(b"POST /v1/vaults/", move || {
+        // Someone else takes the last place meanwhile.
+        other.create("other");
+    });
     let making = thread::spawn({
         let first = first.clone();
         move || reader.found(&first, typed).unwrap_err()
     });
     let taking = thread::spawn(move || display.take(&second, shown).unwrap_err());
-    // The file appears before the request leaves. From then on nothing comes back for a while.
-    let begun = Instant::now();
-    while !first.exists() {
-        assert!(begun.elapsed() < Duration::from_secs(10));
-        thread::sleep(Duration::from_micros(200));
-    }
-    proxy.allow(0);
-    thread::sleep(Duration::from_millis(700));
-    proxy.allow(i64::MAX);
     let refused = making.join().unwrap();
     assert!(
         matches!(&refused, Error::Refused(f) if f.code == Code::NotAllowed),

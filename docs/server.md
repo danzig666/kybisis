@@ -105,7 +105,7 @@ are errors.
 | `[storage] read_page_kib` | `1024` | Largest answer to one read of the log |
 | `[storage] max_tail_entries` | `1024` | A device has to compact at this length of the log |
 | `[storage] staging_pool_mib` | `512` | Shared by all unfinished uploads |
-| `[storage] open_vaults` | `100` | With `create = "open"`: from this many vaults on, a new one needs a link. One address can make ten at once, and then one every ten minutes. |
+| `[storage] open_vaults` | `100` | With `create = "open"`: from this many vaults on, a new one needs a link. Vaults cannot be removed yet, so raise this when it is reached. One address can make ten at once, and then one every ten minutes. |
 | `[storage] disk_reserve_mib` | `1024` | Writes stop when less is free |
 | `[backup] keep` | `7` | Daily copies in `data_dir/backups`. `0` turns them off. |
 

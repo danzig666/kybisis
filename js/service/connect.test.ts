@@ -183,12 +183,21 @@ test("two new devices make one vault over a connection that keeps failing", asyn
 });
 
 test("a vault that the service refuses only at the second attempt leaves nothing behind", async (t) => {
-  const own = await Server.start('create = "open"', "open_vaults = 0");
+  const own = await Server.start('create = "open"', "open_vaults = 1");
   t.after(() => own.stop());
-  const host = new Flaky();
   let attempts = 0;
-  host.lose = (_, method, path) =>
-    method === "POST" && path.startsWith("/v1/vaults/") && attempts++ === 0 ? "before" : undefined;
+  const host: Host = {
+    ...webHost,
+    async request(request) {
+      if (request.method === "POST" && request.url.includes("/v1/vaults/") && attempts++ === 0) {
+        // Someone else takes the last place meanwhile.
+        const other = await local();
+        await other.found(own.origin, "x", other.random(32));
+        throw new Error("the connection failed");
+      }
+      return webHost.request(request);
+    },
+  };
   const [a, b] = [await local(), await local(host)];
   await put(b, "1", "mine");
   const [taker, maker] = [newDevice(a, "a"), newDevice(b, "b")];
@@ -205,7 +214,7 @@ test("a vault that the service refuses only at the second attempt leaves nothing
   assert.equal(text(b, "1"), "mine");
 });
 
-test("an address that made many vaults is told at once, and the vault comes later", async (t) => {
+test("an address that made many vaults is told at once, as often as it tries", async (t) => {
   const own = await Server.start('create = "open"');
   t.after(() => own.stop());
   for (let n = 0; n < 10; n++) {
@@ -213,18 +222,19 @@ test("an address that made many vaults is told at once, and the vault comes late
     await session.found(own.origin, "x", session.random(32));
   }
   const [a, b] = [await local(), await local()];
-  const [taker, maker] = [newDevice(a, "a"), newDevice(b, "b")];
-  const shown = await show(webHost, own.origin, taker.own);
-  const [taking, making] = await Promise.all([shown.wait(), read(webHost, shown.link, undefined, maker.own)]);
-  const start = performance.now();
-  const [made] = await Promise.allSettled([
-    making.give(b, maker.delivery),
-    taking.take(a, taker.delivery, true),
-  ]);
-  assert.equal((made as PromiseRejectedResult).reason.failure.code, "rate_limited");
-  assert.ok(performance.now() - start < 4000);
-  // The keys are kept, because the service may have it after all.
-  assert.ok(a.isFree && !b.isFree);
+  for (const attempt of [1, 2]) {
+    const [taker, maker] = [newDevice(a, "a"), newDevice(b, "b")];
+    const shown = await show(webHost, own.origin, taker.own);
+    const [taking, making] = await Promise.all([shown.wait(), read(webHost, shown.link, undefined, maker.own)]);
+    const start = performance.now();
+    const [made] = await Promise.allSettled([
+      making.give(b, maker.delivery),
+      taking.take(a, taker.delivery, true),
+    ]);
+    assert.equal((made as PromiseRejectedResult).reason.failure.code, "rate_limited", `attempt ${attempt}`);
+    assert.ok(performance.now() - start < 4000);
+    assert.ok(a.isFree && b.isFree);
+  }
 });
 
 test("each implementation imports what the other exports", async () => {

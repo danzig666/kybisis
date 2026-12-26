@@ -7,6 +7,7 @@ import { Connecting, type Step } from "../src/connecting.ts";
 import { Kybisis, type Options } from "../src/kybisis.ts";
 import { newRecovery } from "../src/members.ts";
 import type { Host } from "../src/service.ts";
+import { Session } from "../src/session.ts";
 import { webHost } from "../src/web.ts";
 import { Server, storage } from "./server.ts";
 
@@ -215,7 +216,7 @@ test("without a relay, links still work", async () => {
 });
 
 test("two new devices make a vault, if the service lets them", async () => {
-  servers.push((server = await Server.start('create = "open"', "open_vaults = 3")));
+  servers.push((server = await Server.start('create = "open"', "open_vaults = 4")));
   const pair = async (shown: boolean, typed: boolean) => {
     const [a, b] = [await open("a", { isShared: shown }), await open("b", { isShared: typed })];
     await put(a, "1");
@@ -237,13 +238,18 @@ test("two new devices make a vault, if the service lets them", async () => {
     }
     assert.deepEqual(sides.map((s) => s.sync.status.isAdmin), makes ? [false, true] : [true, false]);
   }
-  // That was the last one. The service says so only when the vault is to be made.
   const [a, b] = await pair(false, false);
   await a.step("confirm");
-  await b.step("confirm");
+  assert.equal((await b.step("confirm")).makes, true);
+  // Someone else takes the last place meanwhile.
+  const other = await Session.open(webHost, storage()(), "test");
+  await other.found(server.origin, "x", other.random(32));
   await Promise.all([a.flow.confirm(), b.flow.confirm()]);
   assert.equal((await b.step("failed")).trouble, "no vault");
   await a.step("code", (s) => s.trouble === "declined");
   for (const side of [a, b]) assert.equal(side.sync.status.state, "local");
   assert.deepEqual([ids(a), ids(b)], ["1", "2"]);
+  // From now on the service says so before anyone compares anything.
+  const [c, d] = await pair(false, false);
+  for (const side of [c, d]) assert.equal((await side.step("failed")).trouble, "no vault");
 });

@@ -6,8 +6,8 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kybisis_client::Session;
@@ -174,10 +174,13 @@ pub fn fill(session: &mut Session, from: usize, bytes: usize) -> usize {
     count
 }
 
+type Loss = (&'static [u8], Box<dyn FnOnce() + Send>);
+
 /// Passes connections on until its budget of response bytes is used up.
 pub struct Proxy {
     pub origin: String,
     pub budget: Arc<AtomicI64>,
+    lose: Arc<Mutex<Option<Loss>>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -187,7 +190,8 @@ impl Proxy {
         let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         let budget = Arc::new(AtomicI64::new(i64::MAX));
         let stop = Arc::new(AtomicBool::new(false));
-        let (left, stopped) = (budget.clone(), stop.clone());
+        let lose: Arc<Mutex<Option<Loss>>> = Arc::default();
+        let (left, stopped, losing) = (budget.clone(), stop.clone(), lose.clone());
         std::thread::spawn(move || {
             for client in listener.incoming() {
                 if stopped.load(Ordering::Relaxed) {
@@ -198,8 +202,24 @@ impl Proxy {
                     continue;
                 };
                 let (mut from, mut to) = (client.try_clone().unwrap(), server.try_clone().unwrap());
+                let losing = losing.clone();
                 std::thread::spawn(move || {
-                    let _ = std::io::copy(&mut from, &mut to);
+                    let mut buffer = [0; 8192];
+                    while let Ok(n @ 1..) = from.read(&mut buffer) {
+                        let part = &buffer[..n];
+                        let lost = losing
+                            .lock()
+                            .unwrap()
+                            .take_if(|(start, _)| part.starts_with(start));
+                        if let Some((_, then)) = lost {
+                            then();
+                            let _ = from.shutdown(Shutdown::Both);
+                            break;
+                        }
+                        if to.write_all(part).is_err() {
+                            break;
+                        }
+                    }
                     let _ = to.shutdown(Shutdown::Write);
                 });
                 let left = left.clone();
@@ -222,8 +242,14 @@ impl Proxy {
         Proxy {
             origin,
             budget,
+            lose,
             stop,
         }
+    }
+
+    /// Loses the next request that starts like this, after doing something else.
+    pub fn lose(&self, start: &'static [u8], then: impl FnOnce() + Send + 'static) {
+        *self.lose.lock().unwrap() = Some((start, Box::new(then)));
     }
 
     pub fn allow(&self, bytes: i64) {
