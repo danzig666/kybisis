@@ -60,7 +60,12 @@ test("tabs that edit and synchronize at the same time lose nothing", async () =>
   await other.sync();
   assert.equal(notes(other), notes(tabs[0]!));
   assert.equal(JSON.parse(notes(other)).length, 3 * 25 + 25 + 1);
-  assert.equal(tabs[0]!.device.client.replica.state.outbox.length, 0);
+  // In a userscript manager, a tab can take over edits that another one was just sending. It then sends them
+  // again, which changes nothing.
+  const waiting = () => tabs.reduce((sum, tab) => sum + tab.device.client.replica.state.outbox.length, 0);
+  for (let round = 0; round < 5 && waiting() > 0; round++) for (const tab of tabs) await insist(() => tab.sync());
+  assert.equal(waiting(), 0);
+  assert.equal(notes(tabs[0]!), notes(other));
   assert.ok(hosts.every((h) => h.lost > 0));
 });
 

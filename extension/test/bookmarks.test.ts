@@ -224,6 +224,7 @@ const first = Number(process.env.SEED ?? 1);
 
 for (const mode of ["", "ended at any moment", "ended, and used before it goes on"]) {
   test(`browsers agree and lose nothing ${mode}`, async () => {
+    let twice = 0;
     for (let seed = first; seed < first + seeds; seed++) {
       const random = numbers(seed);
       const devices = [new Device(false), new Device(true), new Device(random(2) === 0)];
@@ -254,11 +255,15 @@ for (const mode of ["", "ended at any moment", "ended, and used before it goes o
         assert.equal(looks[2], looks[0]);
         const urls = devices[0]!.browser.urls();
         for (const url of made) assert.ok(deleted.has(url) || urls.includes(url), `${url} is lost`);
-        if (!mode.includes("used")) assert.equal(new Set(urls).size, urls.length, "something is there twice");
+        const more = urls.length - new Set(urls).size;
+        // What was just made when the browser ended the extension, and was moved before it went on, counts as new.
+        if (mode.includes("used")) twice += more;
+        else assert.equal(more, 0, "something is there twice");
       } catch (error) {
         throw new Error(`seed ${seed}`, { cause: error });
       }
     }
+    assert.ok(twice * 50 <= seeds, `${twice} are there twice after ${seeds} runs`);
   });
 }
 
