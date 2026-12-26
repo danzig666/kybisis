@@ -7,9 +7,11 @@ use std::fmt;
 use std::path::Path;
 
 use kybisis_core::control::{
-    Escrow, MAX_ESCROW, MAX_ROSTER, Note, Replace, StoredRoster, Successor, Transition,
+    Activate, Departure, Escrow, MAX_ESCROW, MAX_ROSTER, Note, Replace, StoredRoster, Successor,
+    Transition,
 };
 use kybisis_core::ids::{OpId, SnapshotId, VaultId};
+use kybisis_core::moving::Destination;
 use kybisis_core::pages::{PageKind, page_digest};
 use kybisis_core::quota::{
     QuotaError, ServerPolicy, VaultPolicy, admit_compaction, admit_growth, allowance_from_mib,
@@ -23,7 +25,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Row, params}
 use sha2::{Digest, Sha256};
 
 /// Database layout this build reads and writes.
-const SCHEMA: i64 = 2;
+const SCHEMA: i64 = 3;
 /// Older versions can corrupt a WAL database that is reset while it is being checkpointed.
 const OLDEST_SQLITE: i32 = 3_051_003;
 
@@ -172,6 +174,7 @@ pub fn open_writer(path: &Path, new: Identity) -> Result<Connection> {
         0 => {
             let tx = db.transaction()?;
             tx.execute_batch(include_str!("schema.sql"))?;
+            tx.execute_batch(include_str!("moves.sql"))?;
             let mut set = tx.prepare("INSERT INTO meta VALUES (?, ?)")?;
             set.execute(params!["cell", new.cell])?;
             set.execute(params!["service", new.service])?;
@@ -179,6 +182,12 @@ pub fn open_writer(path: &Path, new: Identity) -> Result<Connection> {
             set.execute(params!["default_bytes", kybisis_core::quota::MIB])?;
             set.execute(params!["policy_rev", 0])?;
             drop(set);
+            tx.pragma_update(None, "user_version", SCHEMA)?;
+            tx.commit()?;
+        }
+        2 => {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("moves.sql"))?;
             tx.pragma_update(None, "user_version", SCHEMA)?;
             tx.commit()?;
         }
@@ -234,7 +243,8 @@ pub struct Keys {
 pub fn keys(db: &Connection, vault: VaultId) -> Result<Keys> {
     db.prepare_cached(
         "SELECT member_pub, admin_pub FROM vaults WHERE id = ?1
-         UNION ALL SELECT member_pub, admin_pub FROM transitions WHERE successor_id = ?1 LIMIT 1",
+         UNION ALL SELECT member_pub, admin_pub FROM transitions WHERE successor_id = ?1
+         UNION ALL SELECT member_pub, admin_pub FROM arrivals WHERE id = ?1 LIMIT 1",
     )?
     .query_row([vault.0], |r| {
         Ok(Keys {
@@ -254,6 +264,8 @@ struct Vault {
     generation: u64,
     roster_rev: u64,
     held: bool,
+    /// It is on its way to another service.
+    frozen: bool,
     head: Cursor,
     policy: VaultPolicy,
     snapshot_bytes: u64,
@@ -267,7 +279,7 @@ impl Vault {
     }
 
     fn check_writable(&self) -> Result<()> {
-        if self.held {
+        if self.held || self.frozen {
             return Err(Code::ReadOnly.into());
         }
         Ok(())
@@ -308,7 +320,8 @@ fn vault(db: &Connection, id: VaultId) -> Result<Vault> {
 fn open_vault(db: &Connection, id: VaultId) -> Result<Option<Vault>> {
     Ok(db.prepare_cached(
         "SELECT vid, held, seq, tag, quota_bytes, policy_rev, snapshot_bytes, tail_bytes, tail_count,
-                state = 'pending', source_id, generation, roster_rev
+                state = 'pending', source_id, generation, roster_rev,
+                EXISTS (SELECT 1 FROM moves WHERE source_id = vaults.id AND NOT finished)
          FROM vaults WHERE id = ? AND state IN ('active','pending')",
     )?
     .query_row([id.0], |r| {
@@ -327,6 +340,7 @@ fn open_vault(db: &Connection, id: VaultId) -> Result<Option<Vault>> {
             source: r.get::<_, Option<[u8; 16]>>(10)?.map(VaultId),
             generation: r.get(11)?,
             roster_rev: r.get(12)?,
+            frozen: r.get(13)?,
         })
     })
     .optional()?)
@@ -403,6 +417,10 @@ pub fn create(
     request: &Create,
     now: u64,
 ) -> Result<()> {
+    if arrival(db, id).is_ok() {
+        // Also one that was withdrawn. Its ID is used up.
+        return Err(Code::Conflict.into());
+    }
     let digest = create_digest(request);
     let existing: Option<[u8; 32]> = db
         .prepare_cached("SELECT create_digest FROM vaults WHERE id = ?")?
@@ -417,6 +435,12 @@ pub fn create(
     }
     check_size(&request.roster, MAX_ROSTER as u64)?;
     check_new(db, limits, id, request)?;
+    permit(db, limits, request, now)?;
+    insert(db, limits, id, request, &Origin::default())
+}
+
+/// Uses up the permission in the request, if a permission is needed.
+fn permit(db: &Connection, limits: &Limits, request: &Create, now: u64) -> Result<()> {
     let allowed = match request.authorization {
         Some(token) => {
             let used = db.execute(
@@ -430,7 +454,7 @@ pub fn create(
     if !allowed {
         return Err(Code::NotAllowed.into());
     }
-    insert(db, limits, id, request, &Origin::default())
+    Ok(())
 }
 
 /// Whether a vault can be created without a link.
@@ -438,7 +462,8 @@ pub fn has_room(db: &Connection, limits: &Limits) -> Result<bool> {
     if limits.open_vaults == 0 {
         return Ok(false);
     }
-    let sql = "SELECT COUNT(*) FROM vaults WHERE state = 'active'";
+    let sql = "SELECT COUNT(*) FROM vaults
+         WHERE state = 'active' OR (state = 'pending' AND source_id IS NULL)";
     let vaults: u64 = db.query_row(sql, [], |r| r.get(0))?;
     Ok(vaults < limits.open_vaults)
 }
@@ -495,7 +520,7 @@ fn insert(
          VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             id.0,
-            if origin.source.is_some() {
+            if origin.expires_at.is_some() {
                 "pending"
             } else {
                 "active"
@@ -536,7 +561,10 @@ fn taken_is_conflict(error: rusqlite::Error) -> StoreError {
 /// What took the place of `source`.
 pub fn transition(db: &Connection, source: VaultId) -> Result<Option<Note>> {
     Ok(db
-        .prepare_cached("SELECT note, signature FROM transitions WHERE source_id = ?")?
+        .prepare_cached(
+            "SELECT note, signature FROM transitions WHERE source_id = ?1 UNION ALL
+             SELECT note, signature FROM moves WHERE source_id = ?1 AND finished",
+        )?
         .query_row([source.0], |r| {
             Ok(Note {
                 body: r.get(0)?,
@@ -567,8 +595,19 @@ pub fn history(db: &Connection, id: VaultId, back: u32) -> Result<Option<Note>> 
 
 /// Every transition, in an order in which they can be handed over.
 pub fn transitions(db: &Connection) -> Result<Vec<Note>> {
+    let sql = "SELECT note, signature FROM transitions ORDER BY generation";
+    let mut notes = notes(db, sql)?;
+    // A restore also looks at databases as they are, and an older one has no such table.
+    if db.table_exists(None, "moves")? {
+        let sql = "SELECT note, signature FROM moves WHERE finished";
+        notes.extend(self::notes(db, sql)?);
+    }
+    Ok(notes)
+}
+
+fn notes(db: &Connection, sql: &str) -> Result<Vec<Note>> {
     Ok(db
-        .prepare("SELECT note, signature FROM transitions ORDER BY generation")?
+        .prepare(sql)?
         .query_map([], |r| {
             Ok(Note {
                 body: r.get(0)?,
@@ -608,6 +647,7 @@ pub fn prepare_successor(
     let present = open_vault(db, source)?;
     let origin = match &present {
         Some(vault) if vault.pending => return Err(Code::Conflict.into()),
+        Some(vault) if vault.frozen => return Err(Code::ReadOnly.into()),
         Some(vault) => Origin {
             source: Some(source),
             generation: vault.generation + 1,
@@ -721,21 +761,24 @@ fn record(db: &Connection, transition: &Transition, note: &Note) -> Result<()> {
         ],
     )
     .map_err(taken_is_conflict)?;
-    let source: Option<i64> = db
-        .query_row(
-            "SELECT vid FROM vaults WHERE id = ?",
-            [transition.source.0],
-            |r| r.get(0),
-        )
+    close(db, transition.source, Some(transition.successor))
+}
+
+/// Closes a vault that something else took the place of, and gives up other plans for it.
+fn close(db: &Connection, source: VaultId, successor: Option<VaultId>) -> Result<()> {
+    let vid: Option<i64> = db
+        .query_row("SELECT vid FROM vaults WHERE id = ?", [source.0], |r| {
+            r.get(0)
+        })
         .optional()?;
-    if let Some(vid) = source {
+    if let Some(vid) = vid {
         retire(db, vid, "closed")?;
     }
     let mut others = db.prepare_cached(
-        "SELECT vid FROM vaults WHERE state = 'pending' AND source_id = ? AND id <> ?",
+        "SELECT vid FROM vaults WHERE state = 'pending' AND source_id = ? AND id IS NOT ?",
     )?;
     let others = others
-        .query_map(params![transition.source.0, transition.successor.0], |r| {
+        .query_map(params![source.0, successor.map(|s| s.0)], |r| {
             r.get::<_, i64>(0)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -747,6 +790,11 @@ fn record(db: &Connection, transition: &Transition, note: &Note) -> Result<()> {
 
 /// Takes a vault out of use. [`sweep`] deletes its content.
 fn retire(db: &Connection, vid: i64, state: &str) -> Result<()> {
+    db.execute(
+        "UPDATE arrivals SET state = 'withdrawn'
+         WHERE state = 'waiting' AND id = (SELECT id FROM vaults WHERE vid = ?)",
+        [vid],
+    )?;
     db.execute(
         "UPDATE vaults SET state = ?, expires_at = NULL, held = 0, snapshot_bytes = 0,
                 tail_bytes = 0, tail_count = 0 WHERE vid = ?",
@@ -772,10 +820,7 @@ pub fn hand_over(db: &Connection, notes: &[Note]) -> Result<usize> {
             .map_err(|_| Code::BadRequest)?
             .source;
         let known = keys(db, source)?;
-        let content = note
-            .verified(&known.admin)
-            .filter(|content| content.origin.is_none())
-            .ok_or(Code::BadRequest)?;
+        let content = note.verified(&known.admin).ok_or(Code::BadRequest)?;
         if let Some(stored) = transition(db, source)? {
             if stored == *note {
                 continue;
@@ -787,15 +832,224 @@ pub fn hand_over(db: &Connection, notes: &[Note]) -> Result<usize> {
             Some(vault) => vault.generation,
             None => lost_generation(db, source)?,
         };
-        if content.generation != generation + 1
-            || content.successor.cell() != meta::<u32>(db, "cell")?
-        {
+        if !content.follows(source, generation) {
             return Err(Code::BadRequest.into());
         }
-        record(db, &content, note)?;
+        if content.origin.is_some() {
+            db.execute(
+                "INSERT OR REPLACE INTO moves VALUES (?, ?, 1, ?, ?, x'')",
+                params![source.0, content.op_id.0, note.body, note.signature],
+            )?;
+            close(db, source, None)?;
+        } else if content.successor.cell() == meta::<u32>(db, "cell")? {
+            record(db, &content, note)?;
+        } else {
+            return Err(Code::BadRequest.into());
+        }
         new += 1;
     }
     Ok(new)
+}
+
+// Leaving for another service ----------------------------------------------------------------
+
+fn departure(db: &Connection, source: VaultId) -> Result<Option<(SnapshotId, Departure)>> {
+    Ok(db
+        .prepare_cached(
+            "SELECT attempt, note, signature, roster FROM moves
+             WHERE source_id = ? AND NOT finished",
+        )?
+        .query_row([source.0], |r| {
+            let departure = Departure {
+                position: None,
+                note: Note {
+                    body: r.get(1)?,
+                    signature: r.get(2)?,
+                },
+                roster: r.get(3)?,
+            };
+            Ok((SnapshotId(r.get(0)?), departure))
+        })
+        .optional()?)
+}
+
+/// What an administrator needs to go on with a move.
+pub fn departing(db: &Connection, source: VaultId) -> Result<Departure> {
+    vault(db, source)?;
+    let departure = departure(db, source)?.ok_or(Code::NotFound)?;
+    Ok(departure.1)
+}
+
+/// Freezes a vault whose content is complete at another service. Repeating the request succeeds.
+///
+/// The caller has checked that an administrator sent this.
+pub fn depart(db: &Connection, source: VaultId, request: &Departure) -> Result<()> {
+    let vault = vault(db, source)?;
+    let note = request
+        .note
+        .verified(&keys(db, source)?.admin)
+        .filter(|note| note.origin.is_some() && note.follows(source, vault.generation))
+        .ok_or(Code::BadRequest)?;
+    check_size(&request.roster, MAX_ROSTER as u64)?;
+    let (head, roster_rev) = request.position.ok_or(Code::BadRequest)?;
+    if let Some((_, present)) = departure(db, source)? {
+        return if present.note == request.note {
+            Ok(())
+        } else {
+            Err(Code::Conflict.into())
+        };
+    }
+    vault.check_writable()?;
+    if vault.pending || vault.head != head || vault.roster_rev != roster_rev {
+        return Err(Code::Conflict.into());
+    }
+    db.execute(
+        "INSERT INTO moves VALUES (?, ?, 0, ?, ?, ?)",
+        params![
+            source.0,
+            note.op_id.0,
+            request.note.body,
+            request.note.signature,
+            request.roster
+        ],
+    )?;
+    Ok(())
+}
+
+/// Lets a vault take writes again, because the new one at the other service was withdrawn.
+pub fn stay(db: &Connection, source: VaultId, attempt: SnapshotId) -> Result<()> {
+    vault(db, source)?;
+    match departure(db, source)? {
+        // The answer to an earlier request was lost.
+        None => Ok(()),
+        Some((present, _)) if present == attempt => {
+            db.execute("DELETE FROM moves WHERE source_id = ?", [source.0])?;
+            Ok(())
+        }
+        Some(_) => Err(Code::Conflict.into()),
+    }
+}
+
+/// Closes a vault that takes writes at the other service now. Returns the note that says so.
+pub fn finish(db: &Connection, source: VaultId, attempt: SnapshotId) -> Result<Note> {
+    if let Some(note) = transition(db, source)? {
+        let done = Transition::decode(&note.body).map_err(|_| Code::Internal)?;
+        return if done.origin.is_some() && done.op_id.0 == attempt.0 {
+            Ok(note)
+        } else {
+            Err(closed(note))
+        };
+    }
+    vault(db, source)?;
+    let (_, departure) = departure(db, source)?
+        .filter(|(present, _)| *present == attempt)
+        .ok_or(Code::Conflict)?;
+    db.execute(
+        "UPDATE moves SET finished = 1, roster = x'' WHERE source_id = ?",
+        [source.0],
+    )?;
+    close(db, source, None)?;
+    Ok(departure.note)
+}
+
+// Coming from another service ----------------------------------------------------------------
+
+/// Announces a vault from another service. It can be filled, and takes writes once it is
+/// activated. Repeating the request gives it more time.
+pub fn announce(
+    db: &Connection,
+    limits: &Limits,
+    id: VaultId,
+    request: &Create,
+    now: u64,
+) -> Result<()> {
+    if !request.roster.is_empty() {
+        return Err(Code::BadRequest.into());
+    }
+    let expires_at = now + PENDING_MS;
+    match arrival(db, id) {
+        Ok(Destination::Waiting(_)) => {
+            let same = db.execute(
+                "UPDATE vaults SET expires_at = ? WHERE id = ? AND create_digest = ?",
+                params![expires_at, id.0, create_digest(request)],
+            )?;
+            return if same == 1 {
+                Ok(())
+            } else {
+                Err(Code::Conflict.into())
+            };
+        }
+        Ok(_) => return Err(Code::Conflict.into()),
+        Err(error) if error.code() == Code::UnknownVault => {}
+        Err(error) => return Err(error),
+    }
+    if exists(db, id)? {
+        return Err(Code::Conflict.into());
+    }
+    check_new(db, limits, id, request)?;
+    permit(db, limits, request, now)?;
+    let origin = Origin {
+        expires_at: Some(expires_at),
+        ..Origin::default()
+    };
+    insert(db, limits, id, request, &origin)?;
+    db.execute(
+        "INSERT INTO arrivals VALUES (?, ?, ?, 'waiting', NULL)",
+        params![id.0, request.member_pub, request.admin_pub],
+    )?;
+    Ok(())
+}
+
+/// How far a vault from another service is.
+pub fn arrival(db: &Connection, id: VaultId) -> Result<Destination> {
+    let stored: Option<(String, Option<[u8; 16]>)> = db
+        .prepare_cached("SELECT state, snapshot_id FROM arrivals WHERE id = ?")?
+        .query_row([id.0], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    match stored.ok_or(Code::UnknownVault)? {
+        (_, Some(snapshot)) => Ok(Destination::Active(SnapshotId(snapshot))),
+        (state, None) if state == "waiting" => {
+            let vid = vault(db, id)?.vid;
+            Ok(Destination::Waiting(active(db, vid)?.id))
+        }
+        _ => Ok(Destination::Absent),
+    }
+}
+
+/// Lets it take writes, if its content is the snapshot that the administrator means.
+pub fn activate(db: &Connection, id: VaultId, request: &Activate) -> Result<()> {
+    check_size(&request.roster, MAX_ROSTER as u64)?;
+    match arrival(db, id)? {
+        Destination::Active(snapshot) if snapshot == request.snapshot => return Ok(()),
+        Destination::Waiting(snapshot) if snapshot == request.snapshot => {}
+        _ => return Err(Code::Conflict.into()),
+    }
+    let vid = vault(db, id)?.vid;
+    db.execute(
+        "UPDATE vaults SET state = 'active', expires_at = NULL, roster_rev = 1, roster = ?
+         WHERE vid = ?",
+        params![request.roster, vid],
+    )?;
+    // A late upload must not take the place of what the devices build on now.
+    db.execute(
+        "UPDATE images SET phase = 'dropped', reserved_bytes = 0
+         WHERE vid = ? AND phase = 'staging'",
+        [vid],
+    )?;
+    db.execute(
+        "UPDATE arrivals SET state = 'active', snapshot_id = ? WHERE id = ?",
+        params![request.snapshot.0, id.0],
+    )?;
+    Ok(())
+}
+
+/// Gives it up for good, unless it takes writes already.
+pub fn withdraw(db: &Connection, id: VaultId) -> Result<()> {
+    match arrival(db, id)? {
+        Destination::Absent => Ok(()),
+        Destination::Active(_) => Err(Code::Conflict.into()),
+        Destination::Waiting(_) => retire(db, vault(db, id)?.vid, "dropped"),
+    }
 }
 
 // Device list --------------------------------------------------------------------------------
@@ -821,6 +1075,9 @@ pub fn set_roster(db: &Connection, id: VaultId, request: &StoredRoster) -> Resul
     let vault = vault(db, id)?;
     if vault.pending {
         return Err(Code::Conflict.into());
+    }
+    if vault.frozen {
+        return Err(Code::ReadOnly.into());
     }
     let next = if vault.held {
         request.revision > vault.roster_rev
@@ -902,8 +1159,8 @@ fn after(
         entries,
         head: vault.head,
         snapshot: active(db, vault.vid)?.id,
-        read_only: vault.held,
-        moving: false,
+        read_only: vault.held || vault.frozen,
+        moving: vault.frozen,
         roster_rev: vault.roster_rev,
         receipt,
         tail_count: vault.tail_count,
@@ -1506,7 +1763,15 @@ pub fn audit(db: &Connection) -> Result<Vec<String>> {
     wrong(
         "it is closed and nothing says what replaced it, or the other way round",
         "SELECT id FROM vaults v WHERE (state = 'closed') <>
-             EXISTS (SELECT 1 FROM transitions t WHERE t.source_id = v.id)",
+             EXISTS (SELECT source_id FROM transitions t WHERE t.source_id = v.id UNION ALL
+                     SELECT source_id FROM moves m WHERE m.source_id = v.id AND m.finished)",
+    )?;
+    wrong(
+        "it waits for its content from another service, and nothing says so, or the other way round",
+        "SELECT id FROM vaults v WHERE state = 'pending' AND source_id IS NULL AND
+             NOT EXISTS (SELECT 1 FROM arrivals a WHERE a.id = v.id AND a.state = 'waiting')
+         UNION ALL SELECT id FROM arrivals a WHERE state = 'waiting' AND
+             NOT EXISTS (SELECT 1 FROM vaults v WHERE v.id = a.id AND v.state = 'pending')",
     )?;
     Ok(problems)
 }

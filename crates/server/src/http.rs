@@ -14,8 +14,8 @@ use hyper::body::{Body, Bytes};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use kybisis_core::control::{
-    MAX_ESCROW, MAX_NOTE, MAX_ROSTER, Note, Replace, StoredRoster, Successor, decode_notes,
-    encode_notes,
+    Activate, Departure, MAX_ESCROW, MAX_NOTE, MAX_ROSTER, Note, Replace, StoredRoster, Successor,
+    decode_notes, encode_arrival, encode_notes,
 };
 use kybisis_core::ids::{SnapshotId, VaultId};
 use kybisis_core::pages::PageKind;
@@ -223,6 +223,14 @@ enum Action {
     Prepare,
     Replace,
     History(u32),
+    Depart,
+    Departing,
+    Stay(SnapshotId),
+    Finish(SnapshotId),
+    Announce,
+    Arrival,
+    Activate,
+    Withdraw,
 }
 
 impl Route {
@@ -257,6 +265,14 @@ impl Route {
                 Action::Prepare => "successor",
                 Action::Replace => "replace",
                 Action::History(_) => "history",
+                Action::Depart => "freeze for a move",
+                Action::Departing => "move",
+                Action::Stay(_) => "give up a move",
+                Action::Finish(_) => "finish a move",
+                Action::Announce => "announce",
+                Action::Arrival => "arrival",
+                Action::Activate => "activate",
+                Action::Withdraw => "withdraw",
             },
         }
     }
@@ -348,6 +364,14 @@ fn route(method: &Method, path: &str, query: Option<&str>) -> Result<Route, Code
         ("POST", ["successors"]) => Action::Prepare,
         ("POST", ["replace"]) => Action::Replace,
         ("GET", ["history", n]) => Action::History(number(n)?),
+        ("POST", ["move"]) => Action::Depart,
+        ("GET", ["move"]) => Action::Departing,
+        ("DELETE", ["move", s]) => Action::Stay(snap(s)?),
+        ("POST", ["move", s, "finish"]) => Action::Finish(snap(s)?),
+        ("POST", ["arrival"]) => Action::Announce,
+        ("GET", ["arrival"]) => Action::Arrival,
+        ("POST", ["arrival", "activate"]) => Action::Activate,
+        ("DELETE", ["arrival"]) => Action::Withdraw,
         _ => return Err(Code::NotFound),
     };
     if query.is_some() {
@@ -641,7 +665,9 @@ impl App {
         // Encoding adds identifiers and field names to what is limited.
         let room = 1024;
         let max_body = match action {
-            Action::Create => MAX_CREATE,
+            Action::Create | Action::Announce => MAX_CREATE,
+            Action::Depart => (MAX_NOTE + MAX_ROSTER) as u64 + room,
+            Action::Activate => MAX_ROSTER as u64 + room,
             Action::Append | Action::Commit(_) => limits.fragment + room,
             Action::Put(..) => limits.snapshot_page,
             Action::SetRoster => (MAX_ROSTER + MAX_ESCROW) as u64 + room,
@@ -654,7 +680,7 @@ impl App {
         let malformed = |_| StoreError::from(Code::BadRequest);
         let now = now_ms();
         match action {
-            Action::Create => {
+            Action::Create | Action::Announce => {
                 if self.shared.get().create == Creation::Closed {
                     return Err(Code::NotAllowed.into());
                 }
@@ -667,7 +693,11 @@ impl App {
                         app.new_vaults.spend(from, Instant::now())?;
                     }
                     cell.reserve(create.manifest.len() as u64, false)?;
-                    store::create(cell.db, &cell.live.limits, id, &create, now)
+                    let make = match action {
+                        Action::Announce => store::announce,
+                        _ => store::create,
+                    };
+                    make(cell.db, &cell.live.limits, id, &create, now)
                 })
                 .await
             }
@@ -782,6 +812,51 @@ impl App {
                 self.keep(vec![note]).await;
                 Ok(done)
             }
+            Action::Depart => {
+                let departure = Departure::decode(&body).map_err(malformed)?;
+                if departure.note.body.len() > MAX_NOTE {
+                    return Err(Code::TooLarge.into());
+                }
+                self.write(id, move |cell| {
+                    cell.reserve(body.len() as u64, true)?;
+                    store::depart(cell.db, id, &departure)
+                })
+                .await
+            }
+            Action::Departing => {
+                let departure = self.read(move |db| store::departing(db, id)).await?;
+                Answer::cbor(departure.encode())
+            }
+            Action::Stay(attempt) => {
+                self.write(id, move |cell| store::stay(cell.db, id, attempt))
+                    .await
+            }
+            Action::Finish(attempt) => {
+                let finish = move |cell: &mut Cell<'_>| {
+                    let note = store::finish(cell.db, id, attempt)?;
+                    cell.changed.vaults.insert(id);
+                    Ok(note)
+                };
+                let note = self.writer.run(finish).await?;
+                self.keep(vec![note]).await;
+                Ok(Answer::done())
+            }
+            Action::Arrival => {
+                let state = self.read(move |db| store::arrival(db, id)).await?;
+                Answer::cbor(encode_arrival(state))
+            }
+            Action::Activate => {
+                let activate = Activate::decode(&body).map_err(malformed)?;
+                self.write(id, move |cell| {
+                    cell.reserve(activate.roster.len() as u64, true)?;
+                    store::activate(cell.db, id, &activate)
+                })
+                .await
+            }
+            Action::Withdraw => {
+                self.write(id, move |cell| store::withdraw(cell.db, id))
+                    .await
+            }
         }
     }
 
@@ -883,10 +958,19 @@ impl App {
             | Action::Confirm
             | Action::SetRoster
             | Action::Prepare
-            | Action::Replace => Role::Admin,
+            | Action::Replace
+            | Action::Depart
+            | Action::Departing
+            | Action::Stay(_)
+            | Action::Finish(_)
+            | Action::Announce
+            | Action::Arrival
+            | Action::Activate
+            | Action::Withdraw => Role::Admin,
             _ => Role::Member,
         };
-        if action != Action::Create {
+        let is_new = matches!(action, Action::Create | Action::Announce);
+        if !is_new {
             let keys = self.read(move |db| store::keys(db, id)).await?;
             let params = verify(match role {
                 Role::Admin => &keys.admin,
@@ -905,7 +989,7 @@ impl App {
         if digest != Some(content_digest(&body)) {
             return Err(Code::BadSignature.into());
         }
-        if action == Action::Create {
+        if is_new {
             // Signed with the key that the vault will belong to. Repeating it changes nothing, so
             // its nonce need not be remembered for strangers.
             let create = Create::decode(&body).map_err(|_| Code::BadRequest)?;

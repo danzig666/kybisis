@@ -144,11 +144,13 @@ fn read_notes(dir: &Path, into: &mut Vec<Note>) -> Result<(), String> {
 /// Applies what is known to have happened after the backup. Returns how many vaults it closed and
 /// how many notes contradict the backup.
 fn catch_up(db: &Connection, notes: Vec<Note>) -> Result<(usize, usize), StoreError> {
-    let mut notes: Vec<(u64, Note)> = notes
+    // What left for another service did so last.
+    let order = |t: Transition| (t.origin.is_some(), t.generation);
+    let mut notes: Vec<((bool, u64), Note)> = notes
         .into_iter()
-        .filter_map(|note| Some((Transition::decode(&note.body).ok()?.generation, note)))
+        .filter_map(|note| Some((order(Transition::decode(&note.body).ok()?), note)))
         .collect();
-    notes.sort_by_key(|(generation, _)| *generation);
+    notes.sort_by_key(|(order, _)| *order);
     let (mut closed, mut wrong) = (0, 0);
     for (_, note) in notes {
         match store::hand_over(db, &[note]) {
