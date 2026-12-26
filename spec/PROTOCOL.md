@@ -101,6 +101,10 @@ op        = [0]                               clear the field
 The *deletion vector* holds the highest deletion counter known from each replica. The *stamp* of a
 field is `(ms, counter, replica_id)`, compared in that order. Its counter is at most 2^32 − 1.
 
+The value of a field is nested at most 16 deep. The messages and files that carry a change put more levels
+around it, and those count towards the limit in section 3. An edit with a deeper value is refused, and so is
+a received change.
+
 A live body may be empty: a record can exist without fields. A full record, a partial update and a
 deletion marker all have this one form. Clearing a field is different from setting it to null.
 

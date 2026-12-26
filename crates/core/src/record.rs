@@ -59,6 +59,18 @@ impl DeletionVector {
     }
 }
 
+/// How deep arrays and maps in one field may be nested. Batches, pages, exports and what a device
+/// stores put up to eight levels around a value, and [`cbor::MAX_DEPTH`] counts those too.
+pub const MAX_VALUE_DEPTH: usize = 16;
+
+fn fits(value: &Value, levels: usize) -> bool {
+    match value {
+        Value::Array(items) => levels > 0 && items.iter().all(|v| fits(v, levels - 1)),
+        Value::Map(map) => levels > 0 && map.values().all(|v| fits(v, levels - 1)),
+        _ => true,
+    }
+}
+
 /// What a write does to one field. Storing null and clearing the field are different things.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldOp {
@@ -72,6 +84,14 @@ impl FieldOp {
         cbor::encode(&self.to_value())
     }
 
+    /// Whether this may be part of a change.
+    pub fn check(&self) -> Result<(), Error> {
+        match self {
+            FieldOp::Set(value) if !fits(value, MAX_VALUE_DEPTH) => Err(Error::TooDeep),
+            _ => self.encoded().map(|_| ()),
+        }
+    }
+
     fn to_value(&self) -> Value {
         match self {
             FieldOp::Clear => Value::Array(vec![Value::Int(0)]),
@@ -82,6 +102,7 @@ impl FieldOp {
     fn from_value(value: &Value) -> Result<FieldOp, Error> {
         match value.as_array()? {
             [Value::Int(0)] => Ok(FieldOp::Clear),
+            [Value::Int(1), v] if !fits(v, MAX_VALUE_DEPTH) => Err(Error::TooDeep),
             [Value::Int(1), v] => Ok(FieldOp::Set(v.clone())),
             _ => Err(Error::Shape("unknown field operation")),
         }

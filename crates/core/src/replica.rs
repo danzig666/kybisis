@@ -406,6 +406,12 @@ impl Replica {
         Ok(())
     }
 
+    /// Takes back an edit that could not be saved. It must not have been sent.
+    pub fn withdraw(&mut self, op_id: OpId) {
+        self.outbox
+            .retain(|p| p.op_id != op_id || p.phase != Phase::Draft);
+    }
+
     fn live_vector(&self, key: &RecordKey) -> Result<DeletionVector, EditError> {
         self.get(key)
             .filter(RecordState::is_live)
@@ -422,7 +428,7 @@ impl Replica {
         time: TimeSource,
     ) -> Result<(), EditError> {
         for op in ops.values() {
-            op.encoded().map_err(EditError::Unencodable)?;
+            op.check().map_err(EditError::Unencodable)?;
         }
         // With an unusable clock the stamp only orders local drafts; `settle_drafts` replaces it.
         let now = time.adjusted().unwrap_or(0);
@@ -604,4 +610,55 @@ fn set_all(fields: BTreeMap<String, Value>) -> BTreeMap<String, FieldOp> {
         .into_iter()
         .map(|(name, value)| (name, FieldOp::Set(value)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::MAX_VALUE_DEPTH;
+
+    /// A value sits deeper in a batch or in storage than alone.
+    #[test]
+    fn a_value_that_is_nested_too_deep_is_refused() {
+        let nested = |levels| (0..levels).fold(Value::Null, |inner, _| Value::Array(vec![inner]));
+        let time = TimeSource {
+            wall_ms: EARLIEST_PLAUSIBLE_MS,
+            offset_ms: Some(0),
+        };
+        for levels in 0..40 {
+            let mut replica = Replica::new(ReplicaId([1; 16]));
+            let fields = BTreeMap::from([("f".to_owned(), nested(levels))]);
+            let key = RecordKey::new("c", "1");
+            match replica.put(key, fields, OpId([2; 16]), time) {
+                Ok(()) => {
+                    assert!(levels <= MAX_VALUE_DEPTH);
+                    let mut value = replica.outbox()[0].change.to_value().unwrap();
+                    assert!(Change::from_value(&value).is_ok());
+                    for _ in 0..3 {
+                        value = Value::Array(vec![value]);
+                    }
+                    assert!(cbor::encode(&value).is_ok(), "{levels} levels do not fit");
+                }
+                Err(error) => {
+                    assert!(levels > MAX_VALUE_DEPTH);
+                    assert_eq!(error, EditError::Unencodable(Error::TooDeep));
+                    assert!(replica.outbox().is_empty());
+                }
+            }
+        }
+        // Nor is it taken from another device.
+        let change = |levels| {
+            let stamp = Hlc::default().tick(EARLIEST_PLAUSIBLE_MS, ReplicaId([1; 16]));
+            let op = FieldOp::Set(nested(levels));
+            let fields = Fields::from([("f".to_owned(), FieldWrite { stamp, op })]);
+            let state = RecordState::live(DeletionVector::default(), fields);
+            Change::from_value(&Value::Array(vec![
+                Value::text("c"),
+                Value::text("1"),
+                state.to_value().unwrap(),
+            ]))
+        };
+        assert!(change(MAX_VALUE_DEPTH).is_ok());
+        assert_eq!(change(MAX_VALUE_DEPTH + 1), Err(Error::TooDeep));
+    }
 }

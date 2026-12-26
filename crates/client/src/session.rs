@@ -288,8 +288,11 @@ impl Session {
         &mut self,
         edit: impl FnOnce(&mut Replica, OpId) -> Result<(), EditError>,
     ) -> Result<(), Error> {
-        edit(&mut self.client.replica, OpId(random()))?;
+        let op = OpId(random());
+        edit(&mut self.client.replica, op)?;
+        // An edit that was reported as failed must not be saved with the next one.
         self.save(&Touched::Keys(BTreeSet::new()))
+            .inspect_err(|_| self.client.replica.withdraw(op))
     }
 
     pub(crate) fn save(&mut self, touched: &Touched) -> Result<(), Error> {

@@ -56,6 +56,42 @@ fn two_devices_change_the_same_vault() {
 }
 
 #[test]
+fn an_edit_that_is_refused_leaves_nothing_behind() {
+    let server = Server::new();
+    let mut a = server.create("a.db");
+    let nested = |levels| (0..levels).fold(Value::Null, |v, _| Value::Array(vec![v]));
+    a.put("notes", "deepest", field(nested(16))).unwrap();
+    a.put("notes", "too deep", field(nested(17))).unwrap_err();
+    assert_eq!(a.sync().unwrap(), Outcome::Current);
+    let mut b = server.join("b.db", &mut a);
+    b.sync().unwrap();
+    assert!(b.get("notes", "deepest").is_some());
+
+    // The disk is full, as far as the second edit can tell.
+    drop(a);
+    let db = rusqlite::Connection::open(server.path("a.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER full BEFORE INSERT ON outbox
+         WHEN NEW.op_id NOT IN (SELECT op_id FROM outbox) AND (SELECT count(*) FROM outbox) > 0
+         BEGIN SELECT RAISE(ABORT, 'no space'); END",
+    )
+    .unwrap();
+    db.close().unwrap();
+    let mut a = Session::open(&server.path("a.db")).unwrap();
+    a.put("notes", "1", field(Value::text("saved"))).unwrap();
+    a.put("notes", "2", field(Value::text("not saved")))
+        .unwrap_err();
+    assert_eq!((text(&a, "2"), a.waiting()), (None, 1));
+    a.sync().unwrap();
+    a.put("notes", "3", field(Value::text("saved"))).unwrap();
+    a.sync().unwrap();
+    b.sync().unwrap();
+    assert_eq!(text(&b, "1").unwrap(), "saved");
+    assert_eq!(text(&b, "2"), None);
+    assert_eq!(text(&b, "3").unwrap(), "saved");
+}
+
+#[test]
 fn a_vault_grows_past_its_allowance_while_devices_are_connected() {
     let server = Server::new();
     let mut a = server.create("a.db");
