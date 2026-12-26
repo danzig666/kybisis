@@ -174,5 +174,4 @@ the content.
 ## Not there yet
 
 These are only in the [TypeScript library](apps.md): Undo, the list of recent changes, and
-export and import. The Rust client can export and import, but `App` does not offer it. The TypeScript library
-has no restore points yet.
+export and import. The Rust client can export and import, but `App` does not offer it.

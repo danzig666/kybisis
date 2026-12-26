@@ -7,7 +7,8 @@ import { Decrypter, Encrypter } from "age-encryption";
 import { readArchive, writeArchive } from "./archive.ts";
 import { compareBytes, type Bytes } from "./bytes.ts";
 import { encode } from "./cbor.ts";
-import { EditError, sizeOf, type Change, type Replica } from "./replica.ts";
+import { becomeLike } from "./points.ts";
+import { sizeOf, type Change, type Replica } from "./replica.ts";
 import { valuesOf } from "./record.ts";
 import { damaged, invalid } from "./service.ts";
 import type { Session } from "./session.ts";
@@ -137,23 +138,11 @@ export function previewImport(replica: Replica, app: string, archive: Archive): 
  */
 export async function importContent(session: Session, archive: Archive, overwrite: boolean): Promise<Import> {
   let result: Import | undefined;
-  await session.edit((replica, time, opId) => {
+  await session.edit((replica, time, opId, device) => {
+    device.marked = "import";
     result = previewImport(replica, session.app, archive);
     const changes = overwrite ? [...result.added, ...result.different, ...result.deletedHere] : result.added;
-    for (const { collection, id, state } of changes) {
-      const there = valuesOf(state)!;
-      const before = replica.get(collection, id);
-      for (const name of (before && valuesOf(before)?.keys()) ?? []) {
-        if (!there.has(name)) replica.clearField(collection, id, name, opId(), time);
-      }
-      try {
-        replica.put(collection, id, there, opId(), time);
-      } catch (error) {
-        if (!(error instanceof EditError && error.problem === "too large" && there.size > 1)) throw error;
-        // A record can be larger than one edit may be.
-        for (const field of there) replica.put(collection, id, new Map([field]), opId(), time);
-      }
-    }
+    for (const change of changes) becomeLike(replica, change, valuesOf(change.state), time, opId);
   });
   return result!;
 }

@@ -188,6 +188,50 @@ test("every kind of edit can be taken back, and that too", async () => {
   await assert.rejects(sync.undo("ff"), /nothing to undo/);
 });
 
+test("an earlier time can be restored, all of it or in part, on every device", async () => {
+  const again = storage();
+  const a = await open({ store: again() });
+  await a.batch((b) => {
+    for (const id of ["changed", "deleted", "other"]) b.put("films", id, { title: "good", year: 1 });
+  });
+  assert.deepEqual(a.points(), []);
+  await a.session.create(await server.link(), "a");
+  await a.connected();
+  const b = await open();
+  await join(a, b, "b");
+  await until("the films", () => films(b).list().length === 3);
+  await films(b).put("changed", { title: "bad" });
+  await films(b).put("other", { title: "better" });
+  await films(b).delete("deleted");
+  await films(b).put("new", { title: "bad" });
+  await until("the damage", () => titles(a).join() === "bad,bad,better");
+
+  const point = a.points()[a.points().length - 1]!;
+  assert.equal(point.why, "connect");
+  const all = a.differences(point.id);
+  assert.deepEqual(all.map((d) => d.id), ["changed", "deleted", "new", "other"]);
+  assert.deepEqual(all[0], {
+    collection: "films", id: "changed", then: { title: "good", year: 1 }, now: { title: "bad", year: 1 },
+  });
+  assert.deepEqual([all[1]!.now, all[2]!.then], [undefined, undefined]);
+  assert.equal(await a.restore(point.id, all.filter((d) => d.id !== "other")), 3);
+  for (const sync of [a, b]) await until("the restored films", () => titles(sync).join() === "good,good,better");
+  await assert.rejects(a.restore(1), /no such restore point/);
+
+  // Both ways to take it back.
+  await a.undo();
+  assert.deepEqual(titles(a), ["bad", "bad", "better"]);
+  await a.undo();
+  await a.close();
+  const later = await open({ store: again() });
+  assert.deepEqual(titles(later), ["good", "good", "better"]);
+  const last = later.points().filter((p) => p.why === "restore")[0]!;
+  assert.equal(await later.restore(last.id), 3);
+  await until("what was there", () => titles(b).join() === "bad,bad,better");
+  await later.forgetPoints();
+  assert.deepEqual(later.points(), []);
+});
+
 test("the history has a limit and survives a restart", async () => {
   const again = storage();
   const sync = await open({ store: again() });

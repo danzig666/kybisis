@@ -94,6 +94,22 @@ test("two browsers connect with digits and stay in sync", async () => {
   await on(computer).getByText("Ran: deleted").waitFor();
   await button(computer, "Back").click();
 
+  // What someone chose of an earlier time, on both.
+  await button(computer, "Earlier versions").click();
+  await picture(computer, "earlier");
+  await button(computer, /^Show: .*before connecting$/).click();
+  await on(computer).getByText("Ran: comes back").waitFor();
+  await on(computer).getByText("Mirror: is deleted, because it was added later").waitFor();
+  for (const name of ["Heat", "Alien", "Mirror"]) await computer.getByLabel(new RegExp(`^${name}: `)).uncheck();
+  await picture(computer, "restore");
+  await button(computer, "Restore 1 item").click();
+  await on(computer).getByText("1 item restored.").waitFor();
+  await list(phone, "Ran,Heat,Alien,Mirror");
+  await button(computer, "Earlier versions").click();
+  await button(computer, /^Show: .*before a restore$/).click();
+  await button(computer, "Restore 1 item").click();
+  await list(phone, "Heat,Alien,Mirror");
+
   await button(computer, "Recovery code").click();
   await button(computer, "Make a recovery code").click();
   await on(computer).getByText(/^(\w{4}-){7}\w{4}$/).waitFor();

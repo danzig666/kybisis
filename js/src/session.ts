@@ -114,7 +114,7 @@ export class Session {
 
   /** Works without a network and before the app is connected. */
   static async open(host: Host, store: Store, app: string): Promise<Session> {
-    const keeper = new Keeper(store);
+    const keeper = new Keeper(store, () => host.now());
     await keeper.begin(host.random(16));
     const session = new Session(host, keeper, app);
     const { client, isConnected } = session.device;
@@ -252,12 +252,12 @@ export class Session {
   }
 
   /** Makes an edit, or several that belong together. It is stored when this resolves. */
-  async edit(edit: (replica: Replica, time: Time, opId: () => Bytes) => void): Promise<void> {
+  async edit(edit: (replica: Replica, time: Time, opId: () => Bytes, device: Device) => void): Promise<void> {
     const id = this.id();
     await this.keeper.update((device) => {
       const { replica } = device.client;
       const { outbox } = replica.state;
-      edit(replica, this.time(), this.id);
+      edit(replica, this.time(), this.id, device);
       // Edits are only added at the end.
       const edits = replica.state.outbox.slice(outbox.length);
       const before = visible({ ...replica.state, outbox }, edits);
