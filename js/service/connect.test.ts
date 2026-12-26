@@ -217,10 +217,21 @@ test("a vault that the service refuses only at the second attempt leaves nothing
 test("an address that made many vaults is told at once, as often as it tries", async (t) => {
   const own = await Server.start('create = "open"');
   t.after(() => own.stop());
-  for (let n = 0; n < 10; n++) {
+  for (let n = 0; n < 9; n++) {
     const session = await local();
     await session.found(own.origin, "x", session.random(32));
   }
+  // The answer to the last one gets lost. Its keys must not, and asking again must work: this
+  // device would otherwise take the refusal to mean that there is no vault.
+  const host = new Flaky();
+  let answers = 0;
+  host.lose = (_, method, path) =>
+    method === "POST" && path.startsWith("/v1/vaults/") && answers++ === 0 ? "after" : undefined;
+  const last = await local(host);
+  await assert.rejects(last.found(own.origin, "x", last.random(32)), { problem: "offline" });
+  assert.equal(last.isFree, false);
+  assert.equal(await last.sync(), "current");
+  assert.equal(answers, 2);
   const [a, b] = [await local(), await local()];
   for (const attempt of [1, 2]) {
     const [taker, maker] = [newDevice(a, "a"), newDevice(b, "b")];
