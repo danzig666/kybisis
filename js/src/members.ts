@@ -17,13 +17,12 @@ import {
   type Device as Member,
   type Transition,
 } from "./control.ts";
-import { Device } from "./device.ts";
 import { toText } from "./http.ts";
-import { cellOf, deviceKey, firstCursor, Place, vaultId, type Identity } from "./place.ts";
+import { cellOf, deviceKey, firstCursor, Place, vaultId } from "./place.ts";
 import { codeText, openEntry, readCode, sheetOf, type RecoveryCode, type Sheet } from "./recovery.ts";
 import { checked, damaged, invalid, isRefusal, refusal, Service, SyncError, type Host } from "./service.ts";
 import { enter, keepMembers, Session, type Outcome } from "./session.ts";
-import { MemoryStore, type Store } from "./store.ts";
+import { MemoryStore } from "./store.ts";
 import { PAGE, paginate } from "./sync.ts";
 import {
   decodeCreate,
@@ -236,7 +235,7 @@ async function attempt(session: Session, decision: Decision, head: Bytes | undef
     if (!access) throw damaged("the access to the new vault");
     enter(device, transition, access, note);
     keepMembers(device, after, random);
-    device.client.adopt(next.vault, content, start, snapshot, service.time(), session.id);
+    device.client.adopt(next.vault, content, start, snapshot, session.time(), session.id);
     device.epoch++;
   });
 }
@@ -340,18 +339,18 @@ export function readSheet(text: string, origin?: string): { origin: string; code
 /**
  * Connects this device with a recovery sheet. It becomes an administrator. `acceptRestored` is the
  * user's word that a service that was restored from a backup has the right copy. Without it, such a
- * service gives the error code `read_only`.
+ * service gives the error code `read_only`. `merge` is as for `Session.join`.
  */
 export async function recover(
-  host: Host,
-  store: Store,
-  app: string,
+  session: Session,
   sheet: { origin: string; code: RecoveryCode },
   name: string,
-  acceptRestored: boolean,
-): Promise<Session> {
+  { acceptRestored = false, merge = true } = {},
+): Promise<void> {
+  session.requireFree();
+  const { host, app } = session;
+  const { origin, code } = sheet;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-    const { origin, code } = sheet;
     let note: Bytes;
     try {
       note = await kept(new Service(origin, host), code);
@@ -361,10 +360,14 @@ export async function recover(
     }
     const entry = checked("damaged", () => openEntry(code, note));
     if (entry.app !== app) throw invalid(`the sheet belongs to ${entry.app}`);
-    const identity: Identity = { origin, app, delivery: host.random(32), chain: [] };
-    const place = Place.found(entry.vault, entry.generation, entry.secret);
-    // Until the device is on the list, it lives in memory only. Whoever stops here starts over.
-    const draft = await Session.begin(host, new MemoryStore(), Device.fresh(identity, place, host.random(16)));
+    // Until the device is on the list, its access lives in memory only. Whoever stops here starts
+    // over.
+    const delivery = host.random(32);
+    const { vault, generation, secret } = entry;
+    const { adminPub } = Place.found(vault, generation, secret);
+    const access = { secret, isAdmin: true };
+    const draft = await Session.open(host, new MemoryStore(), app);
+    await draft.join(delivery, { origin, vault, generation, adminPub, access }, true);
     const outcome = await draft.sync();
     // Replaced between the two calls. The service has another note now.
     if (outcome === "removed") continue;
@@ -373,8 +376,8 @@ export async function recover(
       if (!acceptRestored) throw refusal("read_only");
       await confirm(draft);
     }
-    await admit(draft, name, deviceKey(identity), true);
-    return Session.adopt(host, store, draft);
+    const granted = await admit(draft, name, deviceKey(draft.device.identity), true);
+    return session.join(delivery, granted, merge);
   }
   throw tooBusy();
 }

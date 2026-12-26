@@ -397,6 +397,8 @@ function repeat(device: Replica, step: any): unknown {
     }
     case "adopt":
       return device.adoptIdentity(fromHex(step.id));
+    case "join":
+      return device.joinDrafts();
     case "withdraw":
       return device.withdraw(fromHex(step.op));
   }
@@ -629,8 +631,20 @@ function reload(client: sync.Client): sync.Client {
   return sync.Client.fromStored(again(client.smallState()), view, pending, download);
 }
 
+/** A place where the devices of an exchange are kept. */
+export interface Storage {
+  /** What the device would be after a restart. */
+  reload(device: number, client: sync.Client): sync.Client;
+  /** Called after every step. Returns what is wrong with the stored state. */
+  check(device: number, client: sync.Client): string | undefined;
+}
+
+/** Whether two clients are the same, as far as anyone could tell. */
+export const sameClient = (a: sync.Client, b: sync.Client): boolean =>
+  stateDigest(a.replica) === stateDigest(b.replica) && smallDigest(a) === smallDigest(b);
+
 /** Repeats an exchange that the Rust implementation had. Returns the first difference. */
-export function replayExchange(exchange: any): string | undefined {
+export function replayExchange(exchange: any, storage?: Storage): string | undefined {
   const vault = fromHex(exchange.vault);
   const devices: sync.Client[] = exchange.devices.map((id: string) => new sync.Client(new Replica(fromHex(id)), vault));
   const asked: (sync.Request | undefined)[] = [];
@@ -670,7 +684,7 @@ export function replayExchange(exchange: any): string | undefined {
         }
         break;
       case "reload":
-        client = devices[step.device] = reload(client);
+        client = devices[step.device] = storage ? storage.reload(step.device, client) : reload(client);
         break;
       case "retry":
         client.retrySpace();
@@ -694,6 +708,8 @@ export function replayExchange(exchange: any): string | undefined {
     if (missing || unused.length > 0) return `${what}: another number of identifiers`;
     if (stateDigest(client.replica) !== step.state[0]) return `${what}: other records`;
     if (smallDigest(client) !== step.state[1]) return `${what}: another state of the exchange`;
+    const wrong = storage?.check(step.device, client);
+    if (wrong) return `${what}: ${wrong}`;
   }
   return undefined;
 }

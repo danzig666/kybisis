@@ -1,6 +1,6 @@
 // The state of one device, and how it is laid out in a store.
 //
-//   identity     who this device is, and the present vault's keys
+//   identity     who this device is, and the present vault's keys. Absent until it is connected
 //   state        the small part of the exchange, see `Client.smallState`
 //   r...         a confirmed record
 //   held         writes whose stamp is in the future
@@ -25,11 +25,13 @@ const PHASES: readonly Phase[] = ["draft", "sent", "accepted"];
 const EXTRAS = ["roster", "batch", "pages_root", "create", "decision"] as const;
 export type Extra = (typeof EXTRAS)[number];
 
+/** Stands for the vault while there is none. */
+const NOWHERE = new Uint8Array(16);
+
 const incomplete = (what: string) => new SyncError("storage", `the local copy is damaged: ${what}`);
 
 export class Device {
-  identity: Identity;
-  place: Place;
+  private link: { identity: Identity; place: Place } | undefined;
   client: Client;
   /**
    * Counts the steps of the exchange with the service. An answer is only used if this is what it was
@@ -48,43 +50,51 @@ export class Device {
   private outbox = new Map<string, { at: number; pending: Pending }>();
   private pages: readonly (readonly Change[] | undefined)[] = [];
 
-  constructor(identity: Identity, place: Place, client: Client) {
-    this.identity = identity;
-    this.place = place;
+  constructor(client: Client, link?: { identity: Identity; place: Place }) {
     this.client = client;
+    this.link = link;
   }
 
-  /** A device without content, for a vault it was given access to. */
-  static fresh(identity: Identity, place: Place, replicaId: Bytes): Device {
-    return new Device(identity, place, new Client(new Replica(replicaId), place.vault));
+  /** A device without content that is not connected. */
+  static fresh(replicaId: Bytes): Device {
+    return new Device(new Client(new Replica(replicaId), NOWHERE));
+  }
+
+  get isConnected(): boolean {
+    return this.link !== undefined;
+  }
+
+  private get linked() {
+    if (!this.link) throw new SyncError("not connected", "this app is not connected");
+    return this.link;
+  }
+
+  get identity(): Identity {
+    return this.linked.identity;
+  }
+
+  set identity(identity: Identity) {
+    this.linked.identity = identity;
+  }
+
+  get place(): Place {
+    return this.linked.place;
   }
 
   /** Undefined if the store has no device. */
   static load(entries: ReadonlyMap<string, Bytes>): Device | undefined {
-    const access = entries.get("identity");
-    if (!access) return undefined;
+    if (entries.size === 0) return undefined;
     try {
-      return Device.read(access, entries);
+      return Device.read(entries);
     } catch (error) {
       if (error instanceof SyncError && error.problem === "storage") throw error;
       throw incomplete((error as Error).message);
     }
   }
 
-  /** The same, for a store that has nothing of it yet. This one must not be used any more. */
-  moved(): Device {
-    const { records, touched } = this.client.replica.state.confirmed;
-    for (const key of records.keys()) touched.add(key);
-    const device = new Device(this.identity, this.place, this.client);
-    device.epoch = this.epoch;
-    device.members = this.members;
-    for (const [name, content] of this.extras) device.extras.set(name, content);
-    for (const [n, digest] of this.digests) device.digests.set(n, digest);
-    return device;
-  }
-
-  private static read(access: Bytes, entries: ReadonlyMap<string, Bytes>): Device {
-    const { identity, place } = decodeIdentity(access);
+  private static read(entries: ReadonlyMap<string, Bytes>): Device {
+    const access = entries.get("identity");
+    const link = access && decodeIdentity(access);
     const need = (name: string): Value => {
       const content = entries.get(name);
       if (!content) throw incomplete(name);
@@ -121,9 +131,9 @@ export class Device {
     }
     const [epoch, small] = parts(need("state"), 2);
     const client = Client.fromStored(small!, view, outbox.map((o) => o.pending), download);
-    if (compareBytes(client.vault, place.vault) !== 0) throw incomplete("two vaults");
+    if (compareBytes(client.vault, link ? link.place.vault : NOWHERE) !== 0) throw incomplete("two vaults");
 
-    const device = new Device(identity, place, client);
+    const device = new Device(client, link);
     device.epoch = epoch as number;
     for (const [n, digest] of digests) device.digests.set(n, digest);
     for (const name of EXTRAS) {
@@ -131,7 +141,7 @@ export class Device {
       if (content) device.extras.set(name, content);
     }
     const roster = entries.get("roster");
-    if (roster) device.members = place.openRoster(decodeRoster(roster));
+    if (roster && link) device.members = link.place.openRoster(decodeRoster(roster));
 
     for (const name of ["identity", "state", "held", "download", ...EXTRAS]) {
       const content = entries.get(name);
@@ -146,10 +156,26 @@ export class Device {
 
   /** Moves on to another vault and forgets what belongs to the one before it. */
   enter(identity: Identity, place: Place): void {
-    this.identity = identity;
-    this.place = place;
+    this.link = { identity, place };
     this.members = NOBODY;
-    for (const name of ["roster", "batch", "pages_root", "decision"] as const) this.extras.delete(name);
+    this.extras.clear();
+  }
+
+  /** Connects to a vault. What is here becomes part of it, unless `fresh` starts a new local copy. */
+  connect(identity: Identity, place: Place, fresh?: Bytes): void {
+    if (fresh) this.client = new Client(new Replica(fresh), place.vault);
+    else this.client.follow(place.vault);
+    this.enter(identity, place);
+    this.epoch++;
+  }
+
+  /** Forgets the vault and its keys, and keeps the content. */
+  disconnect(): void {
+    this.link = undefined;
+    this.members = NOBODY;
+    this.extras.clear();
+    this.client.follow(NOWHERE);
+    this.epoch++;
   }
 
   /**
@@ -163,7 +189,7 @@ export class Device {
     const held = this.client.replica.state.confirmed.held;
     const copy = this.copy(changes);
     const small: [string, Bytes | undefined][] = [
-      ["identity", encodeIdentity(this.identity, this.place)],
+      ["identity", this.link && encodeIdentity(this.link.identity, this.link.place)],
       ["state", encode([this.epoch, this.client.smallState()])],
       ["held", held.length > 0 ? encode(held.map(toValue)) : undefined],
       ["download", copy],

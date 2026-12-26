@@ -455,6 +455,35 @@ impl Replica {
         Ok(())
     }
 
+    /// Joins the drafts of each record into its first one, so that a device that stays offline or is
+    /// not connected yet does not collect an entry for every edit. Drafts from before the clock was
+    /// usable stay apart from later ones, because only they get new stamps.
+    pub fn join_drafts(&mut self) {
+        let plausible = |s: &RecordState| newest(s).map(|s| s.ms >= EARLIEST_PLAUSIBLE_MS);
+        let mut last: BTreeMap<RecordKey, usize> = BTreeMap::new();
+        let mut kept: Vec<Pending> = Vec::with_capacity(self.outbox.len());
+        for pending in std::mem::take(&mut self.outbox) {
+            if pending.phase != Phase::Draft {
+                kept.push(pending);
+                continue;
+            }
+            let key = &pending.change.key;
+            if let Some(first) = last.get(key).map(|&n| &mut kept[n]) {
+                let (a, b) = (&first.change.state, &pending.change.state);
+                let apart = matches!((plausible(a), plausible(b)), (Some(x), Some(y)) if x != y);
+                let mut joined = first.change.clone();
+                joined.state.merge(b);
+                if !apart && joined.size() <= MAX_CHANGE_BYTES {
+                    first.change = joined;
+                    continue;
+                }
+            }
+            last.insert(key.clone(), kept.len());
+            kept.push(pending);
+        }
+        self.outbox = kept;
+    }
+
     /// Gives every draft its final stamp. Call before sending.
     ///
     /// A draft keeps its stamp if it is believable: within `horizon` and not from before the

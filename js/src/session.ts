@@ -13,6 +13,7 @@ import type { Replica } from "./replica.ts";
 import type { Time } from "./clock.ts";
 import {
   checked,
+  checkOrigin,
   damaged,
   invalid,
   isRefusal,
@@ -82,7 +83,7 @@ interface Heard {
 export class Session {
   readonly host: Host;
   readonly keeper: Keeper;
-  readonly service: Service;
+  private present: Service | undefined;
   /** Sizes of the log and the snapshot in the last answer. */
   private tail = { entries: 0, bytes: 0, snapshot: 0 };
   /** The revision of the device list that the service named last. */
@@ -97,78 +98,116 @@ export class Session {
   private busy: Promise<unknown> = Promise.resolve();
   private waiting: AbortController | undefined;
 
-  private constructor(host: Host, keeper: Keeper, origin: string) {
+  /** The app that the content belongs to. */
+  readonly app: string;
+
+  private constructor(host: Host, keeper: Keeper, app: string) {
     this.host = host;
     this.keeper = keeper;
-    this.service = new Service(origin, host);
+    this.app = app;
   }
 
-  /** Undefined if the store has no device. */
-  static async open(host: Host, store: Store): Promise<Session | undefined> {
+  /** Works without a network and before the app is connected. */
+  static async open(host: Host, store: Store, app: string): Promise<Session> {
     const keeper = new Keeper(store);
-    const device = await keeper.refresh();
-    if (!device) return undefined;
-    const session = new Session(host, keeper, device.identity.origin);
+    await keeper.begin(host.random(16));
+    const session = new Session(host, keeper, app);
+    const { client, isConnected } = session.device;
+    if (isConnected && session.device.identity.app !== app) throw invalid("the store belongs to another app");
     // The allowance may have changed since. Asking once more costs one request.
-    if (device.client.isOutOfSpace) await keeper.update((d) => d.client.retrySpace());
+    if (client.isOutOfSpace) await keeper.update((d) => d.client.retrySpace());
     return session;
+  }
+
+  get isConnected(): boolean {
+    return this.device.isConnected;
+  }
+
+  /** The service that has the vault. */
+  get service(): Service {
+    const { origin } = this.device.identity;
+    if (this.present?.origin !== origin) this.present = new Service(origin, this.host);
+    return this.present;
   }
 
   /**
-   * Creates a vault with a setup link from the operator. `name` is what the other devices call this
-   * one.
+   * Creates a vault with a setup link from the operator, and puts what is here into it. `name` is
+   * what the other devices call this one.
    */
-  static async create(host: Host, store: Store, link: string, app: string, name: string): Promise<Session> {
-    const [origin, code] = link.trim().split("/c#setup=");
-    const authorization = fromText(code ?? "", 16);
-    if (!origin || !authorization) throw invalid("this is not a setup link");
-    const info = await new Service(origin, host).info();
-    if (info.create === "closed") throw refusal("not_allowed");
-    const random = host.random.bind(host);
-    const identity: Identity = { origin, app, delivery: random(32), chain: [] };
-    const place = Place.found(vaultId(info.cell, random), 0, random(32));
-    const device = Device.fresh(identity, place, random(16));
-    const own: Member = { key: deviceKey(identity), name, isAdmin: true };
-    keepMembers(device, { revision: 1, devices: [own], sheet: null }, random);
-    const create = {
-      ...place.creation(app, firstCursor(random), random),
-      roster: device.place.sealRoster(device.members, random),
-      authorization,
-    };
-    // Stored before it is sent, so an answer that gets lost does not lose the vault.
-    device.extras.set("create", encodeCreate(create));
-    const session = await Session.begin(host, store, device);
-    try {
-      await session.exclusive(() => session.finishCreation());
-    } catch (error) {
-      // There is no such vault and never will be.
-      if (error instanceof SyncError && error.problem === "refused") await session.keeper.clear();
-      throw error;
-    }
-    return session;
+  create(link: string, name: string): Promise<void> {
+    return this.exclusive(async () => {
+      this.requireFree();
+      const [origin, code] = link.trim().split("/c#setup=");
+      const authorization = fromText(code ?? "", 16);
+      if (!origin || !authorization) throw invalid("this is not a setup link");
+      const info = await new Service(origin, this.host).info();
+      if (info.create === "closed") throw refusal("not_allowed");
+      const { random } = this;
+      const identity: Identity = { origin, app: this.app, delivery: random(32), chain: [] };
+      const place = Place.found(vaultId(info.cell, random), 0, random(32));
+      const own: Member = { key: deviceKey(identity), name, isAdmin: true };
+      const members: Members = { revision: 1, devices: [own], sheet: null };
+      const create = {
+        ...place.creation(this.app, firstCursor(random), random),
+        roster: place.sealRoster(members, random),
+        authorization,
+      };
+      // Stored before it is sent, so an answer that gets lost does not lose the vault.
+      await this.enter((device) => {
+        device.connect(identity, place);
+        keepMembers(device, members, random);
+        device.extras.set("create", encodeCreate(create));
+      });
+      try {
+        await this.finishCreation();
+      } catch (error) {
+        // The link is no good, and there is no such vault. After any other refusal there may be
+        // one: an earlier copy of the request can have arrived, for example. Then the keys must not
+        // get lost.
+        if (isRefusal(error, "not_allowed")) await this.keeper.update((device) => device.disconnect());
+        throw error;
+      }
+    });
   }
 
   /**
    * Connects this device to an existing vault. `delivery` is the secret key whose public half was
-   * given to the administrator.
+   * given to the administrator. With `merge`, what is here becomes part of the vault. Otherwise it
+   * is replaced by what the vault has.
    */
-  static join(host: Host, store: Store, app: string, delivery: Bytes, granted: Granted): Promise<Session> {
-    const { origin, vault, generation, adminPub, access } = granted;
-    const place = new Place(vault, generation, adminPub, access);
-    return Session.begin(host, store, Device.fresh({ origin, app, delivery, chain: [] }, place, host.random(16)));
+  join(delivery: Bytes, granted: Granted, merge: boolean): Promise<void> {
+    return this.exclusive(async () => {
+      this.requireFree();
+      const { origin, vault, generation, adminPub, access } = granted;
+      checkOrigin(origin);
+      const place = new Place(vault, generation, adminPub, access);
+      const identity = { origin, app: this.app, delivery, chain: [] };
+      const fresh = merge ? undefined : this.id();
+      await this.enter((device) => device.connect(identity, place, fresh));
+    });
   }
 
-  static async begin(host: Host, store: Store, device: Device): Promise<Session> {
-    const session = new Session(host, new Keeper(store), device.identity.origin);
-    await session.keeper.begin(device);
-    return session;
+  /** Forgets the vault and its keys, and keeps the content. The vault still lists this device. */
+  leave(): Promise<void> {
+    return this.exclusive(() => this.keeper.update((device) => device.disconnect()));
   }
 
-  /** Goes on with a device that was only in memory so far. */
-  static async adopt(host: Host, store: Store, draft: Session): Promise<Session> {
-    const session = new Session(host, new Keeper(store), draft.service.origin);
-    await session.keeper.begin(draft.device.moved());
-    return session;
+  /** Whether this device can connect: it has no vault, or was removed from the one it had. */
+  get isFree(): boolean {
+    const { isConnected, client } = this.device;
+    return !isConnected || client.status === "disconnected";
+  }
+
+  requireFree(): void {
+    if (!this.isFree) throw invalid("this app is connected already");
+  }
+
+  private enter(step: (device: Device) => void): Promise<void> {
+    return this.keeper.update((device) => {
+      // Another tab may have been faster.
+      this.requireFree();
+      step(device);
+    });
   }
 
   /** As of the last step. */
@@ -176,6 +215,11 @@ export class Session {
     const { device } = this.keeper;
     if (!device) throw new SyncError("storage", "this app is not connected");
     return device;
+  }
+
+  /** This device's clock, and how wrong it is as far as a service has told. */
+  time(): Time {
+    return this.isConnected ? this.service.time() : { wallMs: this.host.now(), offsetMs: undefined };
   }
 
   readonly random = (length: number): Bytes => this.host.random(length);
@@ -189,7 +233,11 @@ export class Session {
 
   /** Makes an edit, or several that belong together. It is stored when this resolves. */
   async edit(edit: (replica: Replica, time: Time, opId: () => Bytes) => void): Promise<void> {
-    await this.keeper.update((device) => edit(device.client.replica, this.service.time(), this.id));
+    await this.keeper.update((device) => {
+      const { replica } = device.client;
+      edit(replica, this.time(), this.id);
+      replica.joinDrafts();
+    });
     // It should not have to wait for news from others.
     this.waiting?.abort();
   }
@@ -280,7 +328,7 @@ export class Session {
     const { cursor, snapshot } = decodeCreate(body);
     await this.keeper.update((device) => {
       if (!device.extras.delete("create")) return;
-      device.client.adopt(place.vault, [], cursor, snapshot, this.service.time(), this.id);
+      device.client.adopt(place.vault, [], cursor, snapshot, this.time(), this.id);
       device.epoch++;
     });
   }
@@ -350,7 +398,7 @@ export class Session {
 
   private ask(): Promise<Question | undefined> {
     return this.keeper.update((device) => {
-      const request = device.client.nextRequest(this.service.time(), this.id);
+      const request = device.client.nextRequest(this.time(), this.id);
       if (!request) return undefined;
       const envelope = request.do === "append" ? this.sealed(device, request.batch) : undefined;
       return { request, epoch: device.epoch, place: device.place, app: device.identity.app, envelope };
@@ -390,7 +438,7 @@ export class Session {
       if (device.epoch !== question.epoch) return false;
       const { client } = device;
       const reply = heard.reply(device);
-      client.handle(question.request, { restoreId, reply }, this.service.time(), this.id);
+      client.handle(question.request, { restoreId, reply }, this.time(), this.id);
       device.epoch++;
       if (client.sending === undefined) device.extras.delete("batch");
       const atHead = reply.is === "changes" && same(reply.through, reply.head);

@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import type { Value } from "../src/cbor.ts";
-import type { Host } from "../src/service.ts";
+import { publicKey } from "../src/hpke.ts";
+import { admit } from "../src/members.ts";
+import { SyncError, type Host } from "../src/service.ts";
 import { Session } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
 import { webHost } from "../src/web.ts";
@@ -99,7 +101,18 @@ export class Server {
   }
 
   async create(name: string, store = new MemoryStore(), host: Host = webHost): Promise<Session> {
-    return Session.create(host, store, await this.link(), "test", name);
+    const session = await Session.open(host, store, "test");
+    await session.create(await this.link(), name);
+    return session;
+  }
+
+  /** Adds a device without the relay. */
+  async add(admin: Session, name: string, options: { store?: MemoryStore; host?: Host; isAdmin?: boolean } = {}) {
+    const session = await Session.open(options.host ?? webHost, options.store ?? new MemoryStore(), "test");
+    const delivery = webHost.random(32);
+    const granted = await admit(admin, name, publicKey(delivery), options.isAdmin ?? false);
+    await session.join(delivery, granted, true);
+    return session;
   }
 }
 
@@ -112,4 +125,50 @@ export function values(session: Session, collection: string, id: string): Record
   const out: Record<string, Value> = {};
   for (const [name, { op }] of state.fields) if (op !== "clear") out[name] = op.set;
   return out;
+}
+
+export const put = (session: Session, id: string, text: string) =>
+  session.edit((replica, time, opId) => replica.put("notes", id, fields({ text }), opId(), time));
+
+export const text = (session: Session, id: string) => values(session, "notes", id)?.text;
+
+/** Everything in the collection `notes`, for comparing devices. */
+export function notes(session: Session): string {
+  const view = session.device.client.replica.view().filter((c) => c.collection === "notes" && c.state.fields);
+  return JSON.stringify(view.map((c) => [c.id, text(session, c.id)]));
+}
+
+export const names = (session: Session) => session.device.members.devices.map((d) => d.name).sort();
+
+/** A connection that loses requests and answers. */
+export class Flaky implements Host {
+  /** Every request, and whether it was lost. */
+  readonly log: { method: string; path: string; body: Uint8Array | undefined }[] = [];
+  /** Decides what happens to a request: `before` it arrives, or its answer `after` it did. */
+  lose: (n: number, method: string, path: string) => "before" | "after" | undefined = () => undefined;
+  lost = 0;
+
+  readonly request: Host["request"] = async (request) => {
+    const path = new URL(request.url).pathname;
+    const loss = this.lose(this.log.push({ method: request.method, path, body: request.body }), request.method, path);
+    if (loss) this.lost++;
+    if (loss === "before") throw new Error("the connection failed");
+    const answer = await webHost.request(request);
+    if (loss === "after") throw new Error("the connection broke");
+    return answer;
+  };
+
+  readonly random = webHost.random;
+  readonly now = webHost.now;
+}
+
+/** Repeats something until the connection holds. Everything else that goes wrong counts. */
+export async function insist<T>(run: () => Promise<T>, attempts = 60): Promise<T> {
+  for (let n = 1; ; n++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!(error instanceof SyncError && error.problem === "offline") || n === attempts) throw error;
+    }
+  }
 }

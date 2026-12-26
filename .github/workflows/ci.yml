@@ -134,7 +134,8 @@ jobs:
           name: kybisis-${{ matrix.target }}
           path: dist/
 
-  # Both implementations go through the same random histories. New ones on every run.
+  # Both implementations go through the same random histories, new ones on every run, and use one
+  # server together.
   agreement:
     runs-on: ubuntu-latest
     steps:
@@ -150,8 +151,16 @@ jobs:
       - run: cargo build --release --locked -p kybisis-fixtures
       - run: |
           set -o pipefail
-          target/release/kybisis-fixtures --histories 1000 --seed $((GITHUB_RUN_ID * 1000)) | node js/test/histories.ts
-          target/release/kybisis-fixtures --exchanges 400 --seed $((GITHUB_RUN_ID * 1000)) | node js/test/histories.ts
+          pids=()
+          for part in "--histories 1000 --seed $((GITHUB_RUN_ID * 10000))" \
+            "--exchanges 200 --seed $((GITHUB_RUN_ID * 10000))" \
+            "--exchanges 200 --seed $((GITHUB_RUN_ID * 10000 + 5000))"; do
+            (target/release/kybisis-fixtures $part | node js/test/histories.ts) &
+            pids+=($!)
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+      - run: cargo build --locked -p kybisis-server -p kybisis-client
+      - run: npm run test:service -w js
 
   javascript:
     strategy:

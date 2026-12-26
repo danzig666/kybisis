@@ -326,6 +326,39 @@ export class Replica {
   }
 
   /**
+   * Joins the drafts of each record into its first one, so that a device that stays offline or is
+   * not connected yet does not collect an entry for every edit. Drafts from before the clock was
+   * usable stay apart from later ones, because only they get new stamps.
+   */
+  joinDrafts(): void {
+    const plausible = (state: RecordState) => {
+      const last = newest(state);
+      return last && last.ms >= EARLIEST_MS;
+    };
+    const last = new Map<string, number>();
+    const kept: Pending[] = [];
+    for (const pending of this.outbox) {
+      if (pending.phase === "draft") {
+        const key = keyOf(pending.change);
+        const n = last.get(key);
+        const first = n === undefined ? undefined : kept[n];
+        if (n !== undefined && first) {
+          const [a, b] = [first.change.state, pending.change.state];
+          const [x, y] = [plausible(a), plausible(b)];
+          const joined = { ...pending.change, state: merge(a, b) };
+          if ((x === undefined || y === undefined || x === y) && sizeOf(joined) <= MAX_CHANGE_BYTES) {
+            kept[n] = { ...first, change: joined };
+            continue;
+          }
+        }
+        last.set(key, kept.length);
+      }
+      kept.push(pending);
+    }
+    if (kept.length < this.outbox.length) this.outbox = kept;
+  }
+
+  /**
    * Gives drafts their final stamps, before sending. A believable stamp stays, so an offline edit
    * stays older than what others wrote after it. Any other becomes now, and later drafts move with
    * it as far as their order needs. False, without a change, until the time has been checked.

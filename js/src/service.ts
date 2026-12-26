@@ -37,6 +37,8 @@ export interface Host {
 }
 
 export type Problem =
+  /** That takes a vault, and this app is not connected to one. */
+  | "not connected"
   /** The service cannot be reached. Nothing is lost; try again later. */
   | "offline"
   /** The service refused in a way that synchronizing does not resolve by itself. See `code`. */
@@ -165,8 +167,10 @@ export class Service {
     try {
       return await attempt();
     } catch (error) {
-      // That answer carried the right time. One more try with it.
-      if (isRefusal(error, "clock_skew")) return attempt();
+      // That answer carried the right time, so one more try can succeed. A request that was used
+      // before was delivered twice by something on the way, and the first answer is lost. Every
+      // request can be repeated.
+      if (isRefusal(error, "clock_skew", "replayed")) return attempt();
       throw error;
     }
   }

@@ -1,5 +1,6 @@
 // Changes a device in memory and in its store as one step.
 
+import type { Bytes } from "./bytes.ts";
 import { Device } from "./device.ts";
 import { EditError } from "./replica.ts";
 import { SyncError } from "./service.ts";
@@ -47,13 +48,14 @@ export class Keeper {
     });
   }
 
-  /** Puts a device into an empty store. */
-  begin(device: Device): Promise<void> {
+  /** Makes sure there is a device. If somebody else was faster, it is theirs. */
+  begin(replicaId: Bytes): Promise<void> {
     return this.queue(async () => {
       await this.reload();
-      const taken = () => new SyncError("storage", "this app is connected already");
-      if (this.current) throw taken();
-      if (!(await this.save(device))) throw taken();
+      while (!this.current) {
+        await this.save(Device.fresh(replicaId));
+        await this.reload();
+      }
     });
   }
 
@@ -63,7 +65,7 @@ export class Keeper {
       for (;;) {
         await this.reload();
         const device = this.current;
-        if (!device) throw new SyncError("storage", "this app is not connected");
+        if (!device) throw new SyncError("storage", "the local copy was deleted");
         let result: T;
         try {
           result = step(device);

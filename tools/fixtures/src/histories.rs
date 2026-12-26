@@ -199,7 +199,7 @@ impl World<'_> {
         let (collection, id) = KEYS[self.rng.below(KEYS.len() as u64) as usize];
         let key = RecordKey::new(collection, id);
         let horizon = self.now + MAX_HLC_DRIFT_MS;
-        let mut step = match self.rng.below(20) {
+        let mut step = match self.rng.below(21) {
             n @ 0..=7 => {
                 let (op, time) = (self.op(), self.time(r));
                 let fields = if self.large && self.rng.below(8) == 0 {
@@ -288,6 +288,12 @@ impl World<'_> {
                     "horizon": horizon,
                     "fresh": fresh.iter().map(|op| hex(op.0)).collect::<Vec<_>>(),
                 })
+            }
+            19 => {
+                let before = self.replicas[r].view();
+                self.replicas[r].join_drafts();
+                assert_eq!(self.replicas[r].view(), before, "the app sees the same");
+                json!({"do": "join"})
             }
             _ if self.rng.below(2) == 0 => {
                 let id = ReplicaId(self.op().0);

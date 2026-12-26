@@ -245,6 +245,36 @@ fn drafts_made_with_a_wrong_clock_are_stamped_once_it_is_corrected() {
 }
 
 #[test]
+fn drafts_of_one_record_become_one() {
+    let mut tv = Device::new(1);
+    let unusable = TimeSource {
+        wall_ms: 5_000,
+        offset_ms: None,
+    };
+    let op = tv.op();
+    tv.replica.put(film(), title("1970"), op, unusable).unwrap();
+    for n in 0..100 {
+        tv.put(&n.to_string(), T + n);
+        tv.replica.join_drafts();
+    }
+    assert_eq!(tv.replica.outbox().len(), 2, "the clock was fixed between");
+    assert_eq!(tv.shown().as_deref(), Some("99"));
+
+    // Once sent, an entry is final. Later edits are joined among themselves.
+    assert!(tv.replica.settle_drafts(at(T + 100)));
+    let sent = tv.replica.take_batch(10, usize::MAX);
+    tv.delete();
+    tv.put("again", T + 200);
+    tv.put("and again", T + 201);
+    tv.replica.join_drafts();
+    assert_eq!(tv.replica.outbox()[..2], sent);
+    assert_eq!(tv.replica.outbox().len(), 3);
+    assert_eq!(tv.shown().as_deref(), Some("and again"));
+    let vector = &tv.replica.outbox()[2].change.state.vector;
+    assert_eq!(*vector, tv.replica.get(&film()).unwrap().vector);
+}
+
+#[test]
 fn an_offline_edit_is_not_made_newer_by_reading_first() {
     let (mut tv, mut phone) = pair_with_film();
     tv.patch("older", T + 10).unwrap();

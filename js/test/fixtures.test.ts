@@ -4,7 +4,8 @@ import { test } from "node:test";
 
 import { decode, encode } from "../src/cbor.ts";
 import { toHex } from "../src/bytes.ts";
-import { runFixtures } from "../src/fixtures.ts";
+import { replayExchange, runFixtures } from "../src/fixtures.ts";
+import { stored } from "./stored.ts";
 
 const load = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../spec/fixtures/${name}.json`, import.meta.url), "utf8"));
@@ -24,6 +25,10 @@ test("the shared fixtures agree with the Rust implementation", () => {
   });
   assert.deepEqual(failed, []);
   assert.ok(passed > 740, `only ${passed} checks ran`);
+});
+
+test("what is stored after each step is the same device", () => {
+  for (const exchange of load("sync")) assert.equal(replayExchange(exchange, stored(1)), undefined);
 });
 
 test("a wrong expectation is reported", () => {
