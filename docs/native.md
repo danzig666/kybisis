@@ -1,14 +1,15 @@
 # Using Kybisis in a native app
 
 > Experimental. Nothing is published yet, and stored data may become unreadable with any change of the
-> protocol. There are no bindings for Kotlin or Swift yet.
+> protocol. There are no bindings for Swift yet.
 
 | From | Use |
 |---|---|
 | Rust | [`crates/client`](../crates/client), with `App` as the entrance |
+| Kotlin, on Android | [`android/kybisis`](../android/kybisis), which `sh android/native.sh` prepares. Not tried on a device yet. |
 | C, C++ and languages that can call C | [`kybisis.h`](../crates/ffi/include/kybisis.h) and the library that `cargo build --release -p kybisis-ffi` makes, shared or static |
 
-Both do the same. An app opens a file, reads and edits records at once, and tells the user what is going
+All do the same. An app opens a file, reads and edits records at once, and tells the user what is going
 on. A thread of the library sends and receives. [What to know](apps.md#what-to-know) about records is the
 same as in TypeScript.
 

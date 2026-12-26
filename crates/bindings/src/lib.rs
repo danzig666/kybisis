@@ -362,6 +362,17 @@ pub struct Usage {
     pub over_quota: bool,
 }
 
+/// Opens the vault if all devices are lost.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RecoverySheet {
+    /// To be written down, in groups of four characters.
+    pub code: String,
+    /// The content of a QR code with the same.
+    pub link: String,
+    /// The one before may still work until another one is made or a device is removed.
+    pub earlier_lingers: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Why {
     /// The first change in an hour, here or from another device.
@@ -556,7 +567,27 @@ impl Kybisis {
         Ok(self.0.disconnect()?)
     }
 
-    /// The times that can be restored, the oldest first.
+    /// Makes a recovery code. Show it once and keep it nowhere. An earlier one stops working. Waits for
+    /// the network.
+    pub fn new_recovery_sheet(&self) -> Result<RecoverySheet> {
+        let sheet = self.0.new_recovery_sheet()?;
+        Ok(RecoverySheet {
+            code: sheet.code.grouped().to_string(),
+            link: sheet.link,
+            earlier_lingers: sheet.earlier_lingers.is_some(),
+        })
+    }
+
+    /// Makes the recovery code useless. Gives whether there was one. Waits for the network.
+    pub fn remove_recovery_sheet(&self) -> Result<bool> {
+        Ok(self.0.remove_recovery_sheet()?)
+    }
+
+    pub fn has_recovery_sheet(&self) -> bool {
+        self.0.has_recovery_sheet()
+    }
+
+    /// The times that can be restored, the newest first.
     pub fn points(&self) -> Result<Vec<Point>> {
         let points = self.0.points()?.into_iter().map(|p| Point {
             id: p.id,

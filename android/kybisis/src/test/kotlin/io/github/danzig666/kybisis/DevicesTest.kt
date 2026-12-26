@@ -126,7 +126,18 @@ class DevicesTest {
         assertEquals(State.CURRENT, phone.sync().state)
         until("everything on the phone") { phone.films().size == 2 && phone.list("notes").size == 300 }
 
-        val point = phone.points().last()
+        val lost = tv.newRecoverySheet()
+        assertTrue(tv.hasRecoverySheet())
+        val replacement = open("replacement")
+        val recovering = replacement.connect()
+        recovering.enter(lost.link)
+        recovering.reach<Step.Done>()
+        until("everything on the replacement") { replacement.films().size == 2 }
+
+        // The newest one is first.
+        val points = phone.points()
+        assertEquals(points.sortedByDescending { it.atMs }, points)
+        val point = points.last()
         assertTrue(phone.differences(point.id).isNotEmpty())
         assertThrows(KybisisException::class.java) { phone.removeDevice(ByteArray(3)) }
     }
