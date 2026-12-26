@@ -69,7 +69,8 @@ class DevicesTest {
     private fun until(what: String, isSo: () -> Boolean) = until({ what }, isSo)
 
     private fun until(what: () -> String, isSo: () -> Boolean) {
-        val end = System.nanoTime() + 15_000_000_000
+        // Without a server, connecting tries for 20 seconds before it says so.
+        val end = System.nanoTime() + 40_000_000_000
         while (!isSo()) {
             check(System.nanoTime() < end) { "not in time: ${what()}" }
             Thread.sleep(20)

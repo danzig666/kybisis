@@ -9,6 +9,7 @@ import { panel } from "../../js/src/panel.ts";
 import { checkOrigin } from "../../js/src/service.ts";
 import { api } from "./api.ts";
 import { options, serverOf, WAKE } from "./shared.ts";
+import { store, stored } from "./sharing.ts";
 
 type Page = { url: string; title: string; added: number };
 
@@ -108,6 +109,36 @@ async function serverForm(sync: Kybisis) {
   sync.onStatus(() => void look());
 }
 
+async function bookmarks() {
+  const box = find<HTMLInputElement>("#share")!;
+  const gone = find("#gone")!;
+  const draw = async () => {
+    box.checked = (await stored("shareBookmarks")) === true && api.bookmarks !== undefined;
+    const question = await stored("bookmarkQuestion");
+    gone.hidden = !question || (await stored("bookmarkAnswer")) !== undefined;
+    if (!question) return;
+    const isHere = question.gone === "here";
+    gone.querySelector("p")!.textContent = text(isHere ? "goneHere" : "goneElsewhere", String(question.count));
+    for (const remove of [true, false]) {
+      const button = find<HTMLButtonElement>(remove ? "#goneRemove" : "#goneKeep")!;
+      button.textContent = text(remove ? (isHere ? "removeEverywhere" : "removeHere") : isHere ? "bringBack" : "keepHere");
+      button.onclick = () => void store({ bookmarkAnswer: { ...question, remove } }).then(wake);
+    }
+  };
+  box.onchange = async () => {
+    const isWanted = box.checked;
+    const permission = { permissions: ["bookmarks"] } as { permissions: ["bookmarks"] };
+    // First of all, because it only counts as an answer to the click for a moment.
+    const isAllowed = isWanted && (await api.permissions.request(permission));
+    await store({ shareBookmarks: isAllowed });
+    if (!isWanted) await api.permissions.remove(permission).catch(() => {});
+    await draw();
+    wake();
+  };
+  api.storage.onChanged.addListener(() => void draw());
+  await draw();
+}
+
 async function start() {
   document.documentElement.lang = api.i18n.getUILanguage();
   for (const element of document.querySelectorAll<HTMLElement>("[data-text]")) {
@@ -142,6 +173,7 @@ async function start() {
   if (devices) {
     devices.append(panel(sync, { language: api.i18n.getUILanguage() }).element);
     await serverForm(sync);
+    await bookmarks();
   }
   return { sync, pages, add, Connecting };
 }

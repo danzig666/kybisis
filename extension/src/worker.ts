@@ -7,6 +7,7 @@
 import { Kybisis } from "../../js/src/kybisis.ts";
 import { api } from "./api.ts";
 import { options, WAKE } from "./shared.ts";
+import { share } from "./sharing.ts";
 
 /** Every few minutes, for what others changed. */
 const LOOK = "look";
@@ -34,7 +35,7 @@ function run(): Promise<void> {
 async function once(): Promise<void> {
   await api.alarms.create(RETRY, { delayInMinutes: RETRY_AFTER });
   try {
-    const { isConnected, state } = await Kybisis.once(await options());
+    const { isConnected, state } = await Kybisis.once(await options(), share);
     await plan(isConnected && state !== "removed");
   } catch (error) {
     // Such as a full disk. Trying at once would not help.
@@ -54,6 +55,30 @@ async function plan(isNeeded: boolean): Promise<void> {
   }
 }
 
+let quiet: ReturnType<typeof setTimeout> | undefined;
+
+/** Somebody who changes one bookmark often changes several. What this program does counts too. */
+function bookmarked(): void {
+  // In case the browser ends this program before the time is over.
+  void api.alarms.create(RETRY, { delayInMinutes: RETRY_AFTER });
+  clearTimeout(quiet);
+  quiet = setTimeout(() => void run(), QUIET_FOR * 1000);
+}
+
+let isListening = false;
+function listen(): void {
+  const { bookmarks } = api;
+  if (!bookmarks || isListening) return;
+  isListening = true;
+  for (const event of ["onCreated", "onRemoved", "onChanged", "onMoved"] as const) bookmarks[event].addListener(bookmarked);
+}
+
+// Browsers wake this program only for what it asks for at once.
+listen();
+api.permissions.onAdded.addListener(() => {
+  listen();
+  void run();
+});
 api.runtime.onStartup.addListener(() => void run());
 api.runtime.onInstalled.addListener(() => void run());
 api.alarms.onAlarm.addListener(() => void run());

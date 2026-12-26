@@ -8,10 +8,13 @@ declare global {
   const TEST: boolean;
   const LOOK_EVERY: number;
   const RETRY_AFTER: number;
+  const QUIET_FOR: number;
 }
 
 /** Asks the worker to synchronize. It wakes up for that. */
 export const WAKE = "wake";
+
+export const isFirefox = api.runtime.getURL("").startsWith("moz");
 
 export async function serverOf(): Promise<string | undefined> {
   const { server } = await api.storage.local.get("server");
@@ -25,7 +28,7 @@ export async function options(): Promise<Options> {
   const relay = await serverOf();
   return {
     app: "io.github.danzig666.kybisis-list",
-    deviceName: `${api.runtime.getURL("").startsWith("moz") ? "Firefox" : "Chrome"}, ${system}`,
+    deviceName: `${isFirefox ? "Firefox" : "Chrome"}, ${system}`,
     ...(relay && { relay }),
   };
 }
