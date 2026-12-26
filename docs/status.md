@@ -129,7 +129,7 @@ answers, also for the notes and repairs.
 | Asked for | State |
 |---|---|
 | Move a vault to another server | [Done](server.md#moving-to-another-server) for native apps, C and the command line. The [rules](../sim/src/moving.rs) were searched for every order of events, with lost and late requests and restored backups. [Tests](../crates/server/tests/moving.rs) move vaults between two real servers and lose every request in turn, or its answer, or end the server right after it. Each time the same device goes on, gives up, or another administrator goes on, and all devices end in one vault with every edit. Browsers follow. **Open:** starting a move in a browser, and a real browser that asks for permission. If the old server is restored to before the move and has also lost its notes, its administrator's other devices could accept that copy, and there would be two vaults. |
-| Combine two vaults | Not begun |
+| Combine two vaults | [Done](apps.md#two-vaults) by bringing one device's content along to the other vault, with an offer in the web panel. [Tests](../js/service/combine.test.ts) lose every request in turn, or its answer, and end the program: nothing is added twice, the vault that was left keeps its content and devices, and nobody else gets access. This differs from the plan, which had an import with an ID and a preview in two services at once: the step is a single one on the device, and sending again is harmless because of the operation IDs. The other devices of the vault that was left have to be connected one by one. **Open:** the offer on Android. |
 | Load tests with measured numbers, maintenance | Not begun |
 
 ## Measurements

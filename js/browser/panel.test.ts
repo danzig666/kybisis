@@ -125,6 +125,40 @@ test("two browsers connect with digits and stay in sync", async () => {
   assert.deepEqual(site.errors, []);
 });
 
+test("two browsers that are connected elsewhere combine what they have", async () => {
+  const [computer, phone] = [await open(await site.device(), "Computer"), await open(await site.device(), "Phone")];
+  for (const page of [computer, phone]) {
+    await button(page, "Connect to another device").click();
+    await page.getByRole("textbox").fill(await server.link());
+    await page.getByRole("textbox").press("Enter");
+    await on(page).getByText("Now connect your other devices").waitFor();
+  }
+  await put(computer, "1", "Ran");
+  await put(phone, "1", "Old");
+  await put(phone, "2", "Heat");
+  await phone.evaluate(async () => (await window.app).films.delete("1"));
+  const digits = async () => {
+    const shown = on(computer).getByText(/^(Digits: )?\d{3}-\d{3}-\d{3}$/);
+    return (await shown.textContent())!.replace("Digits: ", "");
+  };
+  await phone.getByRole("textbox").fill(await digits());
+  await button(phone, "Continue").click();
+  await on(phone).getByText("but not to each other").waitFor();
+  await on(computer).getByText("but not to each other").waitFor();
+  await button(phone, "Bring everything from here").click();
+  await on(phone).getByText("This device leaves the devices").waitFor();
+  await picture(phone, "combine");
+  await button(phone, "Bring everything from here").click();
+  await button(phone, "Copy link").waitFor();
+  await button(computer, "Try again").click();
+  await phone.getByRole("textbox").fill(await digits());
+  await button(phone, "Continue").click();
+  await button(phone, "Yes").click();
+  await button(computer, "Yes").click();
+  for (const page of [computer, phone]) await list(page, "Ran,Heat");
+  assert.deepEqual(site.errors, []);
+});
+
 test("a remote control is enough", async () => {
   const [a, b] = [await site.device(), await site.device({ viewport: { width: 1280, height: 720 } })];
   const phone = await open(a, "Telefon", { language: "hu-HU" });

@@ -92,6 +92,14 @@ here until it works. The server needs the page under `browser_origins`, the page
 to name it, an extension has to ask the user for permission, and a userscript needs a `@connect` line. The panel
 shows the address.
 
+## Two vaults
+
+If both devices have a vault already, connecting them ends with `two vaults`. One of them can leave its own with
+`disconnect()` and then connect: what the app shows there becomes part of the other vault, and the vault it left stays
+as it is for its other devices. The panel offers this. If both have a record with the same ID, each field keeps its
+later value. Deletions do not come along, except when a device comes back to the vault it left. A record that was
+deleted in the other vault stays deleted there.
+
 ## The panel
 
 `panel(sync, { language, remote, describe })` returns an element. It speaks English and Hungarian, works

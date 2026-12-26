@@ -543,7 +543,9 @@ fn connect(
                     "neither device has a vault; create one with a link from the service first"
                 }
                 Plan::SameVault => "both devices use this vault already",
-                Plan::TwoVaults => "each device has a vault; combining them is not possible yet",
+                Plan::TwoVaults => {
+                    "each device has a vault; to combine them, export one and import the file into the other"
+                }
                 _ => "the device with the vault may not add devices; use one that manages it",
             }));
         }
