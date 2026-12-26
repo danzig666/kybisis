@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use common::{Server, dial, field, free_port, text};
 use kybisis_client::{
     App, Batch, Connecting, Error, Moved, Options, Reason, RecordKey, State, Status, Step,
-    Transport, Trouble, Value, Why, default_transport, read,
+    Transport, Trouble, Value, Why, default_transport, read, read_archive,
 };
 use ureq::http::{Request, Response};
 
@@ -467,6 +467,61 @@ fn what_was_replaced_can_be_restored_everywhere() {
     let keys = different(&two, undo.id, &["b"]);
     two.app.restore(undo.id, &keys).unwrap();
     one.until("one's content", SOON, |d| is(d, &[("a", "from one")]));
+}
+
+#[test]
+fn a_file_carries_everything_to_a_device_that_was_never_connected() {
+    let server = Server::new();
+    let one = with_vault(&server, "one");
+    one.put("a", "from one");
+    one.put("b", "from one");
+    one.wire.cut(true);
+    one.put("c", "written offline");
+    let file = server.path("copy.age");
+    let passphrase = one.app.export(&file).unwrap();
+    assert!(matches!(one.app.export(&file), Err(Error::Local(_))));
+    read_archive(&file, "wrong").unwrap_err();
+
+    let archive = read_archive(&file, &passphrase).unwrap();
+    let two = Device::new(&server, "two");
+    two.put("a", "from two");
+    let preview = two.app.preview_import(&archive).unwrap();
+    assert_eq!((preview.added.len(), preview.different.len()), (2, 1));
+    assert_eq!(two.notes().len(), 1);
+    assert_eq!(two.app.import(&archive, false).unwrap(), preview);
+    assert_eq!(two.notes()["a"], "from two");
+    assert_eq!(two.notes()["c"], "written offline");
+    two.app.import(&archive, true).unwrap();
+    assert_eq!(two.notes(), one.notes());
+
+    // It can be taken back, and a device without a vault can export too.
+    let point = two.app.points().unwrap()[0];
+    assert_eq!(point.why, Why::Import);
+    let again = server.path("again.age");
+    let passphrase = two.app.export(&again).unwrap();
+    let archive = read_archive(&again, &passphrase).unwrap();
+    assert_eq!(one.app.import(&archive, true).unwrap().same, 3);
+
+    // What was imported reaches the other devices like any edit.
+    one.app.delete("notes", "b").unwrap();
+    assert_eq!(
+        one.app.import(&archive, true).unwrap().deleted_here.len(),
+        1
+    );
+    one.wire.cut(false);
+    one.app.sync().unwrap();
+    let three = Device::new(&server, "three");
+    pair(&one, &three, true);
+    three.until("the imported record", SOON, |d| d.notes() == one.notes());
+    assert_eq!(three.notes().len(), 3);
+
+    let mut options = Options::new(server.path("other.db"), "another");
+    options.transport = Some(Wire::new());
+    let other = App::open(options, || {}).unwrap();
+    assert!(matches!(
+        other.import(&archive, true),
+        Err(Error::Invalid(_))
+    ));
 }
 
 /// What others did is in the restore points too, and what they do at the same time stays.

@@ -21,7 +21,7 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 # Without a network stack: the platform's own knows its certificates and proxies.
-kybisis-client = { path = "../client", default-features = false }
+kybisis-client = { path = "../client", default-features = false, features = ["archive"] }
 kybisis-core = { path = "../core" }
 http = "1"
 # Reads QR codes from camera images, without a service of the platform.

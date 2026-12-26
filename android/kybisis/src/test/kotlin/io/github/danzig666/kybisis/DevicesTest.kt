@@ -97,6 +97,21 @@ class DevicesTest {
     }
 
     @Test
+    fun `a file carries everything to another device`() {
+        val (old, new) = listOf(open("old"), open("new"))
+        old.edit(film("on the old phone"))
+        val file = File(server.dir, "copy.age").path
+        val passphrase = old.exportFile(file)
+        assertThrows(KybisisException.Local::class.java) { old.exportFile(file) }
+        assertThrows(KybisisException.Other::class.java) { new.previewImport(file, "wrong") }
+        assertEquals(1u, new.previewImport(file, passphrase).added)
+        assertEquals(emptyList<String>(), new.films())
+        new.importFile(file, passphrase, false)
+        assertEquals(listOf("on the old phone"), new.films())
+        assertEquals(1u, new.importFile(file, passphrase, true).same)
+    }
+
+    @Test
     fun `a vault moves to another server, and the other device follows`() {
         server.start()
         val (tv, phone) = listOf(open("tv"), open("phone"))
