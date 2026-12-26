@@ -130,15 +130,15 @@ class SyncPanelTest {
             press("Continue")
         }
         show(phone)
-        press("Connect to another device")
-        val first = tv.kybisis.connect()
+        press("Connect a device")
+        val first = tv.kybisis.connect().also { it.start(false) }
         enter(first)
         see("but not to each other")
         first.close()
         press("Bring everything from here")
         see("This device leaves the devices it is connected to now")
         press("Bring everything from here")
-        val second = tv.kybisis.connect()
+        val second = tv.kybisis.connect().also { it.start(false) }
         enter(second)
         second.reach<Step.Confirm>()
         second.confirm(true)
