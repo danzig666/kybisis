@@ -1,0 +1,16 @@
+[package]
+name = "kybisis-probe"
+description = "Measures a device's processor and disk, and exchanges protected messages over a pipe."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kybisis-core = { path = "../../crates/core" }
+ed25519-dalek = "3"
+getrandom = "0.4"
+
+[lints]
+workspace = true

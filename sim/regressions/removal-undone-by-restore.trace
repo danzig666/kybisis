@@ -1,0 +1,65 @@
+kybisis-trace 1
+scenario removal-restore
+seed 1000254599
+---
+# Passes. The service commits a removal, and the news is on its way to member 1 when the service is
+# restored to a backup that has never heard of it. The administrator was not told either. Until the
+# removal is made again, an edit from device 2 is accepted, and no rule is broken by that.
+go 1
+go 2
+go 1
+go 0
+go 0
+go 2
+go 0
+go 2
+go 2
+go 2
+go 2
+go 2
+go 1
+put 0 0 1 0
+go 0
+go 0
+go 0
+go 2
+go 0
+go 2
+go 0
+go 1
+go 2
+go 1
+go 0
+go 1
+go 0
+put 2 0 0 1
+go 1
+go 1
+go 2
+remove 0 2
+go 0
+go 1
+go 2
+go 0
+go 1
+go 2
+go 0
+go 1
+go 1
+go 1
+go 2
+go 0
+backup
+go 0
+go 1
+go 0
+go 0
+go 1
+go 1
+go 0
+go 0
+go 0
+go 1
+restore
+go 1
+delete 2 0

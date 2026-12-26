@@ -1,6 +1,64 @@
 # Kybisis
 
-Private sync for apps, without accounts. Two devices connect with a QR code or a short number and
-share one list. A small self-hosted server stores only encrypted data.
+Private sync for apps. Two devices connect with a QR code or a short number, and from then on share
+one list: favourites, bookmarks, settings, progress. There are no accounts. A small server stores
+only encrypted data, and anyone can run it.
 
-Experimental: do not use it for real data. See the [implementation plan](docs/implementation-plan.md).
+Kybisis is meant for any app that has a list to share: browser pages and extensions, userscripts,
+Android and iOS apps, desktop programs, command line tools and TV apps. See
+[platforms](docs/platforms.md).
+
+> **Experimental. Do not use it for real data.** There is no server, no pairing and no SDK yet. The
+> protocol is a draft that will change without notice, and nobody independent has reviewed it.
+
+## What exists
+
+| Part | What it is |
+|---|---|
+| [`crates/core`](crates/core) | State transitions in Rust, without I/O: encoding, clocks, merge, sync, quotas, encryption |
+| [`sim`](sim) | Deterministic simulator that runs the core through faults and shrinks what fails |
+| [`js`](js) | Independent TypeScript implementation of the formats, in plain JavaScript without WebAssembly |
+| [`spec`](spec) | [Draft protocol](spec/PROTOCOL.md) and the fixtures both implementations must match |
+| [`prototypes/connect`](prototypes/connect) | Clickable mock-up of connecting two devices |
+| [`prototypes/probe`](prototypes/probe), [`tools/probe`](tools/probe) | Checks whether an engine or device can run a client |
+| [`docs`](docs) | [Plan](docs/implementation-plan.md), [review of the plan](docs/plan-review.md), [status](docs/status.md), [dependencies](docs/dependencies.md), [platforms](docs/platforms.md) |
+
+## Build and test
+
+Needs Rust 1.88 or newer, and Node 22.18 or newer for the JavaScript parts. CI checks both limits.
+
+```sh
+cargo test --workspace
+cargo run -p kybisis-fixtures -- --check     # fixtures match the Rust code
+npm ci
+npm run check -w js && npm test -w js        # and the TypeScript code
+npm test -w prototypes/probe
+```
+
+The simulator:
+
+```sh
+cargo run --release -p kybisis-sim -- random --schedules 900_000
+cargo run --release -p kybisis-sim -- exhaustive --depth 6
+cargo run --release -p kybisis-sim -- bugs
+cargo run --release -p kybisis-sim -- replay sim/regressions/*.trace
+```
+
+`random` tries schedules of edits, lost replies, crashes, wrong clocks, backups and device removals.
+`exhaustive` tries every schedule of a given length in a small world. `bugs` breaks one rule at a
+time to show that the checks notice. A failing schedule is shortened and saved to `sim/failures/`
+as a text file that `replay` runs again.
+
+## Licence
+
+| Part | Licence |
+|---|---|
+| Everything in this repository today: core, simulator, TypeScript client, tools, prototypes, specification and documents | [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`) |
+| The server, when it exists, in `crates/server` | [GNU Affero General Public License 3.0](LICENSE-AGPL) (`AGPL-3.0-only`) |
+
+In short, and without replacing the licence texts: you may use all of it for free, also commercially.
+An app of any kind, open or closed, may include the MPL parts. If you distribute changed versions of
+those files, you must publish the changes. If you change the server and let others use it over a
+network, you must offer them its source.
+
+Copyright 2026 Danzig. For other terms, or before sending code, see [CONTRIBUTING.md](CONTRIBUTING.md).

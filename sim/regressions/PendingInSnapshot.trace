@@ -1,0 +1,21 @@
+kybisis-trace 1
+scenario faults
+bug PendingInSnapshot
+seed 13
+violation SnapshotDiffersFromHistory
+---
+go 2
+go 2
+go 2
+go 2
+go 2
+go 2
+go 2
+go 2
+go 2
+go 2
+go 2
+go 2
+put 2 1 1 1
+compact 2
+go 2

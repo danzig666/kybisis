@@ -1,0 +1,84 @@
+kybisis-trace 1
+scenario removal-restore
+bug ReopenAfterRestore
+violation RevokedEditAccepted
+---
+# Written by hand. Devices 1 and 3 connect, the service is backed up, and the administrator
+# removes device 3. The restored service has forgotten the removal. If it accepts writes at once,
+# device 3 adds an edit, device 1 reads it and carries it into the repaired generation.
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+go 0
+backup
+remove 0 3
+go 0
+go 0
+go 0
+put 3 0 0 1
+restore
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 3
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1
+go 1

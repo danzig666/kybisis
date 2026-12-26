@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { decode, encode } from "../src/cbor.ts";
+import { toHex } from "../src/bytes.ts";
+import { runFixtures } from "../src/fixtures.ts";
+
+const load = (name: string) =>
+  JSON.parse(readFileSync(new URL(`../../spec/fixtures/${name}.json`, import.meta.url), "utf8"));
+
+test("the shared fixtures agree with the Rust implementation", () => {
+  const { passed, failed } = runFixtures({
+    cbor: load("cbor"),
+    merge: load("merge"),
+    crypto: load("crypto"),
+  });
+  assert.deepEqual(failed, []);
+  assert.ok(passed > 700, `only ${passed} checks ran`);
+});
+
+test("a wrong expectation is reported", () => {
+  const crypto = load("crypto");
+  crypto.keys.data_key = crypto.keys.data_key.replace(/^../, "00");
+  const { failed } = runFixtures({ cbor: load("cbor"), merge: load("merge"), crypto });
+  assert.equal(failed.length, 1);
+});
+
+test("numbers outside the wire rules do not encode", () => {
+  for (const n of [NaN, Infinity, 2 ** 53, -(2 ** 53), 1e300]) assert.throws(() => encode(n));
+  assert.throws(() => encode("\ud800"));
+  assert.equal(toHex(encode(-0)), "00");
+});
+
+test("accepted input of up to two bytes re-encodes to itself", () => {
+  for (let n = 0; n < 0x10000; n++) {
+    for (const bytes of n < 256 ? [Uint8Array.of(n), Uint8Array.of(0, n)] : [Uint8Array.of(n >> 8, n & 255)]) {
+      let value;
+      try {
+        value = decode(bytes);
+      } catch {
+        continue;
+      }
+      assert.deepEqual(encode(value), bytes);
+    }
+  }
+});
