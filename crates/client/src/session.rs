@@ -79,14 +79,27 @@ impl Session {
         let bad = || Error::Invalid("this is not a setup link".to_owned());
         let (origin, token) = link.trim().split_once("/c#setup=").ok_or_else(bad)?;
         let token = from_text(token).ok_or_else(bad)?;
+        let delivery = DeliveryKey::new(random());
+        Session::found(path, origin, app, name, delivery, Some(token))
+    }
+
+    /// Creates a vault at a service that lets anyone do so, or with the `token` of a setup link.
+    pub(crate) fn found(
+        path: &Path,
+        origin: &str,
+        app: &str,
+        name: &str,
+        delivery: DeliveryKey,
+        token: Option<[u8; 16]>,
+    ) -> Result<Session, Error> {
         let mut http = Http::new(origin)?;
         let info = http.info()?;
-        if info.create == "closed" {
+        if info.create == "closed" || (token.is_none() && info.create != "open") {
             return Err(Error::Refused(Code::NotAllowed.into()));
         }
         let vault = VaultId::new(info.cell, random())
             .ok_or_else(|| Error::Invalid("the service names an impossible cell".to_owned()))?;
-        let (identity, place) = Identity::found(origin, app, vault);
+        let (identity, place) = Identity::found(origin, app, delivery, vault);
         let roster = Roster {
             revision: 1,
             devices: vec![Device {
@@ -100,7 +113,7 @@ impl Session {
         first[8..].copy_from_slice(&random::<8>());
         let create = Create {
             roster: place.seal_roster(&roster)?,
-            authorization: Some(token),
+            authorization: token,
             ..place.creation(&identity, Cursor(first))?
         };
         let mut session = Session::start(path, identity, place, http)?;
@@ -108,17 +121,22 @@ impl Session {
         let body = create.encode()?;
         // Stored before it is sent, so an answer that gets lost does not lose the vault.
         session.local.set("create", &body)?;
-        if let Err(error) = session.finish_creation() {
+        session.settle(path)
+    }
+
+    /// Completes a creation that was begun, also by an earlier attempt.
+    pub(crate) fn settle(mut self, path: &Path) -> Result<Session, Error> {
+        if let Err(error) = self.finish_creation() {
             if matches!(&error, Error::Refused(f) if f.code == Code::NotAllowed) {
-                // The link is no good, and there is no such vault. After any other refusal there may
-                // be one: an earlier copy of the request can have arrived, for example. Then the
+                // The service does not want it, and there is no such vault: repeating a request
+                // that had arrived succeeds. After any other refusal there may be one. Then the
                 // keys must not get lost.
-                drop(session);
+                drop(self);
                 let _ = std::fs::remove_file(path);
             }
             return Err(error);
         }
-        Ok(session)
+        Ok(self)
     }
 
     /// Connects this device to an existing vault.

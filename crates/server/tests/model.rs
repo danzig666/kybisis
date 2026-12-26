@@ -26,6 +26,7 @@ const LIMITS: Limits = Limits {
     read_bytes: MIB,
     tail_entries: MAX_TAIL as u64,
     staging_pool: MIB,
+    open_vaults: 0,
 };
 const NO_PROGRESS: Option<fn(rusqlite::backup::Progress)> = None;
 const MANIFEST: [u8; 1] = [1];

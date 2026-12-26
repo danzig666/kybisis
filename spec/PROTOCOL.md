@@ -491,6 +491,8 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 - A pin lasts ten minutes. Pinning again extends it.
 - `authorization` in *create* is the one-time value from the operator's link,
   `{origin}/c#setup={base64url of 16 bytes}`. The part after `#` never reaches the server by itself.
+  Without it, *create* gets `not_allowed`, except where `create` in *info* is `open`. There the service
+  limits how many vaults one address makes (`rate_limited`) and how many there are (`not_allowed`).
 
 ### Messages
 
@@ -498,7 +500,7 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 
 | Message | Fields |
 |---|---|
-| *info* | `versions` (integers), `service` (16 bytes), `cell`, `create` (`key` or `closed`), `default_vault_bytes`, `max_batch_bytes`, `max_page_bytes` (both integers, for the envelope), `max_wait_s` |
+| *info* | `versions` (integers), `service` (16 bytes), `cell`, `create` (`key`, `open` or `closed`), `default_vault_bytes`, `max_batch_bytes`, `max_page_bytes` (both integers, for the envelope), `max_wait_s` |
 | *create* | `admin_pub`, `member_pub` (32 bytes), `cursor`, `snapshot`, `manifest` (envelope), `roster` (section 8, revision 1), `authorization`? |
 | *append* | `after`, `op_id`, `batch` (envelope) |
 | *log page* | `entries`: arrays of cursor, operation ID and envelope; `through`, `head`, `snapshot` (the active one), `read_only`, `receipt`?, `tail_count` (integer), `tail_bytes`, `snapshot_bytes`, `roster_rev` (integer) |
@@ -625,9 +627,16 @@ Each is an encoded array that starts with its name.
 | 0 | `["hello", 1, SHA-256(nonce), device]` | `["hello", 1, nonce, device]` |
 | 1 | `["open", nonce]` | |
 
-`device` is `[app, name, delivery_pub, vault]`. `vault` is null, or `[vault ID, generation, gives]`, where
-`gives` is null for a member, and for an administrator true if it offers the administrator role and
-false if it offers the member role. Each `nonce` is 32 fresh random bytes.
+`device` is `[app, name, delivery_pub, holds]`. `holds` is one of
+
+- `[vault ID, generation, gives]` for a device with a vault. `gives` is null for a member, and for an
+  administrator true if it offers the administrator role and false if it offers the member role.
+- an integer for a device without a vault that could make one: 1 for a device that anyone in the room can
+  use, such as a television, and 2 for a phone or a computer. A device says this only if `create` is
+  `open` at the service where the two meet.
+- null for any other device without a vault.
+
+Each `nonce` is 32 fresh random bytes.
 
 The reader commits to its nonce before it sees the display's, and the display checks that the opened
 nonce matches. The reader sends *open* only after a valid *hello* from the display. Without this order,
@@ -656,9 +665,15 @@ announced in *hello*. The vault can be a successor of the announced one. Before 
 If *done* does not arrive, the device is on the list and may or may not be connected. The user can see
 it there, and try again or remove it.
 
-Access goes from the one side with a vault to the one without, if the first is an administrator. All
-other combinations end with an explanation: neither has a vault, both have one, or the only one with a
-vault is a member. So do different apps.
+Access goes from the one side with a vault to the one without, if the first is an administrator.
+
+If neither has a vault, the side with the higher integer makes one, and the reader if both are the
+same. Null is lower than any integer. After both users have said yes, that side creates the vault at the
+service where they met, with the delivery key from its *hello*, and gives the other the member role. If the
+service refuses, it sends *no*.
+
+All other combinations end with an explanation: neither has a vault nor could make one, both have one, or
+the only one with a vault is a member. So do different apps.
 
 ### Relay
 

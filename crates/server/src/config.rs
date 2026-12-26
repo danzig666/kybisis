@@ -17,6 +17,8 @@ pub enum Creation {
     /// With a setup link from the operator.
     #[default]
     Key,
+    /// Anyone who reaches the service, up to `storage.open_vaults`.
+    Open,
     Closed,
 }
 
@@ -24,6 +26,7 @@ impl Creation {
     pub fn name(self) -> &'static str {
         match self {
             Creation::Key => "key",
+            Creation::Open => "open",
             Creation::Closed => "closed",
         }
     }
@@ -69,6 +72,8 @@ pub struct Storage {
     pub max_tail_entries: u32,
     pub staging_pool_mib: u32,
     pub disk_reserve_mib: u32,
+    /// With `create = "open"`, no more are created without a link once there are this many vaults.
+    pub open_vaults: u32,
 }
 
 impl Default for Storage {
@@ -81,6 +86,7 @@ impl Default for Storage {
             max_tail_entries: 1024,
             staging_pool_mib: 512,
             disk_reserve_mib: 1024,
+            open_vaults: 100,
         }
     }
 }
@@ -245,6 +251,10 @@ impl Config {
                 read_bytes: kib(storage.read_page_kib),
                 tail_entries: u64::from(storage.max_tail_entries),
                 staging_pool: u64::from(storage.staging_pool_mib) * MIB,
+                open_vaults: match self.create {
+                    Creation::Open => u64::from(storage.open_vaults),
+                    Creation::Key | Creation::Closed => 0,
+                },
             },
             disk_reserve: u64::from(storage.disk_reserve_mib) * MIB,
             create: self.create,

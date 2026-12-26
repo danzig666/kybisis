@@ -14,7 +14,9 @@ use std::process::ExitCode;
 
 use kybisis_core::archive::{self, Header};
 use kybisis_core::cbor::{self, Value};
-use kybisis_core::connect::{DigitReader, Digits, Granted, Held, Introduction, Invitation, Reader};
+use kybisis_core::connect::{
+    DigitReader, Digits, Granted, Held, Holding, Introduction, Invitation, Plan, Reader, plan,
+};
 use kybisis_core::control::{Note, Replace, StoredRoster, Successor, Transition, encode_notes};
 use kybisis_core::delivery::{Access, DeliveryKey};
 use kybisis_core::envelope::{Context, Kind, OVERHEAD, padded_len, seal};
@@ -849,19 +851,19 @@ fn connect_fixtures() -> Json {
     let (secret, key) = ([0x11; 32], [0x12; 32]);
     let (display_nonce, reader_nonce, random) = ([0x13; 32], [0x14; 32], [0x15; 32]);
     let vault = VaultId::new(5, [0xab; 12]).expect("a valid cell");
-    let introduction = |name: &str, delivery_pub, vault| Introduction {
+    let introduction = |name: &str, delivery_pub, holds| Introduction {
         app: "org.example.notes".to_owned(),
         name: name.to_owned(),
         delivery_pub,
-        vault,
+        holds,
     };
     let held = Held {
         vault,
         generation: 7,
         gives: Some(false),
     };
-    let tv = introduction("Tévé 📺", [0x16; 32], Some(held));
-    let laptop = introduction("Laptop", [0x17; 32], None);
+    let tv = introduction("Tévé 📺", [0x16; 32], Holding::Vault(held));
+    let laptop = introduction("Laptop", [0x17; 32], Holding::Could(2));
     let invitation = Invitation::new(secret, key);
     let code = invitation.code().clone();
     let (reader, hello) =
@@ -922,7 +924,56 @@ fn connect_fixtures() -> Json {
                 .expect("encodable")
         ),
         "digits": digit_fixtures(&laptop, &tv),
+        "plans": plan_fixtures(&introduction),
     })
+}
+
+/// What two devices do for each other, for everything that each can bring along.
+fn plan_fixtures(device: &impl Fn(&str, [u8; 32], Holding) -> Introduction) -> Json {
+    let vault = |n, gives| {
+        Holding::Vault(Held {
+            vault: VaultId([n; 16]),
+            generation: 0,
+            gives,
+        })
+    };
+    let holdings = [
+        ("nothing", Holding::Nothing),
+        ("could 1", Holding::Could(1)),
+        ("could 2", Holding::Could(2)),
+        ("member of a", vault(1, None)),
+        ("administrator of a, gives member", vault(1, Some(false))),
+        (
+            "administrator of a, gives administrator",
+            vault(1, Some(true)),
+        ),
+        ("administrator of b, gives member", vault(2, Some(false))),
+    ];
+    let mut plans = Vec::new();
+    for (display, held) in &holdings {
+        for (reader, holds) in &holdings {
+            let sides = (device("d", [1; 32], *held), device("r", [2; 32], *holds));
+            let name = |plan| match plan {
+                Plan::Give(true) => "give administrator",
+                Plan::Give(false) => "give member",
+                Plan::Found => "found",
+                Plan::Take(true) => "take administrator",
+                Plan::Take(false) => "take member",
+                Plan::DifferentApps => "different apps",
+                Plan::NoVault => "no vault",
+                Plan::TwoVaults => "two vaults",
+                Plan::SameVault => "same vault",
+                Plan::NoAdministrator => "no administrator",
+            };
+            plans.push(json!([
+                display,
+                reader,
+                name(plan(&sides.0, &sides.1, false)),
+                name(plan(&sides.1, &sides.0, true)),
+            ]));
+        }
+    }
+    Json::Array(plans)
 }
 
 /// The content of an exported file. `export.age` has the same, encrypted with the passphrase. It is

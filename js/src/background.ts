@@ -31,6 +31,9 @@ export const page: Surroundings = {
   },
 };
 
+export const isTelevision = (): boolean =>
+  typeof navigator !== "undefined" && /Web0S|WebOS|Tizen|SmartTV|SMART-TV|BRAVIA|AFT[A-Z]/.test(navigator.userAgent ?? "");
+
 /** The service answers a wait after this many seconds at the latest. */
 const WAIT_S = 25;
 const FIRST_PAUSE_MS = 1_000;

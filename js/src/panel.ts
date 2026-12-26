@@ -4,6 +4,7 @@
 // Everything is in a closed shadow root, so that the page's style does not change it. For a script on
 // somebody else's page this is a separation and no protection.
 
+import { isTelevision } from "./background.ts";
 import { Connecting, type Step } from "./connecting.ts";
 import type { ImportPreview, Kybisis, Recent, Status, StorageUsage } from "./kybisis.ts";
 import type { NewSheet } from "./members.ts";
@@ -79,8 +80,6 @@ video, canvas.camera { width: 100%; max-width: 24em; display: block; margin-bott
 
 type View = "home" | "connect" | "scan" | "recent" | "recovery" | "file" | "sure";
 type Child = Node | string | false | undefined | null;
-
-const isTelevision = () => typeof navigator !== "undefined" && /Web0S|WebOS|Tizen|SmartTV|SMART-TV|BRAVIA|AFT[A-Z]/.test(navigator.userAgent);
 
 export function panel(sync: Kybisis, options: PanelOptions = {}): Panel {
   const drawn = new Drawn(sync, options);

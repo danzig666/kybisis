@@ -3,7 +3,7 @@
 
 import encodeQR from "qr";
 
-import { parseDigits } from "./connect.ts";
+import { parseDigits, PERSONAL, SHARED } from "./connect.ts";
 import type { Kybisis, State } from "./kybisis.ts";
 import { readSheet, recover } from "./members.ts";
 import { newDevice, read, show, type Met } from "./relay.ts";
@@ -155,8 +155,9 @@ export class Connecting {
     const signal = this.next({ is: "waiting", value: present.value, other: present.other }, true);
     try {
       const { session } = this.sync;
-      if (delivery) await met.take(session, delivery, merge);
-      else await met.give(session);
+      const { plan } = met;
+      if (typeof plan !== "string" && "take" in plan) await met.take(session, delivery!, merge);
+      else await met.give(session, delivery);
       this.met = undefined;
       await this.finish(signal);
     } catch (error) {
@@ -182,7 +183,7 @@ export class Connecting {
 
   private introduce() {
     const { session } = this.sync;
-    if (session.isFree) return newDevice(session, this.name);
+    if (session.isFree) return newDevice(session, this.name, this.sync.isShared ? SHARED : PERSONAL);
     return { own: session.introduce(this.asAdmin), delivery: undefined };
   }
 
@@ -257,7 +258,10 @@ export class Connecting {
 
   private async fail(signal: AbortSignal, error: unknown): Promise<void> {
     if (error instanceof Cancelled) return;
-    const trouble = troubleOf(error);
+    // The service lets nobody make a vault any more, or not from here. Nothing else is refused so.
+    const isFull = this.sync.session.isFree && isRefusal(error, "not_allowed");
+    const trouble = isFull ? "no vault" : troubleOf(error);
+    if (trouble === "no vault") return this.set(signal, { is: "failed", trouble, error: error as Error });
     // A code that nobody has used in time is no trouble.
     if (trouble === "expired" && this.present.is === "code") return this.retry(signal, { isRenewed: true });
     if (trouble === "failed" || trouble === "offline") {

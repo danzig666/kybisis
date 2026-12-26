@@ -139,16 +139,24 @@ export class Session {
    * Creates a vault with a setup link from the operator, and puts what is here into it. `name` is
    * what the other devices call this one.
    */
-  create(link: string, name: string): Promise<void> {
+  async create(link: string, name: string): Promise<void> {
+    const [origin, code] = link.trim().split("/c#setup=");
+    const authorization = fromText(code ?? "", 16);
+    if (!origin || !authorization) throw invalid("this is not a setup link", "not a code");
+    await this.found(origin, name, this.random(32), authorization);
+  }
+
+  /**
+   * Creates a vault at a service that lets anyone do so, or with the `authorization` of a setup link.
+   * `delivery` is the secret key that this device will be known by.
+   */
+  found(origin: string, name: string, delivery: Bytes, authorization?: Bytes): Promise<void> {
     return this.exclusive(async () => {
       this.requireFree();
-      const [origin, code] = link.trim().split("/c#setup=");
-      const authorization = fromText(code ?? "", 16);
-      if (!origin || !authorization) throw invalid("this is not a setup link", "not a code");
       const info = await new Service(origin, this.host).info();
-      if (info.create === "closed") throw refusal("not_allowed");
+      if (info.create === "closed" || (!authorization && info.create !== "open")) throw refusal("not_allowed");
       const { random } = this;
-      const identity: Identity = { origin, app: this.app, delivery: random(32), chain: [] };
+      const identity: Identity = { origin, app: this.app, delivery, chain: [] };
       const place = Place.found(vaultId(info.cell, random), 0, random(32));
       const own: Member = { key: deviceKey(identity), name, isAdmin: true };
       const members: Members = { revision: 1, devices: [own], sheet: null };
@@ -163,20 +171,7 @@ export class Session {
         keepMembers(device, members, random);
         device.extras.set("create", encodeCreate(create));
       });
-      try {
-        await this.finishCreation();
-      } catch (error) {
-        // The link is no good, and there is no such vault. After any other refusal there may be
-        // one: an earlier copy of the request can have arrived, for example. Then the keys must not
-        // get lost.
-        if (isRefusal(error, "not_allowed")) {
-          await this.keeper.update((device) => {
-            // Another tab may have used the link, and this one may be in that vault by now.
-            if (device.isConnected && same(device.place.vault, place.vault)) device.disconnect();
-          });
-        }
-        throw error;
-      }
+      await this.finishCreation();
     });
   }
 
@@ -208,7 +203,7 @@ export class Session {
     const deliveryPub = deviceKey(identity);
     const name = members.devices.find((d) => same(d.key, deliveryPub))?.name ?? "";
     const { vault, generation, isAdmin } = place;
-    return { app: this.app, name, deliveryPub, vault: { vault, generation, gives: isAdmin ? asAdmin : null } };
+    return { app: this.app, name, deliveryPub, holds: { vault, generation, gives: isAdmin ? asAdmin : null } };
   }
 
   /** Whether this device can connect: it has no vault, or was removed from the one it had. */
@@ -369,7 +364,19 @@ export class Session {
     const { extras, place } = this.device;
     const body = extras.get("create");
     if (!body) return;
-    await place.admin(this.service, "POST", "", body);
+    try {
+      await place.admin(this.service, "POST", "", body);
+    } catch (error) {
+      // The service does not want it, and there is no such vault: repeating a request that had arrived
+      // succeeds. After any other refusal there may be one. Then the keys must not get lost.
+      if (isRefusal(error, "not_allowed")) {
+        await this.keeper.update((device) => {
+          // Another tab may have used the link, and this one may be in that vault by now.
+          if (device.isConnected && same(device.place.vault, place.vault)) device.disconnect();
+        });
+      }
+      throw error;
+    }
     const { cursor, snapshot } = decodeCreate(body);
     await this.keeper.update((device) => {
       if (!device.isConnected || !same(device.place.vault, place.vault)) return;

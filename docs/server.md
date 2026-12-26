@@ -91,7 +91,7 @@ are errors.
 | `origin` | | What apps connect to, such as `https://sync.example.org`. Do not change it later: devices store it. |
 | `listen` | | Address and port |
 | `data_dir` | | Relative to the configuration file |
-| `create` | `"key"` | `"key"`: a new vault needs a link. `"closed"`: no new vaults. |
+| `create` | `"key"` | `"key"`: a new vault needs a link. `"open"`: anyone who reaches the service can make one, so two new devices need nothing but each other. `"closed"`: no new vaults. |
 | `browser_origins` | `[]` | Web pages that may use the service, such as `["https://app.example"]` |
 | `max_connections` | `4096` | |
 | `relay` | `true` | Devices can meet here to connect. It passes on small encrypted messages for ten minutes and stores nothing on disk. |
@@ -105,6 +105,7 @@ are errors.
 | `[storage] read_page_kib` | `1024` | Largest answer to one read of the log |
 | `[storage] max_tail_entries` | `1024` | A device has to compact at this length of the log |
 | `[storage] staging_pool_mib` | `512` | Shared by all unfinished uploads |
+| `[storage] open_vaults` | `100` | With `create = "open"`: from this many vaults on, a new one needs a link. One address can make ten at once, and then one every ten minutes. |
 | `[storage] disk_reserve_mib` | `1024` | Writes stop when less is free |
 | `[backup] keep` | `7` | Daily copies in `data_dir/backups`. `0` turns them off. |
 

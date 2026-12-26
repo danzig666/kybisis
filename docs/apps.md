@@ -30,6 +30,11 @@ document.querySelector("#sync")!.append(settings.element);
 
 The app works without a server. The user connects a device in the panel when they want to.
 
+The first two devices need a server that lets them make a vault. With [`create = "open"`](server.md) they
+need nothing else: one shows digits, the other types them. Otherwise the user pastes a setup link from the
+server into one of them first. Of two new devices, a phone or computer gets to manage a television. Set
+`isShared` in the options if the app knows better than the browser's name what it runs on.
+
 A server lets in only the web pages it knows. Whoever runs it lists the app's address under
 [`browser_origins`](server.md). Userscripts do not need that.
 

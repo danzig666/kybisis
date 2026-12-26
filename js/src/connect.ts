@@ -22,11 +22,22 @@ export interface Held {
   gives: boolean | null;
 }
 
+/**
+ * What a device brings along: a vault, nothing, or a number if it could make a vault. If both could,
+ * the one with the higher number does, because that device manages the others from then on.
+ */
+export type Holding = Held | number | null;
+
+/** A television or another device that anyone in the room can use. */
+export const SHARED = 1;
+/** A phone or a computer. */
+export const PERSONAL = 2;
+
 export interface Introduction {
   app: string;
   name: string;
   deliveryPub: Bytes;
-  vault: Held | null;
+  holds: Holding;
 }
 
 export interface Granted {
@@ -37,8 +48,10 @@ export interface Granted {
   access: Access;
 }
 
+/** The booleans tell whether the new device will be an administrator. */
 export type Plan =
-  | { give: boolean }
+  /** `makes`: neither device has a vault, and this one makes it first. */
+  | { give: boolean; makes?: true }
   | { take: boolean }
   | "different apps"
   | "no vault"
@@ -46,22 +59,32 @@ export type Plan =
   | "same vault"
   | "no administrator";
 
-export function plan(own: Introduction, other: Introduction): Plan {
+const vaultOf = ({ holds }: Introduction) => (typeof holds === "number" ? null : holds);
+
+/**
+ * `reads` tells whether this device is the reader. Of two that are equally suited, that one makes the
+ * vault: someone is using it right now.
+ */
+export function plan(own: Introduction, other: Introduction, reads: boolean): Plan {
   if (own.app !== other.app) return "different apps";
-  if (own.vault && other.vault) {
-    return compareBytes(own.vault.vault, other.vault.vault) === 0 ? "same vault" : "two vaults";
+  const [ours, theirs] = [vaultOf(own), vaultOf(other)];
+  if (ours && theirs) return compareBytes(ours.vault, theirs.vault) === 0 ? "same vault" : "two vaults";
+  const held = ours ?? theirs;
+  if (held) {
+    if (held.gives === null) return "no administrator";
+    return ours ? { give: held.gives } : { take: held.gives };
   }
-  const held = own.vault ?? other.vault;
-  if (!held) return "no vault";
-  if (held.gives === null) return "no administrator";
-  return own.vault ? { give: held.gives } : { take: held.gives };
+  if (own.holds === null && other.holds === null) return "no vault";
+  // Any number is more than none.
+  const lead = ((own.holds as number | null) ?? -1) - ((other.holds as number | null) ?? -1);
+  return lead > 0 || (lead === 0 && reads) ? { give: false, makes: true } : { take: false };
 }
 
 const toValue = (d: Introduction): Value => [
   d.app,
   d.name,
   d.deliveryPub,
-  d.vault && [d.vault.vault, d.vault.generation, d.vault.gives],
+  typeof d.holds === "number" ? d.holds : d.holds && [d.holds.vault, d.holds.generation, d.holds.gives],
 ];
 
 const unexpected = () => new Error("the other device answered in an unknown way");
@@ -88,13 +111,15 @@ function parts(value: Value | undefined, length: number): Value[] {
 
 function fromValue(value: Value | undefined): Introduction {
   const [app, name, key, vault] = parts(value, 4);
-  let held: Held | null = null;
-  if (vault !== null) {
+  let holds: Holding = null;
+  if (typeof vault === "number") {
+    holds = uint(vault);
+  } else if (vault !== null) {
     const [id, generation, gives] = parts(vault, 3);
     if (gives !== null && typeof gives !== "boolean") throw unexpected();
-    held = { vault: fixed(id, 16), generation: uint(generation), gives };
+    holds = { vault: fixed(id, 16), generation: uint(generation), gives };
   }
-  return { app: text(app), name: text(name), deliveryPub: fixed(key, 32), vault: held };
+  return { app: text(app), name: text(name), deliveryPub: fixed(key, 32), holds };
 }
 
 /** The 64 bytes in the QR code: a secret, and the display's public key. */
@@ -251,7 +276,7 @@ function respond(open: ReturnType<typeof lines>, hello: Bytes, at: number, nonce
         throw new Error("the connection to the other device cannot be trusted");
       }
       const value = digits(compare, theirs, nonce, hello, reply);
-      return new Meeting(own, other, value, display, reader);
+      return new Meeting(own, other, false, value, display, reader);
     },
   };
 }
@@ -275,7 +300,7 @@ function introduce(open: ReturnType<typeof lines>, before: Bytes, nonce: Bytes, 
       const [theirs, other] = readHello(display, reply);
       const open = reader.seal(["open", nonce]);
       const value = digits(compare, nonce, theirs, hello, reply);
-      return { meeting: new Meeting(own, other, value, reader, display), open };
+      return { meeting: new Meeting(own, other, true, value, reader, display), open };
     },
   };
 }
@@ -288,21 +313,23 @@ export class Meeting {
   readonly other: Introduction;
   /** Six digits. The user has to see that both devices show the same. */
   readonly value: string;
+  private readonly reads: boolean;
   private readonly outgoing: Line;
   private readonly incoming: Line;
   private confirmed = false;
   private otherConfirmed = false;
 
-  constructor(own: Introduction, other: Introduction, value: string, outgoing: Line, incoming: Line) {
+  constructor(own: Introduction, other: Introduction, reads: boolean, value: string, outgoing: Line, incoming: Line) {
     this.own = own;
     this.other = other;
+    this.reads = reads;
     this.value = value;
     this.outgoing = outgoing;
     this.incoming = incoming;
   }
 
   plan(): Plan {
-    return plan(this.own, this.other);
+    return plan(this.own, this.other, this.reads);
   }
 
   /** The user has compared the values and agrees with the plan. */

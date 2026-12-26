@@ -164,6 +164,33 @@ test("a remote control is enough", async () => {
   assert.deepEqual(site.errors, []);
 });
 
+test("two new devices need nothing but each other", async () => {
+  const own = await Server.start('create = "open"');
+  const other = await Site.open(own.origin);
+  try {
+    const page = async (name: string) =>
+      other.page(await other.device(), { name, relay: own.origin, ...(name === "Television" && { remote: "" }) });
+    const [tv, laptop] = [await page("Television"), await page("Laptop")];
+    await put(laptop, "1", "Ran");
+    for (const p of [tv, laptop]) await button(p, "Connect to another device").click();
+    const digits = await tv.locator(".value").first().textContent();
+    await laptop.getByRole("textbox").fill(digits!.replace("Digits: ", ""));
+    await laptop.getByRole("textbox").press("Enter");
+    await on(laptop).getByText("Let Television in?").waitFor();
+    await on(tv).getByText("Connect to Laptop?").waitFor();
+    await button(tv, "Yes").click();
+    await button(laptop, "Yes").click();
+    await on(tv).getByText("Connected. 1 item synced.").waitFor();
+    await list(tv, "Ran");
+    await button(laptop, "Done").click();
+    await button(laptop, "Remove: Television").waitFor();
+    assert.deepEqual(other.errors, []);
+  } finally {
+    await other.close();
+    await own.stop();
+  }
+});
+
 test("a file goes from one browser to another", async () => {
   const [a, b] = [await open(await site.device(), "a"), await open(await site.device(), "b")];
   for (const n of ["1", "2", "3"]) await put(a, n, `Film ${n}`);

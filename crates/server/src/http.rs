@@ -176,6 +176,7 @@ pub struct App {
     pub replays: Replays,
     pub relay: Relay,
     pub limiter: Limiter,
+    pub new_vaults: Limiter,
     /// A proxy tells where requests come from.
     behind_proxy: bool,
     pub counters: Counters,
@@ -439,7 +440,8 @@ impl App {
             waiters,
             replays: Replays::default(),
             relay: Relay::default(),
-            limiter: Limiter::default(),
+            limiter: Limiter::calls(),
+            new_vaults: Limiter::vaults(),
             behind_proxy,
             counters: Counters::default(),
             started_ms: now_ms(),
@@ -647,6 +649,7 @@ impl App {
             Action::Replace => (MAX_NOTE + MAX_ROSTER + MAX_ESCROW) as u64 + room,
             _ => room,
         };
+        let from = sender(request.headers(), peer, self.behind_proxy);
         let body = self.authenticate(id, action, request, max_body).await?;
         let malformed = |_| StoreError::from(Code::BadRequest);
         let now = now_ms();
@@ -656,6 +659,9 @@ impl App {
                     return Err(Code::NotAllowed.into());
                 }
                 let create = Create::decode(&body).map_err(malformed)?;
+                if create.authorization.is_none() {
+                    self.new_vaults.spend(from, Instant::now())?;
+                }
                 self.write(id, move |cell| {
                     cell.reserve(create.manifest.len() as u64, false)?;
                     store::create(cell.db, &cell.live.limits, id, &create, now)
