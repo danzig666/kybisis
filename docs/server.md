@@ -28,7 +28,8 @@ You need:
 
 - a Linux machine with systemd, on x86-64 or 64-bit ARM;
 - a DNS name with an A or AAAA record for this machine. If both exist, both must be right;
-- port 443 reachable from the internet and free on the machine. Port 80 is not used.
+- port 443 reachable from the internet and free on the machine. Port 80 is not used. If something else has it
+  on one address, choose another with `--listen 203.0.113.7:443`.
 
 ```sh
 sudo ./kybisis install --domain sync.example.org --agree-tos

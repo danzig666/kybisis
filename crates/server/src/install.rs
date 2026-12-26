@@ -20,8 +20,10 @@ const PATIENCE: Duration = Duration::from_secs(240);
 #[derive(Clone, Debug)]
 pub struct Options {
     pub domain: String,
-    /// A proxy on this address does TLS and forwards plain HTTP.
-    pub behind_proxy: Option<SocketAddr>,
+    /// Another web server does TLS and forwards plain HTTP.
+    pub behind_proxy: bool,
+    /// Port 443 on every address if there is none, or a local port behind another web server.
+    pub listen: Option<SocketAddr>,
     pub agree_tos: bool,
     pub contact: Option<String>,
     pub acme_directory: Option<String>,
@@ -48,11 +50,13 @@ pub fn config_text(options: &Options) -> Result<String, String> {
          # \"key\": a new vault needs a link from `sudo kybisis link`. \"closed\": no new vaults.\n\
          create = \"key\"\n\n[tls]\n",
         quote(&format!("https://{}", options.domain)),
-        options
-            .behind_proxy
-            .map_or(any_address(), |a| a.to_string()),
+        match options.listen {
+            Some(address) => address.to_string(),
+            None if options.behind_proxy => "127.0.0.1:8787".to_owned(),
+            None => any_address(),
+        },
     );
-    if options.behind_proxy.is_some() {
+    if options.behind_proxy {
         text += "mode = \"off\"\nbehind_proxy = true\n";
     } else {
         text += &format!("mode = \"acme\"\nagree_tos = {}\n", options.agree_tos);
@@ -179,7 +183,7 @@ fn check(options: &Options, listen: SocketAddr) -> Result<(), String> {
     if !succeeds("sh", &["-c", "test \"$(id -u)\" = 0"]) {
         return Err("install needs administrator rights. Run it with sudo.".to_owned());
     }
-    if options.behind_proxy.is_none() {
+    if !options.behind_proxy {
         let found: Vec<String> = (options.domain.as_str(), 443)
             .to_socket_addrs()
             .map_err(|_| {
@@ -196,7 +200,8 @@ fn check(options: &Options, listen: SocketAddr) -> Result<(), String> {
     if !ours && let Err(error) = TcpListener::bind(listen) {
         return Err(format!(
             "{listen} is not available: {error}. If a web server uses it, put Kybisis behind it \
-             with --behind-proxy."
+             with --behind-proxy. If only one address of this machine is taken, name another with \
+             --listen."
         ));
     }
     Ok(())
@@ -204,7 +209,7 @@ fn check(options: &Options, listen: SocketAddr) -> Result<(), String> {
 
 /// Installs, or updates the program and restarts it. An existing configuration is kept.
 pub fn install(options: &Options) -> Result<(), String> {
-    let proxied = options.behind_proxy.is_some();
+    let proxied = options.behind_proxy;
     if !proxied && !options.agree_tos {
         return Err(format!(
             "The certificate comes from {}. Read its terms, then run this again with \
@@ -290,7 +295,8 @@ mod tests {
     fn options() -> Options {
         Options {
             domain: "sync.example.org".to_owned(),
-            behind_proxy: None,
+            behind_proxy: false,
+            listen: None,
             agree_tos: true,
             contact: None,
             acme_directory: None,
@@ -310,12 +316,22 @@ mod tests {
         };
         assert_eq!(directory, LETS_ENCRYPT);
         let proxied = Options {
-            behind_proxy: Some("127.0.0.1:8787".parse().unwrap()),
+            behind_proxy: true,
             agree_tos: false,
             ..options()
         };
         let config = Config::parse(&config_text(&proxied).unwrap()).unwrap();
         assert_eq!(config.tls, Tls::Off { behind_proxy: true });
+        assert_eq!(config.listen.to_string(), "127.0.0.1:8787");
+        for behind_proxy in [false, true] {
+            let one = Options {
+                behind_proxy,
+                listen: Some("127.0.0.1:443".parse().unwrap()),
+                ..options()
+            };
+            let config = Config::parse(&config_text(&one).unwrap()).unwrap();
+            assert_eq!(config.listen.to_string(), "127.0.0.1:443");
+        }
     }
 
     #[test]

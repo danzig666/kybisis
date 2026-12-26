@@ -53,8 +53,12 @@ curl -skf https://localhost:15000/roots/0 > /usr/local/share/ca-certificates/peb
 update-ca-certificates > /dev/null
 
 step "Install"
+# Some of GitHub's machines have a program of their own on port 443 of one local address. Then nobody
+# else can have the port on every address.
+where=()
+if ss -Hltn 'sport = :443' | grep . ; then where=(--listen 127.0.0.1:443); fi
 begun=$SECONDS
-"$bin/kybisis" install --domain "$name" --agree-tos \
+"$bin/kybisis" install --domain "$name" --agree-tos "${where[@]}" \
   --acme-directory https://localhost:14000/dir --acme-ca /etc/pebble-ca.pem | tee "$work/install.txt" || fail "install"
 link=$(grep -o "https://$name/c#setup=.*" "$work/install.txt") || fail "no link"
 client a create "$link" --app test --name first
@@ -120,7 +124,7 @@ cat > /etc/nginx/nginx.conf <<END
 events {}
 http {
   server {
-    listen 443 ssl;
+    listen 127.0.0.1:443 ssl;
     server_name $name;
     ssl_certificate /etc/nginx/kybisis.pem;
     ssl_certificate_key /etc/nginx/kybisis.pem;
