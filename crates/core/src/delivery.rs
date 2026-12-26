@@ -17,11 +17,11 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::cbor::{self, Error, Value};
 use crate::ids::VaultId;
 
-type Private = <X25519HkdfSha256 as Kem>::PrivateKey;
-type Public = <X25519HkdfSha256 as Kem>::PublicKey;
-type Encapped = <X25519HkdfSha256 as Kem>::EncappedKey;
+pub(crate) type Private = <X25519HkdfSha256 as Kem>::PrivateKey;
+pub(crate) type Public = <X25519HkdfSha256 as Kem>::PublicKey;
+pub(crate) type Encapped = <X25519HkdfSha256 as Kem>::EncappedKey;
 
-const ENC: usize = 32;
+pub(crate) const ENC: usize = 32;
 
 /// The sealed message does not open with this key in this context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ impl DeliveryKey {
         &self.0
     }
 
-    fn private(&self) -> Private {
+    pub(crate) fn private(&self) -> Private {
         // Any 32 bytes are an X25519 private key.
         Private::from_bytes(&self.0).expect("the right length")
     }
@@ -60,7 +60,13 @@ impl fmt::Debug for DeliveryKey {
 }
 
 /// Hands out the randomness the host supplied, once.
-struct Supplied(Option<[u8; 32]>);
+pub(crate) struct Supplied(Option<[u8; 32]>);
+
+impl Supplied {
+    pub(crate) fn new(random: [u8; 32]) -> Supplied {
+        Supplied(Some(random))
+    }
+}
 
 impl TryRng for Supplied {
     type Error = Infallible;
@@ -108,7 +114,7 @@ fn seal(
             info,
             plaintext,
             aad,
-            &mut Supplied(Some(random)),
+            &mut Supplied::new(random),
         )
         .map_err(|_| Rejected)?;
     Ok([enc.to_bytes().as_slice(), &ciphertext].concat())

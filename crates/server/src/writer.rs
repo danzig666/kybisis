@@ -32,6 +32,8 @@ pub struct Live {
     /// Web origins that may read responses, or `*`.
     pub browser_origins: Vec<String>,
     pub log_requests: bool,
+    /// Whether devices can meet here to connect.
+    pub relay: bool,
 }
 
 /// The current settings, shared by everyone. Only the writer replaces them, between writes.

@@ -491,6 +491,7 @@ fn service() -> Service {
         create: Creation::Key,
         browser_origins: Vec::new(),
         log_requests: false,
+        relay: true,
     });
     let news = Arc::new(Mutex::new(Vec::new()));
     let free = Arc::new(AtomicU64::new(1 << 40));

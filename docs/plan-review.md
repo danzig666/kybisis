@@ -104,6 +104,18 @@ and the new key signs a proof inside the body, which names both vaults and the c
 The service cannot tell members apart, and neither can other members. The device list is therefore
 signed by the administrator, and a member cannot leave it or rename itself without one.
 
+### 20. The QR code carries a secret, not only a key fingerprint
+
+The plan puts an ephemeral public key's fingerprint in the code. That proves the display to the reader,
+but not the reader to the display: the relay could take the reader's place. *Built:* the code also has
+a secret that is never sent, and both sides mix it into the channel's keys. The six digits that both
+devices show protect against someone who saw the code or replaced it.
+
+### 21. A new administrator asks the service for older transitions
+
+They do not fit through the relay, which passes on 4 KiB at a time. *Built:* a signed call returns one
+note at a time. Only administrators keep them.
+
 ### 15. Smaller differences from the plan's HTTP interface
 
 - A wait that ends without news answers 200 with an empty page, not 204, so clients have one form.

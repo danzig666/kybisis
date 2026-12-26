@@ -16,6 +16,21 @@ step() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAILED: $*" >&2; journalctl -u kybisis --no-pager -n 40 >&2; tail -n 20 "$work/pebble.log" >&2; ss -ltnp >&2; exit 1; }
 client() { "$bin/kybisis-client" --data "$work/$1.db" "${@:2}"; }
 
+# connect <device with the vault> <new device> <its name>: one shows a code, the other reads it.
+connect() {
+  local shown="$work/$3.shown" read="$work/$3.read" giver code=
+  echo y | client "$1" connect > "$shown" &
+  giver=$!
+  for _ in $(seq 100); do
+    code=$(grep -o "https://$name/c#connect=[A-Za-z0-9_-]*" "$shown") && break
+    sleep 0.1
+  done
+  [ -n "$code" ] || fail "no code"
+  echo y | client "$2" connect "$code" --app test --name "$3" > "$read" || fail "$3 did not connect"
+  wait "$giver" || fail "$1 did not connect $3"
+  [ "$(grep 'same number' "$shown")" = "$(grep 'same number' "$read")" ] || fail "the numbers differ"
+}
+
 step "DNS and a certificate authority, which a real installation has already"
 echo "127.0.0.1 $name" >> /etc/hosts
 cat > "$work/pebble.json" <<END
@@ -48,8 +63,7 @@ step "HTTPS"
 [ "$(curl -sS --http1.1 -o /dev/null -w '%{http_code}' "https://$name/healthz")" = 200 ] || fail "HTTP/1.1"
 
 step "Another device"
-client a grant "$work/grant" --name second
-client b join "$work/grant"
+connect a b second
 client b get notes 1 | grep hello > /dev/null || fail "the second device lacks the edit"
 
 step "Permissions"
@@ -117,8 +131,7 @@ client b sync
 client b get notes 3 | grep proxied > /dev/null || fail "it does not work behind a proxy"
 
 step "A removed device"
-client a grant "$work/third" --name third
-client c join "$work/third"
+connect a c third
 client a remove third
 client c sync | grep -i removed > /dev/null || fail "the removed device does not know"
 client b sync

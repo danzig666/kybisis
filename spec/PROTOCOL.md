@@ -26,6 +26,7 @@ significant byte first.
 11. [Errors](#11-errors)
 12. [Requests](#12-requests)
 13. [Compatibility](#13-compatibility)
+14. [Connecting devices](#14-connecting-devices)
 
 ## 1. Vocabulary
 
@@ -346,7 +347,8 @@ An administrator then does one of these:
 
 `POST /v1/transitions` takes an array of notes and needs no signature of its own. The service accepts a
 note if it knows the source's administrator key, from the vault or from an earlier note, and refuses
-to close a vault that takes writes. An administrator therefore keeps every note since the first vault.
+to close a vault that takes writes. An administrator therefore keeps every note since
+the first vault. One that joins later asks for them with *history*.
 
 The service keeps a copy of all notes outside its database, and applies them during a restore. Without
 that, a restore would let a removed device in again until an administrator comes along.
@@ -392,6 +394,7 @@ adds `needed_bytes` and `limit_bytes`. `closed` adds `note` (section 8).
 | 410 | `closed` | Verify the note, then follow it or stop |
 | 413 | `too_large` | Split the request. A single record that is too large is reported to the app. |
 | 423 | `read_only` | Keep edits and retry later |
+| 429 | `rate_limited` | Like `busy` |
 | 500 | `internal` | Like `busy` |
 | 503 | `busy` | Back off with jitter, at most five minutes |
 | 507 | `vault_quota` | Keep edits. Compact, or ask the operator for space. |
@@ -467,6 +470,7 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 | `PUT /roster` (administrator) | *roster* | Empty. `conflict` unless the revision is the next one. |
 | `POST /successors` (administrator) | *successor* | Empty |
 | `POST /replace` (administrator) | *replace* | Empty |
+| `GET /history/{n}` | | An array with the note `n` steps back, 0 being the one that led to this vault. Empty if there is none. |
 | `POST /v1/transitions`, not signed | An array of notes | Empty |
 
 - Reading without `after` gets `full_required` and so the ID of the active snapshot.
@@ -504,16 +508,10 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
   uses the copy.
 - Index pages are reserved. A client that finds any must not use the snapshot.
 
-### Connecting and recovery
+### Recovery
 
-*Open. There is no code for any of this, and nobody should write any from this section.*
-
-| Part | Direction in the plan | Missing |
-|---|---|---|
-| QR connection | Ephemeral key fingerprint in the URL fragment | The complete channel, reviewed |
-| Digit connection | SPAKE2 from RFC 9382, five secret digits | Test vectors and a library, see the [plan review](../docs/plan-review.md) |
-| Approval | Matching value on both screens, confirmed on both | Derivation of the value, transcript |
-| Recovery sheet | 160 bits in 32 characters | Alphabet, checksum, bit order |
+*Open. There is no code for it, and nobody should write any from this section.* The plan has a recovery
+sheet of 160 bits in 32 characters. The alphabet, checksum and bit order are missing.
 
 ## 13. Compatibility
 
@@ -523,3 +521,114 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 - An unknown envelope version, codec or field operation is an error. The device keeps its data and
   asks for an update. It must not skip the change and move its cursor past it.
 - Unknown fields and collections of an app are kept and passed on unchanged.
+
+## 14. Connecting devices
+
+*Tested by the implementer. **Not reviewed by anyone else.** Do not rely on it before that. The
+fixtures are in [`connect.json`](fixtures/connect.json).*
+
+Two devices meet at a relay, make sure that they talk to each other and to nobody else, and one gives
+the other access. The device that shows the QR code is the **display**, the one that reads it is the
+**reader**. Which of them has a vault does not matter for the exchange.
+
+### What it protects against
+
+| Attacker | Outcome |
+|---|---|
+| The relay, or anyone on the way | Sees sizes and times. It can stop the exchange. It cannot take part, because it does not know the secret in the code. |
+| Someone who saw the code | Can take the reader's place at the relay. The real reader then cannot join, or gets no valid answer, and shows no value to compare. The user must not confirm on the display. |
+| Someone who made the user scan another code | Can talk to both devices. The two values differ, except with a chance of one in a million for each attempt. |
+| Someone with control over one of the two devices | Everything. |
+
+So the comparison is needed, and a device must not offer a way to skip it.
+
+### Code
+
+The display makes 32 random bytes, the **secret**, and a fresh X25519 key pair. The code is
+
+`{relay origin}/c#connect={base64url(secret || public key)}`
+
+The part after `#` is never sent. Everything here is used for one exchange and at most ten minutes.
+
+`join = HKDF-SHA256(secret, info = "ky1/connect-join", L = 16)` finds the exchange at the relay.
+
+### Channel
+
+HPKE (RFC 9180) with the algorithms of section 8, in mode PSK. The recipient is the public key in the
+code, `psk` is the secret, `psk_id` is `ky1/connect`, and `info` is the encoded array
+`["ky1", "connect", public key]`. The reader is the sender in the sense of the RFC. No message is sealed
+with HPKE itself. Both sides export:
+
+| Exporter context | Length | Use |
+|---|---|---|
+| `ky1 reader` | 32 | Key for messages from the reader |
+| `ky1 display` | 32 | Key for messages from the display |
+| `ky1 compare` | 32 | Input to the value |
+
+Message number `n` of a side, counted from 0, is ChaCha20-Poly1305 with that side's key, the nonce `n` as
+12 bytes big-endian and no associated data. The reader's message 0 is `enc || ciphertext`. A side accepts
+messages in order only, and stops for good at the first that does not open.
+
+### Messages
+
+Each is an encoded array that starts with its name.
+
+| | Reader | Display |
+|---|---|---|
+| 0 | `["hello", 1, SHA-256(nonce), device]` | `["hello", 1, nonce, device]` |
+| 1 | `["open", nonce]` | |
+
+`device` is `[app, name, delivery_pub, vault]`. `vault` is null, or `[vault ID, generation, gives]`, where
+`gives` is null for a member, and for an administrator true if it offers the administrator role and
+false if it offers the member role. Each `nonce` is 32 fresh random bytes.
+
+The reader commits to its nonce before it sees the display's, and the display checks that the opened
+nonce matches. The reader sends *open* only after a valid *hello* from the display. Without this order,
+someone in the middle could try keys until both values are the same.
+
+Then both sides compute
+
+`value = HKDF-SHA256(ikm = compare || reader's nonce || display's nonce, salt = SHA-256(R || D), info = "ky1/connect-value", L = 8)`
+
+where `R` and `D` are both *hello* messages as sent, with `enc`. As a big-endian integer modulo 1,000,000
+it gives six digits. Both devices show it, with the name of the other device, the app, and who gives
+what to whom.
+
+Then, in any order:
+
+| Message | Meaning |
+|---|---|
+| `["yes"]` | This side's user has confirmed. |
+| `["no"]` | It ends here. |
+| `["grant", origin, vault ID, generation, admin_pub, secret, is_administrator]` | Access |
+| `["done"]` | The access is stored. |
+
+The giving side sends *grant* only after its own user confirmed and the other side said *yes*. The
+receiving side refuses a *grant* before its own user confirmed, or with another role than was
+announced in *hello*. The vault can be a successor of the announced one. Before the grant, the giving side adds the device to the device list (section 8).
+If *done* does not arrive, the device is on the list and may or may not be connected. The user can see
+it there, and try again or remove it.
+
+Access goes from the one side with a vault to the one without, if the first is an administrator. All
+other combinations end with an explanation: neither has a vault, both have one, or the only one with a
+vault is a member. So do different apps.
+
+### Relay
+
+The calls are not signed. Each side makes a random `token` of 16 bytes and proves with it that it is the
+same side. A repeated call has the same effect as one.
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /v1/connect` | `join`, `token` | `session` (16 bytes), `expires_s` (integer) |
+| `POST /v1/connect/join` | `join`, `token` | The same, or `conflict` if there is a reader already |
+| `POST /v1/connect/{session}/{side}/{n}` | The message | Empty |
+| `GET /v1/connect/{session}/{side}/{n}?wait={s}` | | The *other* side's message `n`, or empty if it does not come in time |
+| `DELETE /v1/connect/{session}/{side}` | | Empty. The exchange is over for both. |
+
+`{side}` is `display` or `reader`, the caller's own. The last three calls need the header `Kybisis-Token`
+with the token in base64url. Whatever does not exist, has expired, or has another token is `not_found`,
+so nobody learns which it was. A message is at most 4 KiB, and a side sends at most eight. A different
+message under a number already used is `conflict`. Too many calls from one address get `rate_limited`.
+
+The relay keeps this in memory for ten minutes. If it restarts, the user starts over with a new code.

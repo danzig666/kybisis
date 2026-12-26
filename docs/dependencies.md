@@ -24,7 +24,8 @@ feature has no content encryption at all. The server uses that build, and CI che
 HPKE seals a new vault's secret for each remaining device. Both sides reproduce the example in RFC
 9180, appendix A.2.1. The Rust crate shares every primitive with the core and takes its randomness from
 the host. The JavaScript libraries that were looked at rely on WebCrypto, which is missing on pages
-without HTTPS and in old engines. The one mode that is needed is about 60 lines over `@noble`.
+without HTTPS and in old engines. The two modes that are needed are about 80 lines over
+`@noble`. Connecting devices uses mode PSK, checked against appendix A.2.2.
 
 ### Server and native client
 
@@ -36,6 +37,7 @@ without HTTPS and in old engines. The one mode that is needed is about 60 lines 
 | Certificates | `instant-acme`, `rcgen`, and about 200 lines here | TLS-ALPN-01 needs only port 443 |
 | Client HTTP | `ureq` 3 with `rustls-platform-verifier` | Blocking and small. Trusts what the operating system trusts. |
 | Command line, configuration | `clap`, `toml`, `serde` | |
+| QR code in the terminal | `qrcodegen` 1.8 | Small, without dependencies |
 
 `aws-lc-rs` compiles C. Windows builds use its prebuilt assembly, so they need no assembler. The Linux
 programs are static and built with `cargo-zigbuild`.

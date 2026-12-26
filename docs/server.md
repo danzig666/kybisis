@@ -56,6 +56,7 @@ location / {
     proxy_pass http://127.0.0.1:8787;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_read_timeout 90s;
 }
 ```
@@ -92,6 +93,7 @@ are errors.
 | `create` | `"key"` | `"key"`: a new vault needs a link. `"closed"`: no new vaults. |
 | `browser_origins` | `[]` | Web pages that may use the service, such as `["https://app.example"]` |
 | `max_connections` | `4096` | |
+| `relay` | `true` | Devices can meet here to connect. It passes on small encrypted messages for ten minutes and stores nothing on disk. |
 | `log_requests` | `false` | Kind, status and duration of each request. Never which vault. |
 | `[tls] mode` | | `"acme"`, `"files"` or `"off"` |
 | `[tls] agree_tos`, `contact`, `directory`, `directory_ca` | | For `acme`. The default directory is Let's Encrypt. |
@@ -142,15 +144,21 @@ that. Run `kybisis restore` with a backup from it instead of just starting it.
 
 ## Not there yet
 
-Limits per address, removing a vault, moving to another address, a container image, and connecting
-devices by QR code or digits. Until then `kybisis-client` moves access between devices with a file:
+Limits per address for anything but connecting, removing a vault, moving to another address, a
+container image, and connecting devices by digits.
+
+## Try it with two devices
+
+`connect` prints a QR code and a link. The other device takes the link. Both then show a number, and
+connect only after you say on both that it is the same. The device without a vault can also show the
+code: `kybisis-client connect --relay https://sync.example.org --app notes`.
 
 ```sh
 kybisis-client create "https://sync.example.org/c#setup=..." --app notes
 kybisis-client put list 1 title="Hello" done:=false
 kybisis-client sync
-kybisis-client grant second-device --name Laptop   # move this file over a channel you trust, then delete it
-kybisis-client --data other.db join second-device
+kybisis-client connect
+kybisis-client --data other.db connect "https://sync.example.org/c#connect=..." --app notes --name Laptop
 kybisis-client --data other.db list list
 kybisis-client devices
 kybisis-client remove Laptop

@@ -124,9 +124,8 @@ fn sixteen_mebibytes_arrive_over_a_connection_that_keeps_failing() {
         .unwrap();
     a.sync().unwrap();
 
-    let grant = a.grant("b", false).unwrap();
     let path = server.path("b.db");
-    drop(Session::join(&path, grant).unwrap());
+    drop(server.join("b.db", &mut a));
     let (mut failures, mut most) = (0, 0);
     loop {
         // Too little for the whole copy, enough for some pages.
@@ -337,7 +336,7 @@ fn requests_that_are_not_signed_right_are_refused() {
     let server = Server::with(port, origin, &format!("browser_origins = [\"{site}\"]"));
     let mut a = server.create("a.db");
     a.sync().unwrap();
-    let grant = a.grant("other", true).unwrap().encode().unwrap();
+    let grant = a.admit("other", [9; 32], true).unwrap();
     let uri = format!("{}/v1/vaults/{}", server.origin, to_text(&a.vault().0));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

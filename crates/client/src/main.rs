@@ -5,9 +5,11 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use kybisis_client::{Error, Grant, Outcome, Session};
+use kybisis_client::{Display, Error, NewDevice, Outcome, Session};
 use kybisis_core::cbor::Value;
+use kybisis_core::connect::Plan;
 use kybisis_core::wire::to_text;
+use qrcodegen::{QrCode, QrCodeEcc};
 
 /// A Kybisis device on the command line
 #[derive(Debug, Parser)]
@@ -32,19 +34,24 @@ enum Command {
         #[arg(long, default_value_t = default_name())]
         name: String,
     },
-    /// Write a file that connects another device. Whoever reads it can read the vault.
-    Grant {
-        file: PathBuf,
-        /// What to call the other device
-        #[arg(long, default_value = "Device")]
+    /// Connect this device and another one: shows a code, or reads the other device's
+    ///
+    /// Either of them can be the one that has a vault already.
+    Connect {
+        /// The link from the other device's code. Without it, this device shows one.
+        link: Option<String>,
+        /// Where the two meet. Needed to show a code on a device without a vault.
+        #[arg(long, conflicts_with = "link")]
+        relay: Option<String>,
+        /// Name of the application the data belongs to, on a device without a vault
+        #[arg(long)]
+        app: Option<String>,
+        /// What the other devices call this one, on a device without a vault
+        #[arg(long, default_value_t = default_name())]
         name: String,
         /// Let the other device manage the vault as well
         #[arg(long)]
         admin: bool,
-    },
-    /// Connect to a vault with a file from `grant`
-    Join {
-        file: PathBuf,
     },
     /// List the vault's devices
     Devices,
@@ -105,20 +112,13 @@ fn run(cli: Cli) -> Result<(), Error> {
             let session = Session::create(data, &link, &app, &name)?;
             println!("Created vault {}", to_text(&session.vault().0));
         }
-        Command::Grant { file, name, admin } => {
-            let grant = Session::open(data)?.grant(&name, admin)?;
-            write_secret(&file, &grant.encode()?)?;
-            println!(
-                "Move {} to the other device and delete it afterwards.",
-                file.display()
-            );
-        }
-        Command::Join { file } => {
-            let text = std::fs::read_to_string(&file)
-                .map_err(|e| Error::Local(format!("{}: {e}", file.display())))?;
-            let mut session = Session::join(data, Grant::decode(&text)?)?;
-            report(session.sync()?, &session);
-        }
+        Command::Connect {
+            link,
+            relay,
+            app,
+            name,
+            admin,
+        } => connect(data, link, relay, app, &name, admin)?,
         Command::Devices => {
             let mut session = Session::open(data)?;
             let own = session.device();
@@ -211,6 +211,133 @@ fn run(cli: Cli) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+fn connect(
+    data: &Path,
+    link: Option<String>,
+    relay: Option<String>,
+    app: Option<String>,
+    name: &str,
+    admin: bool,
+) -> Result<(), Error> {
+    let invalid = |text: &str| Error::Invalid(text.to_owned());
+    let mut session = if data.exists() {
+        let mut session = Session::open(data)?;
+        // Another device may have replaced the vault meanwhile.
+        session.sync()?;
+        Some(session)
+    } else {
+        None
+    };
+    let device = match &session {
+        Some(_) => None,
+        None => {
+            let app = app.ok_or_else(|| invalid("name the application with --app"))?;
+            Some(NewDevice::new(&app, name))
+        }
+    };
+    let own = match (&session, &device) {
+        (Some(session), _) => session.introduce(admin),
+        (None, Some(device)) => device.introduce(),
+        (None, None) => unreachable!("one of them was made above"),
+    };
+    let met = match link {
+        Some(link) => kybisis_client::read(&link, own)?,
+        None => {
+            let relay = relay
+                .or_else(|| session.as_ref().map(|s| s.origin().to_owned()))
+                .ok_or_else(|| invalid("name a service where the devices can meet with --relay"))?;
+            let display = Display::new(&relay, own)?;
+            println!(
+                "{}\nOn the other device: scan this, or run",
+                qr(&display.link())
+            );
+            println!("  kybisis-client connect \"{}\"", display.link());
+            println!("Waiting for it, for ten minutes at most.");
+            display.wait()?
+        }
+    };
+    let other = &met.other().name;
+    let role = |is_admin| {
+        if is_admin {
+            "manage"
+        } else {
+            "read and change"
+        }
+    };
+    let question = match met.plan() {
+        Plan::Give(is_admin) => format!("Let {other:?} {} this vault?", role(is_admin)),
+        Plan::Take(is_admin) => {
+            format!(
+                "Connect to the vault of {other:?}, to {} it?",
+                role(is_admin)
+            )
+        }
+        refused => {
+            let _ = met.decline();
+            return Err(invalid(match refused {
+                Plan::DifferentApps => "the other device uses another application",
+                Plan::NoVault => "neither device has a vault; create one first",
+                Plan::SameVault => "both devices use this vault already",
+                Plan::TwoVaults => "each device has a vault; combining them is not possible yet",
+                _ => "the device with the vault may not add devices; use one that manages it",
+            }));
+        }
+    };
+    println!(
+        "The other device must show the same number: {}",
+        met.value()
+    );
+    print!("{question} Only if the numbers are the same. [y/N] ");
+    std::io::stdout().flush().ok();
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).ok();
+    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+        met.decline()?;
+        return Err(invalid("not connected"));
+    }
+    println!("Waiting for the other device to agree.");
+    match (&mut session, device) {
+        (Some(session), _) => {
+            if met.give(session)? {
+                println!("Connected.");
+            } else {
+                println!(
+                    "The other device did not answer. `devices` lists it, and you can `remove` it."
+                );
+            }
+        }
+        (None, Some(device)) => {
+            let mut session = met.take(data, device)?;
+            report(session.sync()?, &session);
+        }
+        (None, None) => unreachable!("one of them was made above"),
+    }
+    Ok(())
+}
+
+/// Two rows of the code in each line, dark on light whatever the colours of the terminal are.
+fn qr(text: &str) -> String {
+    let Ok(code) = QrCode::encode_text(text, QrCodeEcc::Low) else {
+        return String::new();
+    };
+    let border = 4;
+    let end = code.size() + border;
+    let mut out = String::new();
+    for y in (-border..end).step_by(2) {
+        out += "\x1b[30;107m";
+        for x in -border..end {
+            out.push(match (code.get_module(x, y), code.get_module(x, y + 1)) {
+                (true, true) => '█',
+                (true, false) => '▀',
+                (false, true) => '▄',
+                (false, false) => ' ',
+            });
+        }
+        out += "\x1b[0m\n";
+    }
+    out
 }
 
 fn default_name() -> String {
@@ -316,15 +443,4 @@ fn show(value: &Value) -> String {
                 .join(", ")
         ),
     }
-}
-
-fn write_secret(path: &Path, text: &str) -> Result<(), Error> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(path)
-        .and_then(|mut file| writeln!(file, "{text}"))
-        .map_err(|e| Error::Local(format!("{}: {e}", path.display())))
 }

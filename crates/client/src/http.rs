@@ -4,6 +4,7 @@ use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kybisis_core::cbor;
+use kybisis_core::connect::Broken;
 use kybisis_core::delivery::Rejected;
 use kybisis_core::envelope::EnvelopeError;
 use kybisis_core::hlc::TimeSource;
@@ -92,6 +93,12 @@ impl From<RosterError> for Error {
             RosterError::Rejected => Error::Damaged("the device list"),
             other => Error::Invalid(other.to_string()),
         }
+    }
+}
+
+impl From<Broken> for Error {
+    fn from(error: Broken) -> Error {
+        Error::Invalid(error.to_string())
     }
 }
 
@@ -203,6 +210,23 @@ impl Http {
             .uri(format!("{}/v1/transitions", self.origin))
             .header("content-type", "application/cbor");
         self.send(request, Some(notes)).map(|_| ())
+    }
+
+    /// Sends one request to the relay, for one side of an exchange or, without a token, to get there.
+    pub fn relay(
+        &mut self,
+        method: &Method,
+        rest: &str,
+        token: Option<&[u8; 16]>,
+        body: Option<&[u8]>,
+    ) -> Result<Vec<u8>, Error> {
+        let mut request = Request::builder()
+            .method(method.clone())
+            .uri(format!("{}/v1/connect{rest}", self.origin));
+        if let Some(token) = token {
+            request = request.header(header::TOKEN, to_text(token));
+        }
+        self.send(request, body)
     }
 
     /// Sends one signed request below `/v1/vaults/{vault}`.

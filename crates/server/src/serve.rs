@@ -79,6 +79,7 @@ impl Service {
             writer,
             waiters,
             stopped,
+            matches!(config.tls, Tls::Off { behind_proxy: true }),
         );
         let certificates = Arc::new(Certificates::default());
         match &config.tls {
@@ -148,9 +149,9 @@ impl Service {
                 slot = slots.clone().acquire_owned() => slot.map_err(say)?,
                 () = until_stopped(&mut stopped) => break,
             };
-            let stream = tokio::select! {
+            let (stream, peer) = tokio::select! {
                 accepted = listener.accept() => match accepted {
-                    Ok((stream, _)) => stream,
+                    Ok(accepted) => accepted,
                     Err(_) => {
                         // Out of file descriptors, most likely. Some will be closed soon.
                         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -164,7 +165,7 @@ impl Service {
             tokio::spawn(async move {
                 let _slot = slot;
                 let Some(tls) = tls else {
-                    return serve_connection(app, stream).await;
+                    return serve_connection(app, stream, peer.ip()).await;
                 };
                 let handshake = tokio::time::timeout(HANDSHAKE_TIME, tls.accept(stream));
                 let Ok(Ok(mut stream)) = handshake.await else {
@@ -175,7 +176,7 @@ impl Service {
                     let _ = stream.shutdown().await;
                     return;
                 }
-                serve_connection(app, stream).await;
+                serve_connection(app, stream, peer.ip()).await;
             });
         }
         drop(listener);
@@ -207,6 +208,7 @@ impl Service {
                 .run(|cell| store::sweep(cell.db, now_ms()))
                 .await;
             self.app.replays.sweep(now_ms());
+            self.app.relay.sweep(std::time::Instant::now());
             let pause = match more {
                 Ok(true) => Duration::from_millis(20),
                 _ => Duration::from_secs(10),
@@ -482,6 +484,7 @@ async fn until_stopped(stop: &mut watch::Receiver<bool>) {
 async fn serve_connection(
     app: Arc<App>,
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    peer: std::net::IpAddr,
 ) {
     let mut stopped = app.stop.clone();
     let mut builder = auto::Builder::new(TokioExecutor::new());
@@ -497,7 +500,7 @@ async fn serve_connection(
         .keep_alive_timeout(Duration::from_secs(20))
         .max_concurrent_streams(32)
         .max_header_list_size(16 * 1024);
-    let service = service_fn(move |request| app.clone().handle(request));
+    let service = service_fn(move |request| app.clone().handle(request, peer));
     let connection = builder.serve_connection(TokioIo::new(stream), service);
     tokio::pin!(connection);
     tokio::select! {

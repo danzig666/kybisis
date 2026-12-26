@@ -61,7 +61,7 @@ restore of the server can undo it. The user interface must not say "removed" bef
 | HTTP, signed requests | Done, with [fixtures](../spec/fixtures/http.json) |
 | Paging, pins | Done. 16 MiB arrive over a connection that breaks after every 3 MiB, with a new process each time. |
 | Adjustable allowances | Done: default and per vault, in effect at once |
-| Command line | Done for the server and for [a device](../crates/client). Devices are connected with a file until 0.3. |
+| Command line | Done for the server and for [a device](../crates/client). |
 | Backup and restore | Done. Not in the plan's row, but the installer is of little use without it. |
 | Standalone installation in under five minutes | Done with a test authority: 6 seconds on x86-64 and 5 on ARM from running the installer to a synced edit, on Ubuntu 24.04 in CI. CI fails above five minutes. **Open:** the same with a public DNS name and Let's Encrypt. |
 | A vault grows beyond 1 MiB while connected | Done: `a_vault_grows_past_its_allowance_while_devices_are_connected` in [`end_to_end.rs`](../crates/server/tests/end_to_end.rs) |
@@ -71,7 +71,7 @@ repeat and alter requests, and restore a backup.
 
 **Not tested:** power loss (only the death of the process), a full disk (only a simulated lack of
 space), many vaults or devices at once, certificate renewal, Cloudflare Tunnel, and any Linux other
-than Ubuntu 24.04. **Not built:** limits per address or per vault, compression, removing a vault, a
+than Ubuntu 24.04. **Not built:** limits per address (except for connecting) or per vault, compression, removing a vault, a
 container image and the Home Assistant app.
 
 ## 0.3
@@ -81,10 +81,10 @@ container image and the Home Assistant app.
 | Removal | Done: the administrator's program, the service and the notes between them. The [formats](../spec/PROTOCOL.md#8-generation-changes) have fixtures, checked in Rust and TypeScript. |
 | Repair of a vault the service has lost | Done |
 | Device panel | The list and the operations are there, as `kybisis-client devices` and `remove`. **Open:** a panel. It comes with the first app. |
-| Connecting by QR code | **Open** |
+| Connecting by QR code | Done in the service and the command line, in either direction: [`connect.rs`](../crates/server/tests/connect.rs). The [exchange](../spec/PROTOCOL.md#14-connecting-devices) has fixtures, checked in Rust and TypeScript. **Open:** a review by someone else, and a camera or screen in an app. |
 | Connecting by digits | **Open.** Needs a decision about [SPAKE2](plan-review.md#1-there-are-no-official-test-vectors-for-spake2-on-edwards25519) first. |
 | Recovery sheet, portable export | **Open** |
-| Two computers and an offline third device pass the lifecycle, `create = "closed"` and restore tests | Done as far as removal goes, with separate programs' state on one computer: [`devices.rs`](../crates/server/tests/devices.rs). **Open:** on separate computers, and with devices that connect without a file. |
+| Two computers and an offline third device pass the lifecycle, `create = "closed"` and restore tests | Done as far as removal goes, with separate programs' state on one computer: [`devices.rs`](../crates/server/tests/devices.rs). **Open:** on separate computers. |
 
 Random schedules with removals and restores run against the model and SQLite and must give the same
 answers, also for the notes and repairs.

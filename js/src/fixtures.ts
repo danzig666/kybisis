@@ -6,10 +6,11 @@ import { sha256 } from "@noble/hashes/sha2.js";
 
 import { fromHex, toHex, type Bytes } from "./bytes.ts";
 import { decode, encode, type Value } from "./cbor.ts";
+import * as connect from "./connect.ts";
 import * as control from "./control.ts";
 import * as env from "./envelope.ts";
-import { openFrom, publicKey, sealTo } from "./hpke.ts";
-import { signRequest } from "./http.ts";
+import { acceptPsk, openFrom, publicKey, sealTo, startPsk } from "./hpke.ts";
+import { signRequest, toText } from "./http.ts";
 import { fromValue, merge, toValue, type RecordState } from "./record.ts";
 
 export interface Fixtures {
@@ -18,6 +19,7 @@ export interface Fixtures {
   crypto: any;
   http: any;
   control: any;
+  connect: any;
 }
 
 type Typed = [string, any?];
@@ -158,6 +160,7 @@ export function runFixtures(fixtures: Fixtures): { passed: number; failed: strin
   }
   attempt("HPKE", () => hpkeExample(equal));
   attempt("replacement", () => replacement(fixtures.control, equal));
+  attempt("connecting", () => exchange(fixtures.connect, equal));
   return { passed, failed };
 }
 
@@ -195,6 +198,93 @@ function hpkeExample(equal: Equal) {
     key[0] = weak;
     equal(`HPKE key ${weak}`, throws(() => sealTo(key, info, plaintext, random)), true);
   }
+}
+
+/** RFC 9180, appendix A.2.2. */
+function pskExample(equal: Equal) {
+  const psk = {
+    key: fromHex("0247fd33b913760fa1fa51e1892d9f307fbe65eb171e8132c2af18555a738b82"),
+    id: fromHex("456e6e796e20447572696e206172616e204d6f726961"),
+  };
+  const recipient = "13640af826b722fc04feaa4de2f28fbd5ecc03623b317834e7ff4120dbe73062";
+  const secret = fromHex("77d114e0212be51cb1d76fa99dd41cfd4d0166b08caa09074430a6c59ef17879");
+  const info = fromHex("4f6465206f6e2061204772656369616e2055726e");
+  const random = fromHex("35706a0b09fb26fb45c39c2f5079c709c7cf98e43afa973f14d88ece7e29c2e3");
+  const enc = "2261299c3f40a9afc133b969a97f05e95be2c514e54f3de26cbe5644ac735b04";
+  const exported = "ad40e3ae14f21c99bfdebc20ae14ab86f4ca2dc9a4799d200f43a25f99fa78ae";
+  const use = fromHex("54657374436f6e74657874");
+  const sender = startPsk(fromHex(recipient), info, psk, random);
+  equal("HPKE PSK recipient", toHex(publicKey(secret)), recipient);
+  equal("HPKE PSK enc", toHex(sender.enc), enc);
+  equal("HPKE PSK sender", toHex(sender.export(use, 32)), exported);
+  equal("HPKE PSK recipient's side", toHex(acceptPsk(secret, sender.enc, info, psk)(use, 32)), exported);
+}
+
+/** A TV lets a laptop in. Both sides are played, and every message has to come out the same. */
+function exchange(f: any, equal: Equal) {
+  pskExample(equal);
+  const device = (d: any, vault: connect.Held | null): connect.Introduction => ({
+    app: d.app,
+    name: d.name,
+    deliveryPub: fromHex(d.delivery_pub),
+    vault,
+  });
+  const vault = fromHex(f.vault);
+  const tv = device(f.display, { vault, generation: f.generation, gives: f.gives });
+  const laptop = device(f.reader, null);
+  const shown = connect.display(
+    fromHex(f.secret),
+    fromHex(f.display_secret_key),
+    fromHex(f.display_nonce),
+    tv,
+  );
+  equal("code", toText(shown.code), f.code);
+  equal("join", toHex(connect.joinId(shown.code)), f.join);
+  const [nonce, random] = [fromHex(f.reader_nonce), fromHex(f.reader_random)];
+  const reader = connect.reader(shown.code, nonce, random, laptop);
+  equal("hello", toHex(reader.hello), f.from_reader[0]);
+  const answered = shown.answer(reader.hello);
+  equal("reply", toHex(answered.reply), f.from_display[0]);
+  const { meeting: right, open } = reader.meet(answered.reply);
+  equal("open", toHex(open), f.from_reader[1]);
+  const left = answered.meet(open);
+  equal("display's value", left.value, f.value);
+  equal("reader's value", right.value, f.value);
+  equal("names", `${right.other.name}, ${left.other.name}`, `${tv.name}, ${laptop.name}`);
+  equal("plans", JSON.stringify([left.plan(), right.plan()]), '[{"give":false},{"take":false}]');
+
+  const granted: connect.Granted = {
+    origin: f.granted.origin,
+    vault,
+    generation: f.generation,
+    adminPub: fromHex(f.granted.admin_pub),
+    access: { secret: fromHex(f.granted.secret), isAdmin: f.gives },
+  };
+  const displayYes = left.confirm();
+  equal("display's yes", toHex(displayYes), f.from_display[1]);
+  equal("grant before both agreed", throws(() => left.grant(granted)), true);
+  const readerYes = right.confirm();
+  equal("reader's yes", toHex(readerYes), f.from_reader[2]);
+  left.receive(readerYes);
+  right.receive(displayYes);
+  const grant = left.grant(granted);
+  equal("grant", toHex(grant), f.from_display[2]);
+  const received = right.receive(grant);
+  const secret = received.kind === "grant" ? toHex(received.granted.access.secret) : "";
+  equal("granted", secret, f.granted.secret);
+  equal("done", toHex(right.done()), f.from_reader[3]);
+  equal("repeated message", throws(() => right.receive(grant)), true);
+
+  // The relay knows the public part of the code at most.
+  const guess = shown.code.slice();
+  guess.fill(0, 0, 32);
+  const forged = connect.reader(guess, nonce, random, laptop).hello;
+  equal("reader without the secret", throws(() => shown.answer(forged)), true);
+  const map = (entries: Record<string, Value>) => toHex(encode(new Map(Object.entries(entries))));
+  const token = new Uint8Array(16).fill(0x1a);
+  equal("join request", map({ join: connect.joinId(shown.code), token }), f.join_request);
+  const session = new Uint8Array(16).fill(0x1b);
+  equal("join answer", map({ session, expires_s: 600 }), f.join_answer);
 }
 
 /** One replacement of a vault: the administrator's side is repeated, the device's side is read. */

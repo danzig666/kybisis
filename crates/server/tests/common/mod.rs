@@ -12,9 +12,12 @@ use std::time::{Duration, Instant};
 
 use kybisis_client::Session;
 use kybisis_core::cbor::Value;
+use kybisis_core::connect::Granted;
+use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::keys::{AdminSecret, MemberSecret};
 use kybisis_core::sign::SigningKey;
-use kybisis_core::wire::{bytes_from_text, to_text};
+use kybisis_core::wire::to_text;
+use kybisis_server::http::random;
 use tempfile::TempDir;
 
 pub const PROGRAM: &str = env!("CARGO_BIN_EXE_kybisis");
@@ -105,9 +108,15 @@ impl Server {
         Session::create(&self.path(name), link, "test", name).unwrap()
     }
 
+    /// Adds a device without the relay.
     pub fn join(&self, name: &str, other: &mut Session) -> Session {
-        let grant = other.grant(name, false).unwrap();
-        Session::join(&self.path(name), grant).unwrap()
+        self.add(name, other, false)
+    }
+
+    pub fn add(&self, name: &str, other: &mut Session, is_admin: bool) -> Session {
+        let key = DeliveryKey::new(random());
+        let granted = other.admit(name, key.public(), is_admin).unwrap();
+        Session::join(&self.path(name), "test", key, &granted).unwrap()
     }
 
     pub fn quota(&self, session: &Session, mib: &str) {
@@ -155,7 +164,7 @@ pub fn fill(session: &mut Session, from: usize, bytes: usize) -> usize {
 /// Passes connections on until its budget of response bytes is used up.
 pub struct Proxy {
     pub origin: String,
-    budget: Arc<AtomicI64>,
+    pub budget: Arc<AtomicI64>,
     stop: Arc<AtomicBool>,
 }
 
@@ -215,13 +224,10 @@ impl Drop for Proxy {
     }
 }
 
-/// The key members sign with, out of an encoded grant.
-pub fn member_key(grant: &str) -> SigningKey {
-    let text = grant.trim().rsplit(':').next().unwrap();
-    let value = kybisis_core::cbor::decode(&bytes_from_text(text).unwrap()).unwrap();
-    let fields = value.as_array().unwrap();
-    let secret = fields[6].as_fixed().unwrap();
-    if fields[7] == Value::Bool(true) {
+/// The key members sign with.
+pub fn member_key(granted: &Granted) -> SigningKey {
+    let secret = granted.access.secret;
+    if granted.access.is_admin {
         AdminSecret::new(secret).member_secret().signing_key()
     } else {
         MemberSecret::new(secret).signing_key()

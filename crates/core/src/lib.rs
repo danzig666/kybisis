@@ -5,6 +5,8 @@
 //! deterministic simulator in `sim/`.
 
 pub mod cbor;
+#[cfg(feature = "content")]
+pub mod connect;
 #[cfg(feature = "sign")]
 pub mod control;
 #[cfg(feature = "content")]

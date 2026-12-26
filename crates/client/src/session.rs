@@ -5,7 +5,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use kybisis_core::cbor::Value;
+use kybisis_core::connect::Granted;
 use kybisis_core::control::StoredRoster;
+use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::envelope::Kind;
 use kybisis_core::ids::{OpId, ReplicaId, SnapshotId, VaultId};
 use kybisis_core::pages::{PageKind, page_digest, pages_root};
@@ -24,7 +26,7 @@ use ureq::http::Method;
 
 use crate::http::{Error, Http, random};
 use crate::local::{Local, Touched};
-use crate::place::{Grant, Identity, Place};
+use crate::place::{Identity, Place};
 
 /// Pins last ten minutes.
 const RENEW_PIN: Duration = Duration::from_secs(5 * 60);
@@ -59,6 +61,8 @@ pub struct Session {
     pub(crate) roster: Roster,
     /// The revision the service named last, for the present vault.
     pub(crate) roster_rev: u64,
+    /// Whether this program asked for older transitions already.
+    pub(crate) chain_asked: bool,
     /// What the present copy's manifest promises about its pages.
     pub(crate) pages_root: Option<[u8; 32]>,
     pinned: Option<Instant>,
@@ -116,9 +120,28 @@ impl Session {
     }
 
     /// Connects this device to an existing vault.
-    pub fn join(path: &Path, grant: Grant) -> Result<Session, Error> {
-        let http = Http::new(&grant.identity.origin)?;
-        Session::start(path, grant.identity, grant.place, http)
+    ///
+    /// `delivery` is the key whose public half was given to the administrator.
+    pub fn join(
+        path: &Path,
+        app: &str,
+        delivery: DeliveryKey,
+        granted: &Granted,
+    ) -> Result<Session, Error> {
+        let http = Http::new(&granted.origin)?;
+        let identity = Identity {
+            origin: granted.origin.clone(),
+            app: app.to_owned(),
+            delivery,
+            chain: Vec::new(),
+        };
+        let place = Place::new(
+            granted.vault,
+            granted.generation,
+            granted.admin_pub,
+            &granted.access,
+        )?;
+        Session::start(path, identity, place, http)
     }
 
     fn start(path: &Path, identity: Identity, place: Place, http: Http) -> Result<Session, Error> {
@@ -167,6 +190,7 @@ impl Session {
             place,
             roster: Roster::default(),
             roster_rev: 0,
+            chain_asked: false,
             pages_root: None,
             pinned: None,
             tail: (0, 0, 0),
@@ -199,6 +223,11 @@ impl Session {
         );
         self.save(&Touched::All)?;
         self.local.remove("create")
+    }
+
+    /// The service that has the vault.
+    pub fn origin(&self) -> &str {
+        &self.identity.origin
     }
 
     pub fn vault(&self) -> VaultId {
@@ -292,6 +321,9 @@ impl Session {
                 }
                 Err(other) => return Err(other),
             }
+        }
+        if outcome == Outcome::Current {
+            self.complete_chain()?;
         }
         Ok(outcome)
     }

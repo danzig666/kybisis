@@ -13,9 +13,7 @@ use kybisis_core::replica::Change;
 use kybisis_core::roster::Roster;
 use kybisis_core::sign::Role;
 use kybisis_core::sync::Cursor;
-use kybisis_core::wire::{
-    Commit, Create, Manifest, Upload, bytes_from_text, encode_changes, to_text,
-};
+use kybisis_core::wire::{Commit, Create, Manifest, Upload, encode_changes, to_text};
 use ureq::http::Method;
 
 use crate::http::{Error, Http, Keys, random};
@@ -237,8 +235,8 @@ pub struct Identity {
     pub app: String,
     /// Opens what is meant for this device alone.
     pub delivery: DeliveryKey,
-    /// The transitions that led here. After a restore, an administrator hands them to a service
-    /// that has forgotten them.
+    /// For an administrator, the transitions that led here, the oldest first. After a restore, it
+    /// hands them to a service that has forgotten them.
     pub chain: Vec<Note>,
 }
 
@@ -309,33 +307,5 @@ impl Identity {
                 .collect::<Result<_, _>>()?,
         };
         Ok((identity, place))
-    }
-}
-
-/// Everything another device needs to connect.
-///
-/// This is a stand-in until devices connect by QR code or digits. Whoever has it has the vault, so
-/// it must travel over a channel the user trusts. That includes the device's own private key, which
-/// it will make itself once the two can talk to each other.
-#[derive(Debug)]
-pub struct Grant {
-    pub(crate) identity: Identity,
-    pub(crate) place: Place,
-}
-
-const GRANT: &str = "kybisis-grant-2:";
-
-impl Grant {
-    pub fn encode(&self) -> Result<String, Error> {
-        let bytes = self.identity.encode(&self.place)?;
-        Ok(format!("{GRANT}{}", to_text(&bytes)))
-    }
-
-    pub fn decode(text: &str) -> Result<Grant, Error> {
-        let bad = || Error::Invalid("this is not a grant".to_owned());
-        let text = text.trim().strip_prefix(GRANT).ok_or_else(bad)?;
-        let bytes = bytes_from_text(text).ok_or_else(bad)?;
-        let (identity, place) = Identity::decode(&bytes).map_err(|_| bad())?;
-        Ok(Grant { identity, place })
     }
 }
