@@ -63,5 +63,42 @@
         "content": "$1"
       }
     }
+  },
+  "bookmarks": {
+    "message": "Bookmarks"
+  },
+  "shareBookmarks": {
+    "message": "Share this browser’s bookmarks with my other devices"
+  },
+  "aboutBookmarks": {
+    "message": "The bookmarks of all browsers that do this are put together. Do not use it together with the browser’s own bookmark sync: bookmarks could appear twice."
+  },
+  "goneHere": {
+    "message": "$COUNT$ bookmarks are gone from this browser. Did you delete them?",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "goneElsewhere": {
+    "message": "$COUNT$ bookmarks were deleted on another device. Bookmarks are not shared until you decide.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "removeEverywhere": {
+    "message": "Yes, delete them on all devices"
+  },
+  "bringBack": {
+    "message": "No, bring them back"
+  },
+  "removeHere": {
+    "message": "Delete them here too"
+  },
+  "keepHere": {
+    "message": "Keep them, on all devices"
   }
 }

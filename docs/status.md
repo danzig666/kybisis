@@ -71,8 +71,7 @@ repeat and alter requests, and restore a backup.
 
 **Not tested:** power loss (only the death of the process), a full disk (only a simulated lack of
 space), many vaults or devices at once, certificate renewal, Cloudflare Tunnel, and any Linux other
-than Ubuntu 24.04. **Not built:** limits per address (except for connecting and for new vaults without a link) or per vault, compression, removing a vault, a
-container image and the Home Assistant app.
+than Ubuntu 24.04. **Not built:** limits per address (except for connecting and for new vaults without a link) or per vault, compression and removing a vault.
 
 ## 0.3
 
@@ -106,7 +105,7 @@ answers, also for the notes and repairs.
 | Asked for | State |
 |---|---|
 | Native SDK | Done: [what an app calls](native.md), in Rust and in C. [Tests](../crates/server/tests/app.rs) with the real server cover editing before connecting and during open requests, connecting with every step, restarts, removal, a restored service and closing at any moment. A [program in C](../crates/ffi/tests/app.c) connects two apps with digits on Linux, Windows and macOS, on Linux with checks for wrong uses of memory. **Open:** Undo, recent changes, export and import, and a finished interface. |
-| Restoring an earlier time, all of it or chosen records. Not in the plan's table: the user asked for it. | Done in [Rust, C](native.md#earlier-times) and the command line, and in [TypeScript](apps.md#earlier-times) with its panel. Each device has its own restore points. Random edits, changes from elsewhere, replaced vaults and wrong clocks run against a model that knows what was there. With the real server, a restore takes back what another device did. In a real browser, chosen records come back on another one too. **Open:** the television app. |
+| Restoring an earlier time, all of it or chosen records. Not in the plan's table: the user asked for it. | Done in [Rust, C](native.md#earlier-times) and the command line, and in [TypeScript](apps.md#earlier-times) with its panel. Each device has its own restore points. Random edits, changes from elsewhere, replaced vaults and wrong clocks run against a model that knows what was there. With the real server, a restore takes back what another device did. In a real browser, chosen records come back on another one too. In rdtnative's simulator, a favourite and a setting that another device had changed come back on both. **Open:** a real television. |
 | Native code on televisions | Partly: the library builds for 32-bit ARM with an old glibc. **Open:** running it on one. |
 | A television pairs with a phone or the command line without typing, and with another television by digits | Done in a real television app, rdtnative, running in its simulator: two simulated televisions and the command line on one computer, over plain HTTP. The two connected by digits, and the command line joined by typing the number a television showed. Changes made offline, declining, removal by another device, a restored server and moving to another server worked too. **Open:** real televisions, a server with HTTPS, a phone, and in that app a QR code, a recovery sheet and managing devices. **Not tried in it:** suspending, reinstalling, a full disk and an interrupted first copy. A device that disconnects itself stays in the others' list until an administrator removes it. |
 | Favourites, `admin_pub` and membership survive reboots | Done for restarts of the app, also when it is killed. **Open:** a real reboot. |
@@ -115,16 +114,17 @@ answers, also for the notes and repairs.
 
 | Asked for | State |
 |---|---|
-| Chrome and Firefox extensions | A first [extension](../extension) that saves pages to a list, with the panel for connecting devices. [Tests](../extension/test) load the packages into real browsers. They run with permission for the test server, so **not tested:** the browser's question for that permission. **Open:** bookmarks, icons, encryption of the local copy with a key that scripts cannot read, and publishing in the browsers' stores. |
-| Both browsers and the command line share one list across forced background termination | Chrome and Firefox each share a list with the command line, while the tests end the background at many moments, also in the middle of its work. Alarms send and fetch without an open page. **Open:** both browsers in one list, and a browser that ends completely. |
+| Chrome and Firefox extensions | An [extension](../extension) that saves pages to a list and shares bookmarks, with the panel for connecting devices. [Tests](../extension/test) load the packages into real browsers. They run with permission for the test server, so **not tested:** the browser's questions for permissions, and bookmarks along with a browser's own sync. **Open:** icons, encryption of the local copy with a key that scripts cannot read, and publishing in the browsers' stores. |
+| Both browsers and the command line share one list across forced background termination | Chrome and Firefox each share a list with the command line, while the tests end the background at many moments, also in the middle of its work. Alarms send and fetch without an open page. The bookmarks of Chrome and Firefox are in one vault, also with both backgrounds ended. Thousands of random histories of three simulated browsers end the same everywhere, without a loss. **Open:** a browser that ends completely. |
 
 ## 0.7
 
 | Asked for | State |
 |---|---|
+| Container image | [Done](server.md#in-a-container), without rights and with a read-only system. CI uses it on x86-64 and ARM. **Open:** publishing it. |
+| Home Assistant app | [Done](server.md#in-home-assistant), as far as it can be tested without Home Assistant. CI runs it in Docker with the network, settings and data directory that Home Assistant would give it, makes a backup the same way, goes back to it, and the vault waits for its administrator. **Open:** Home Assistant itself, a proxy or tunnel in it, and an app store entry. A restore there also deletes the app's own daily copies and what it knows about removed devices, so a device removed after the backup can read the backup's content until an administrator confirms. |
 | Android, Compose UI | A [library](native.md#kotlin-on-android) for Kotlin, a finished screen and a sample app. Tests run it on a computer, with a simulated Android and the real server: they connect two devices by link and by digits, share, recover and restore, and use the screen with touch and with arrow keys. **Not tested:** a phone, a television and an emulator, so also the camera, background work and the packaged library on ARM. **Open:** keys in the Android Keystore, undo, recent changes, export and import. |
 | A phone scans a television | The code of the QR code and the reader are tested with drawn pictures: turned, noisy and unevenly lit. **Open:** a real camera and screen. |
-| Home Assistant | Not begun |
 
 ## Measurements
 

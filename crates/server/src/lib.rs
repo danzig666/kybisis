@@ -8,6 +8,7 @@ pub mod backup;
 pub mod config;
 pub mod control;
 pub mod files;
+pub mod home_assistant;
 pub mod http;
 pub mod install;
 pub mod limiter;

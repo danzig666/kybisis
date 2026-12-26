@@ -117,6 +117,8 @@ jobs:
           cp LICENSE LICENSE-AGPL docs/server.md dist/
           file dist/kybisis | grep -E 'static(ally|-pie) linked'
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS && ls -l)
+      - name: In a container, alone and as an app of Home Assistant
+        run: tools/container-test.sh dist
       - name: Build the test certificate authority
         run: |
           git init --quiet "$RUNNER_TEMP/pebble" && cd "$RUNNER_TEMP/pebble"

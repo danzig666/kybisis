@@ -20,6 +20,7 @@ Android and iOS apps, desktop programs, command line tools and TV apps. See
 | [`crates/client`](crates/client) | A device for Windows, macOS and Linux, as a library and a command line |
 | [`crates/ffi`](crates/ffi) | The same for apps in C and languages that can call C. [How to use it](docs/native.md) |
 | [`crates/bindings`](crates/bindings), [`android`](android) | The same for Android, with a finished screen and a sample app |
+| [`integrations`](integrations) | The server as a container and as an app of Home Assistant |
 | [`sim`](sim) | Deterministic simulator that runs the core through faults and shrinks what fails |
 | [`js`](js) | Independent TypeScript implementation for web pages, userscripts and TV apps, with an interface. [How to use it](docs/apps.md) |
 | [`spec`](spec) | [Draft protocol](spec/PROTOCOL.md) and the fixtures both implementations must match |
