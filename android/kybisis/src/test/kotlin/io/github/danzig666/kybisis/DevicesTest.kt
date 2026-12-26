@@ -88,7 +88,7 @@ class DevicesTest {
     fun `edits are kept, all of them or none`() {
         val phone = open("phone")
         val nested = mapOf(
-            "all" to Value.Map(
+            "all" to Value.Fields(
                 mapOf("a" to Value.Array(listOf(Value.Null, Value.Int(-7), Value.Float(1.5), Value.Text("é😀")))),
             ),
         )
