@@ -126,7 +126,9 @@ jobs:
       - name: Install, use, restore and put behind a proxy
         run: |
           command -v nginx > /dev/null || { sudo apt-get update -q && sudo apt-get install -yq nginx-light; }
-          sudo CI=true tools/install-test.sh dist "$RUNNER_TEMP/pebble"
+          # One of the two machines tests an installation on a single address.
+          sudo CI=true ONE_ADDRESS=${{ matrix.target == 'aarch64-unknown-linux-musl' }} \
+            tools/install-test.sh dist "$RUNNER_TEMP/pebble"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kybisis-${{ matrix.target }}
