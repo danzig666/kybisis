@@ -343,7 +343,7 @@ in an answer.
 |---|---|
 | `Kybisis-Time` | The service's clock in milliseconds since 1970 |
 | `Kybisis-Restore-Id` | Base64url of 8 bytes, see section 9 |
-| `Kybisis-Policy` | The vault's `policy_revision`, on answers to signed requests about a vault. When it changes, a client that was refused for lack of space tries again. |
+| `Kybisis-Policy` | The vault's `policy_revision`, with a *log page* or *usage*. When it changes, a client that was refused for lack of space tries again. |
 
 ### Signature
 

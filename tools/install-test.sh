@@ -50,7 +50,7 @@ step "HTTPS"
 step "Another device"
 client a grant "$work/grant"
 client b join "$work/grant"
-client b get notes 1 | grep -q hello || fail "the second device lacks the edit"
+client b get notes 1 | grep hello > /dev/null || fail "the second device lacks the edit"
 
 step "Permissions"
 [ "$(ps -o user= -C kybisis | sort -u)" = kybisis ] || fail "it runs as another user"
@@ -80,11 +80,11 @@ kybisis restore --from "$backup"
 systemctl start kybisis
 for _ in $(seq 50); do kybisis status > /dev/null 2>&1 && break; sleep 0.2; done
 kybisis status
-kybisis status | grep -q "awaiting confirmation  1" || fail "the vault is not held"
-client b sync | grep -q restored || fail "the device does not notice"
+kybisis status | grep "awaiting confirmation  1" > /dev/null || fail "the vault is not held"
+client b sync | grep restored > /dev/null || fail "the device does not notice"
 client a confirm
 client b sync
-client b get notes 2 | grep -q later || fail "the later edit is lost"
+client b get notes 2 | grep later > /dev/null || fail "the later edit is lost"
 
 step "Behind nginx"
 cat /var/lib/kybisis/acme/$name-*.pem > /etc/nginx/kybisis.pem
@@ -114,6 +114,6 @@ for _ in $(seq 50); do curl -sf -o /dev/null "https://$name/healthz" && break; s
 client a put notes 3 text=proxied
 client a sync
 client b sync
-client b get notes 3 | grep -q proxied || fail "it does not work behind a proxy"
+client b get notes 3 | grep proxied > /dev/null || fail "it does not work behind a proxy"
 
 step "Everything works"
