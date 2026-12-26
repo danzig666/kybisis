@@ -804,6 +804,28 @@ impl Connecting {
     }
 }
 
+/// Looks for a QR code in a camera image and gives its text, for [`Connecting::enter`]. `light` has
+/// one byte for each pixel, such as the first plane of Android's YUV images, and `row` bytes from one
+/// line to the next. It takes a while, so it belongs on a thread of its own.
+#[uniffi::export]
+pub fn read_qr_code(light: &[u8], width: u32, height: u32, row: u32) -> Option<String> {
+    let [width, height, row] = [width, height, row].map(|n| n as usize);
+    // The last line may end with its last pixel.
+    let needed = row
+        .checked_mul(height.checked_sub(1)?)?
+        .checked_add(width)?;
+    if width == 0 || row < width || light.len() < needed {
+        return None;
+    }
+    let mut image =
+        rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| light[y * row + x]);
+    let found = image.detect_grids().into_iter();
+    found
+        .filter_map(|grid| grid.decode().ok())
+        .map(|(_, text)| text)
+        .next()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -890,5 +912,76 @@ mod tests {
             }]
         );
         assert_eq!(app.status().state, State::Local);
+    }
+
+    /// A code as a camera sees it: larger or smaller, turned, uneven light, noise, and lines that are
+    /// longer than the picture.
+    fn photo(code: &Code, size: usize, scale: f64, degrees: f64, noise: u32) -> (Vec<u8>, usize) {
+        let row = size + 13;
+        let mut random = 1_u32;
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let middle = size as f64 / 2.0;
+        let width = code.width as usize;
+        let mut light = vec![0; row * size];
+        for y in 0..size {
+            for x in 0..size {
+                let (dx, dy) = (x as f64 - middle, y as f64 - middle);
+                let at = |v: f64| (v / scale + width as f64 / 2.0).floor();
+                let (u, v) = (at(dx * cos + dy * sin), at(dy * cos - dx * sin));
+                let inside = |v: f64| v >= 0.0 && v < width as f64;
+                let is_dark =
+                    inside(u) && inside(v) && code.modules[v as usize * width + u as usize] == 1;
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let base = if is_dark { 45 } else { 170 };
+                light[y * row + x] =
+                    (base + x * 40 / size) as u8 + (random >> 24) as u8 % noise as u8;
+            }
+        }
+        (light, row)
+    }
+
+    fn code_of(text: &str) -> Code {
+        let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Low).unwrap();
+        // With the margin that this library draws.
+        let range = -2..code.size() + 2;
+        let dark = range
+            .clone()
+            .flat_map(|y| range.clone().map(move |x| (x, y)));
+        Code {
+            link: text.to_owned(),
+            digits: None,
+            remaining_ms: 0,
+            width: range.len() as u32,
+            modules: dark.map(|(x, y)| u8::from(code.get_module(x, y))).collect(),
+        }
+    }
+
+    #[test]
+    fn a_camera_image_leads_to_the_code() {
+        let link = format!("https://sync.example.org/k#{}", "Ab3-_".repeat(30));
+        let code = code_of(&link);
+        let read = |(light, row): &(Vec<u8>, usize), size: u32| {
+            read_qr_code(light, size, size, *row as u32)
+        };
+        for (scale, degrees, noise) in [
+            (5.0, 0.0, 1),
+            (5.0, 90.0, 20),
+            (6.3, 17.0, 20),
+            (3.7, -8.0, 10),
+            (9.0, 200.0, 30),
+        ] {
+            let picture = photo(&code, 720, scale, degrees, noise);
+            assert_eq!(
+                read(&picture, 720).as_ref(),
+                Some(&link),
+                "{scale} {degrees} {noise}"
+            );
+        }
+        assert_eq!(read_qr_code(&vec![128; 720 * 720], 720, 720, 720), None);
+        // Sizes that do not fit the picture.
+        for (width, height, row) in [(0, 0, 0), (720, 0, 720), (720, 721, 720), (10, 10, 9)] {
+            assert_eq!(read_qr_code(&vec![0; 720 * 720], width, height, row), None);
+        }
+        assert_eq!(read_qr_code(&[], u32::MAX, u32::MAX, u32::MAX), None);
     }
 }

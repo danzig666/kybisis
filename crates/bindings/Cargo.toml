@@ -24,9 +24,12 @@ bindgen = ["uniffi/cli"]
 kybisis-client = { path = "../client", default-features = false }
 kybisis-core = { path = "../core" }
 http = "1"
+# Reads QR codes from camera images, without a service of the platform.
+rqrr = { version = "0.11", default-features = false }
 uniffi = "0.33"
 
 [dev-dependencies]
+qrcodegen = "1.8.0"
 tempfile = "3"
 
 # The code that UniFFI generates is made of it.
