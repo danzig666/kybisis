@@ -112,7 +112,8 @@ from the server. An edit waits for the disk.
 
 `sync`, `remove_device`, `new_recovery_sheet`, `remove_recovery_sheet`, `confirm_restored` and `usage`
 wait for the network. Call them from a thread that does not draw. `disconnect` may wait for a request that is on its way.
-Closing the app does not wait for the network, and ends these calls.
+Closing the app does not wait for the network, and ends these calls. In C, a program whose other
+threads may be in such a call uses `kyb_close`, waits for the threads, and then `kyb_app_free`.
 
 Call `set_visible(false)` when the app goes to the background, and `true` when it is back. No request
 then stays open to wait for news.
@@ -124,7 +125,8 @@ one request and returns the answer. It has to check certificates, must not follo
 address exactly as given, and must not give up before 60 seconds.
 
 In C, `send` gets a request and may answer it later from any thread, exactly once. `release` tells when
-no more will come. That can be a little after `kyb_close`.
+no more will come. That can be a little after `kyb_app_free`, because requests that are open then still
+have to be answered.
 
 ## Televisions and other small Linux devices
 

@@ -368,8 +368,8 @@ impl Shared {
     /// on everything else.
     pub fn with<T>(&self, run: impl FnOnce(&mut Data) -> T) -> Result<T, Error> {
         let mut slot = self.full();
-        let closed = || Error::Local("this app is closed".to_owned());
-        let data = slot.data.as_mut().ok_or_else(closed)?;
+        // Only closing takes the data away for good.
+        let data = slot.data.as_mut().ok_or(Error::Interrupted)?;
         let result = run(data);
         let changed = self.show(data);
         drop(slot);

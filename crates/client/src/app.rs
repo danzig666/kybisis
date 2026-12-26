@@ -260,9 +260,14 @@ const NO_PANIC: &str = "nobody panics holding it";
 
 impl News {
     fn tell(&self) {
+        self.wake();
+        (self.call)();
+    }
+
+    /// Only those who wait. The app need not hear of what it did itself.
+    fn wake(&self) {
         *self.count.lock().expect(NO_PANIC) += 1;
         self.came.notify_all();
-        (self.call)();
     }
 }
 
@@ -310,6 +315,7 @@ impl Closer {
             let _ = worker.join();
         }
         self.inner.shared.close();
+        self.inner.news.wake();
     }
 }
 
@@ -402,7 +408,8 @@ impl App {
     }
 
     /// Ends the synchronization and lets go of the local copy. Without this call, that happens when
-    /// the last copy of this object goes away. Reading still works afterwards.
+    /// the last copy of this object goes away. Calls that wait, on other threads, return. Reading
+    /// still works afterwards.
     pub fn close(&self) {
         self.closer.close();
     }
@@ -538,6 +545,10 @@ impl App {
     /// Synchronizes now, and waits for that. The app does so by itself too.
     pub fn sync(&self) -> Result<Status, Error> {
         self.inner.call(Worker::sync)?;
+        // Closing the app may have cut it short.
+        if self.inner.interrupt.is_stopped() {
+            return Err(Error::Interrupted);
+        }
         Ok(self.status())
     }
 

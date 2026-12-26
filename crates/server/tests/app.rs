@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{Server, field, free_port, text};
+use common::{Server, dial, field, free_port, text};
 use kybisis_client::{
     App, Connecting, Error, Options, Reason, State, Status, Step, Transport, Trouble, Value,
-    default_transport,
+    default_transport, read,
 };
 use ureq::http::{Request, Response};
 
@@ -606,6 +606,42 @@ fn a_recovery_sheet_connects_an_app() {
     assert_eq!(two.app.devices().len(), 2);
 }
 
+/// Nobody types on the television: it shows a link, and the command line's side uses it.
+#[test]
+fn a_television_shows_a_link_for_a_computer() {
+    let server = Server::new();
+    let mut computer = server.create("computer");
+    computer
+        .put("notes", "1", field(Value::text("hello")))
+        .unwrap();
+    computer.sync().unwrap();
+    let mut tv = Device::new(&server, "TV");
+    let connecting = tv.app.connect();
+    connecting.start(false);
+    let Step::Code {
+        code: Some(code), ..
+    } = tv.step(&connecting, is_shown)
+    else {
+        unreachable!()
+    };
+    let met = read(&dial(), &code.link, computer.introduce(false)).unwrap();
+    let Step::Confirm { value, gives, .. } = tv.step(&connecting, is_question) else {
+        unreachable!()
+    };
+    assert_eq!(met.value(), value);
+    assert!(!gives);
+    connecting.confirm(false);
+    assert!(met.give(&mut computer).unwrap());
+    tv.step(&connecting, is_done);
+    assert_eq!(tv.notes().len(), 1);
+    assert!(!tv.app.status().is_admin);
+    tv.restart();
+    tv.put("2", "from the TV");
+    tv.until_idle();
+    computer.sync().unwrap();
+    assert_eq!(text(&computer, "2").unwrap(), "from the TV");
+}
+
 /// An administrator decides whether a service that was restored from a backup has the right copy.
 #[test]
 fn an_administrator_accepts_a_restored_service() {
@@ -659,6 +695,32 @@ fn restored(by_sheet: bool) {
         device.until("all notes", SOON, |d| d.notes().len() == 3);
         device.until_idle();
     }
+}
+
+/// Whoever waits for something hears that it did not happen.
+#[test]
+fn closing_ends_what_others_wait_for() {
+    let server = Server::new();
+    let device = with_vault(&server, "a");
+    device.until_idle();
+    // Every answer is late, so that the app is closed during the request.
+    *device.wire.delay.lock().unwrap() = Duration::from_secs(3);
+    let (app, waits) = (device.app.clone(), device.app.clone());
+    let sent = device.wire.seen("").len();
+    let syncing = std::thread::spawn(move || app.sync());
+    let seen = device.app.version();
+    let waiting = std::thread::spawn(move || {
+        let mut seen = seen;
+        while !matches!(waits.sync(), Err(Error::Interrupted)) {
+            seen = waits.wait_for_news(seen, Duration::from_secs(60));
+        }
+    });
+    device.until("a request", SOON, |d| d.wire.seen("").len() > sent);
+    let begun = Instant::now();
+    device.app.close();
+    assert!(matches!(syncing.join().unwrap(), Err(Error::Interrupted)));
+    waiting.join().unwrap();
+    assert!(begun.elapsed() < Duration::from_secs(1));
 }
 
 /// Closing does not wait for the service, and the file is free at once.

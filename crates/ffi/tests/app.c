@@ -2,6 +2,10 @@
  *
  *   app <address of the server> <folder for the local copies>
  */
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <kybisis.h>
 
 #include <stdio.h>
@@ -24,12 +28,141 @@ static KybText text(const char *given) {
   return out;
 }
 
+static size_t count(KybApp *app);
+
 static bool is(KybText given, const char *expected) {
   return given.length == strlen(expected) &&
          (given.length == 0 || memcmp(given.data, expected, given.length) == 0);
 }
 
 static void changed(void *context) { *(volatile int *)context = 1; }
+
+/* A network stack that is never asked, because the app is never opened. */
+static void send_nothing(void *context, KybRequest *request) {
+  (void)context;
+  kyb_request_fail(request, text("not here"));
+  exit(1);
+}
+
+static void count_release(void *context) { ++*(int *)context; }
+
+#ifndef _WIN32
+#include <pthread.h>
+#include <time.h>
+
+/* A network stack that keeps what it gets until someone decides. */
+typedef struct Parked {
+  pthread_mutex_t lock;
+  pthread_cond_t came;
+  KybRequest *requests[16];
+  size_t count;
+  int released;
+} Parked;
+
+static void park(void *context, KybRequest *request) {
+  Parked *parked = context;
+  pthread_mutex_lock(&parked->lock);
+  CHECK(parked->count < 16);
+  parked->requests[parked->count++] = request;
+  pthread_cond_broadcast(&parked->came);
+  pthread_mutex_unlock(&parked->lock);
+}
+
+static void let_go(void *context) {
+  Parked *parked = context;
+  pthread_mutex_lock(&parked->lock);
+  parked->released++;
+  pthread_cond_broadcast(&parked->came);
+  pthread_mutex_unlock(&parked->lock);
+}
+
+static void *sync_now(void *app) {
+  CHECK(kyb_sync(app) == KYB_CLOSED);
+  CHECK(kyb_message().length > 0);
+  return NULL;
+}
+
+static void *wait_long(void *app) {
+  uint64_t seen;
+  /* Other news may come first. */
+  do {
+    seen = kyb_version(app);
+    kyb_wait(app, seen, 60000);
+  } while (kyb_sync(app) != KYB_CLOSED);
+  return NULL;
+}
+
+/* Closes a connected app while its requests are open and other threads wait in it. */
+static void close_in_the_middle(const char *origin, const char *path) {
+  static Parked parked = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, {0}, 0, 0};
+  KybTransport transport;
+  KybOptions options;
+  KybApp *app;
+  KybHeader header;
+  KybBytes body;
+  KybFields *fields = kyb_fields_new();
+  KybBatch *batch = kyb_batch_new();
+  pthread_t threads[2];
+  struct timespec pause = {0, 100000000};
+  size_t n;
+  bool is_signed = false;
+  memset(&transport, 0, sizeof transport);
+  transport.size = sizeof transport;
+  transport.context = &parked;
+  transport.send = park;
+  transport.release = let_go;
+  memset(&options, 0, sizeof options);
+  options.size = sizeof options;
+  options.path = text(path);
+  options.app = text("org.example.c");
+  options.transport = &transport;
+  CHECK(kyb_open(&options, &app) == KYB_OK);
+  pthread_mutex_lock(&parked.lock);
+  while (parked.count == 0) pthread_cond_wait(&parked.came, &parked.lock);
+  pthread_mutex_unlock(&parked.lock);
+  CHECK(kyb_request_method(parked.requests[0]).length >= 3);
+  CHECK(kyb_request_url(parked.requests[0]).length > strlen(origin));
+  CHECK(memcmp(kyb_request_url(parked.requests[0]).data, origin, strlen(origin)) == 0);
+  for (n = 0; n < kyb_request_header_count(parked.requests[0]); n++) {
+    header = kyb_request_header(parked.requests[0], n);
+    CHECK(header.name.length > 0 && header.value.length > 0);
+    is_signed = is_signed || header.value.length > 80;
+  }
+  CHECK(is_signed);
+
+  CHECK(pthread_create(&threads[0], NULL, sync_now, app) == 0);
+  CHECK(pthread_create(&threads[1], NULL, wait_long, app) == 0);
+  nanosleep(&pause, NULL);
+  kyb_close(app);
+  CHECK(pthread_join(threads[0], NULL) == 0 && pthread_join(threads[1], NULL) == 0);
+  /* It can still be read, but not used for anything else. */
+  CHECK(count(app) == 2);
+  CHECK(kyb_sync(app) == KYB_CLOSED);
+  CHECK(kyb_batch_put(batch, text("films"), text("3"), fields) == KYB_OK);
+  CHECK(kyb_commit(app, batch) == KYB_CLOSED);
+  kyb_fields_free(fields);
+  kyb_batch_free(batch);
+  kyb_close(app);
+  kyb_app_free(app);
+
+  /* The requests are still the app's, and the network stack stays until they are answered. */
+  pthread_mutex_lock(&parked.lock);
+  CHECK(parked.released == 0 && parked.count > 0);
+  pthread_mutex_unlock(&parked.lock);
+  header.name = text("Content-Type");
+  header.value = text("text/plain");
+  body.data = (const uint8_t *)"late";
+  body.length = 4;
+  for (n = 0; n < parked.count; n++) kyb_request_answer(parked.requests[n], 200, &header, 1, body);
+  pthread_mutex_lock(&parked.lock);
+  while (parked.released == 0) pthread_cond_wait(&parked.came, &parked.lock);
+  pthread_mutex_unlock(&parked.lock);
+  nanosleep(&pause, NULL);
+  pthread_mutex_lock(&parked.lock);
+  CHECK(parked.released == 1);
+  pthread_mutex_unlock(&parked.lock);
+}
+#endif
 
 static KybApp *open_app(const char *origin, const char *folder, const char *name, int *rang) {
   char path[1024];
@@ -149,7 +282,7 @@ static KybStatus status_of(KybApp *app) {
 }
 
 /* None of this may do any harm. */
-static void misuse(KybApp *app) {
+static void misuse(KybApp *app, const char *folder) {
   const char *broken = "\xff\xfe";
   KybText bad;
   KybOptions options;
@@ -157,6 +290,8 @@ static void misuse(KybApp *app) {
   KybFields *fields = kyb_fields_new();
   KybBatch *batch = kyb_batch_new();
   KybApp *none = NULL;
+  KybTransport transport;
+  int released = 0;
   size_t index;
   bad.data = broken;
   bad.length = 2;
@@ -166,6 +301,18 @@ static void misuse(KybApp *app) {
   options.size = sizeof options;
   CHECK(kyb_open(&options, &none) == KYB_INVALID && none == NULL);
   CHECK(kyb_message().length > 0);
+  /* What the app gave for its network stack stays the app's if opening fails, early or late. */
+  memset(&transport, 0, sizeof transport);
+  transport.context = &released;
+  transport.send = send_nothing;
+  transport.release = count_release;
+  options.transport = &transport;
+  options.app = text("org.example.c");
+  options.path = text(folder); /* Not a file. */
+  CHECK(kyb_open(&options, &none) == KYB_INVALID && none == NULL);
+  transport.size = sizeof transport;
+  CHECK(kyb_open(&options, &none) != KYB_OK && none == NULL);
+  CHECK(released == 0);
   CHECK(kyb_status(NULL, &status) == KYB_INVALID);
   status.size = 3;
   CHECK(kyb_status(app, &status) == KYB_INVALID);
@@ -195,6 +342,7 @@ static void misuse(KybApp *app) {
   kyb_devices_free(NULL);
   kyb_connecting_free(NULL);
   kyb_close(NULL);
+  kyb_app_free(NULL);
 }
 
 int main(int argc, char **argv) {
@@ -217,7 +365,7 @@ int main(int argc, char **argv) {
   CHECK(rang[0] && rang[1]);
   check_film(one, "1", "Ran");
   check_film(two, "2", "\xc3\x81lom");
-  misuse(one);
+  misuse(one, argv[2]);
   status = status_of(one);
   CHECK(status.state == KYB_STATE_LOCAL && !status.is_connected && status.pending == 1);
 
@@ -263,7 +411,14 @@ int main(int argc, char **argv) {
   CHECK(kyb_new_recovery_sheet(one, &sheet) == KYB_REFUSED);
 
   /* As after switching it off and on, with the connecting of the other one still there. */
-  kyb_close(one);
+  kyb_app_free(one);
+#ifndef _WIN32
+  {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/TV one", argv[2]);
+    close_in_the_middle(argv[1], path);
+  }
+#endif
   one = open_app(argv[1], argv[2], "TV one", &rang[0]);
   CHECK(count(one) == 2 && status_of(one).is_connected);
   devices = kyb_devices(two);
@@ -281,8 +436,8 @@ int main(int argc, char **argv) {
   CHECK(status_of(one).state == KYB_STATE_LOCAL && count(one) == 2);
 
   /* Nothing rings after closing, and what is left over can still be used and freed. */
-  kyb_close(one);
-  kyb_close(two);
+  kyb_app_free(one);
+  kyb_app_free(two);
   rang[1] = 0;
   kyb_connecting_start(types, false);
   kyb_step_free(kyb_connecting_step(types));

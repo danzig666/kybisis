@@ -5,9 +5,10 @@
  *
  * Rules for all functions:
  *
- * - They can be called from any thread, unless they free something.
+ * - They can be called from any thread. Changing or freeing an object needs it alone: no other call
+ *   with the same object may be going on.
  * - What a function named `..._free` takes was made by this library, and goes away with that call.
- *   NULL is allowed there. Objects can be freed in any order, also after `kyb_close`.
+ *   NULL is allowed there. Objects can be freed in any order.
  * - Text is UTF-8 with a length and without a zero at the end. Text from this library stays valid as
  *   long as the object it came from. Text for this library is only used during the call.
  * - Functions that return a `KybCode` leave a message for programmers in `kyb_message`.
@@ -53,7 +54,7 @@ typedef enum KybCode {
   KYB_LOCAL = 5,
   /* An edit that is not possible, such as changing a record that does not exist. */
   KYB_EDIT = 6,
-  /* The app was closed meanwhile. */
+  /* The app is closed. */
   KYB_CLOSED = 7,
   /* A fault in this library. */
   KYB_FAULT = 8
@@ -88,8 +89,9 @@ typedef struct KybTransport {
    * with `kyb_request_answer` or `kyb_request_fail`. Several can be on their way. Called from
    * threads of this library. */
   void (*send)(void *context, KybRequest *request);
-  /* Nothing will be sent any more, and `context` can go away. This may come after `kyb_close`: some
-   * requests are only given up. Can be NULL. */
+  /* Nothing will be sent any more, and `context` can go away. This comes exactly once if `kyb_open`
+   * returned KYB_OK, and never otherwise. It may come after `kyb_app_free`, because that does not wait
+   * for requests: they still have to be answered. Can be NULL. */
   void (*release)(void *context);
 } KybTransport;
 
@@ -121,7 +123,7 @@ typedef struct KybOptions {
   /* Whether anyone in the room can use this device, such as a television. */
   bool is_shared;
   /* Called when there is something new to see, from any thread and also during calls to this
-   * library. It should only wake up whoever draws, and must not call `kyb_close`. Can be NULL. */
+   * library. It should only wake up whoever draws, and must not close the app. Can be NULL. */
   void (*changed)(void *context);
   void *changed_context;
   /* NULL for the one of this library. */
@@ -130,8 +132,13 @@ typedef struct KybOptions {
 
 /* Opens what is stored on this device. It does not wait for the network. */
 KybCode kyb_open(const KybOptions *options, KybApp **app);
-/* Ends the synchronization, and frees the app. `changed` is not called any more afterwards. */
-void kyb_close(KybApp *app);
+/* Ends the synchronization. Calls that wait, on other threads, return: those for the network with
+ * KYB_CLOSED. `changed` is not called any more afterwards. What was read can still be read, but not
+ * edited. */
+void kyb_close(const KybApp *app);
+/* Closes the app if it is still open, and frees it. Before this, threads that use the app have to be
+ * done with it, for which `kyb_close` helps. */
+void kyb_app_free(KybApp *app);
 
 /* Rises when there is something new to see, in the content or in the status. */
 uint64_t kyb_version(const KybApp *app);

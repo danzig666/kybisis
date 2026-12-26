@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -234,6 +235,8 @@ pub struct KybTransport {
 }
 
 struct Host {
+    /// Whether the app has been told that it was opened. Before that, `context` stays its own.
+    is_opened: AtomicBool,
     context: *mut c_void,
     send: extern "C" fn(*mut c_void, *mut KybRequest),
     release: Option<extern "C" fn(*mut c_void)>,
@@ -264,7 +267,7 @@ impl Transport for Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
-        if let Some(release) = self.release {
+        if let (Some(release), true) = (self.release, *self.is_opened.get_mut()) {
             release(self.context);
         }
     }
@@ -460,13 +463,17 @@ pub unsafe extern "C" fn kyb_open(options: *const KybOptions, app: *mut *mut Kyb
         options.device_name = device_name.to_owned();
         options.relay = Some(relay.to_owned()).filter(|r| !r.is_empty());
         options.is_shared = given.is_shared;
+        let mut host = None;
         if let Some(transport) = transport {
             check_size::<KybTransport>(transport.size)?;
-            options.transport = Some(Arc::new(Host {
+            let made = Arc::new(Host {
+                is_opened: AtomicBool::new(false),
                 context: transport.context,
                 send: transport.send.ok_or_else(|| invalid("send is missing"))?,
                 release: transport.release,
-            }));
+            });
+            options.transport = Some(made.clone());
+            host = Some(made);
         }
         let bell = given.changed.map(|call| {
             Arc::new(Bell {
@@ -482,6 +489,9 @@ pub unsafe extern "C" fn kyb_open(options: *const KybOptions, app: *mut *mut Kyb
                 bell.ring();
             }
         })?;
+        if let Some(host) = host {
+            host.is_opened.store(true, Ordering::Release);
+        }
         // SAFETY: The rules of the header.
         unsafe { put(app, give(KybApp { app: opened, bell })) };
         Ok(())
@@ -489,7 +499,7 @@ pub unsafe extern "C" fn kyb_open(options: *const KybOptions, app: *mut *mut Kyb
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn kyb_close(app: *mut KybApp) {
+pub unsafe extern "C" fn kyb_close(app: *const KybApp) {
     or((), || {
         // SAFETY: The rules of the header.
         let app = unsafe { see(app) }.ok()?;
@@ -499,6 +509,12 @@ pub unsafe extern "C" fn kyb_close(app: *mut KybApp) {
         }
         Some(())
     });
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_app_free(app: *mut KybApp) {
+    // SAFETY: The rules of the header.
+    unsafe { kyb_close(app) };
     // SAFETY: The rules of the header.
     unsafe { free(app) };
 }
@@ -1398,7 +1414,7 @@ pub unsafe extern "C" fn kyb_disconnect(app: *const KybApp) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use super::*;
 
@@ -1500,7 +1516,7 @@ mod tests {
             kyb_connecting_enter(connecting, link.into());
             let request = next();
             let begun = Instant::now();
-            kyb_close(app);
+            kyb_app_free(app);
             kyb_connecting_free(connecting);
             assert!(begun.elapsed() < Duration::from_secs(1));
             assert_eq!(network.released.load(Ordering::Relaxed), 0);

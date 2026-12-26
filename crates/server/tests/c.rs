@@ -74,6 +74,7 @@ fn a_program_in_c_connects_two_devices() {
         compile
             .args([
                 "-std=c99",
+                "-pthread",
                 "-Wall",
                 "-Wextra",
                 "-Wpedantic",
