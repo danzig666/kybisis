@@ -25,6 +25,7 @@ cat > "$work/pebble.json" <<END
 END
 (cd "$pebble" && exec ./pebble -config "$work/pebble.json") > "$work/pebble.log" 2>&1 &
 trap 'kill %1' EXIT
+trap 'fail "line $LINENO"' ERR
 install -m 644 "$pebble/test/certs/pebble.minica.pem" /etc/pebble-ca.pem
 for _ in $(seq 50); do curl -sk -o /dev/null https://localhost:15000/roots/0 && break; sleep 0.2; done
 curl -skf https://localhost:15000/roots/0 > /usr/local/share/ca-certificates/pebble-root.crt
@@ -33,7 +34,7 @@ update-ca-certificates > /dev/null
 step "Install"
 begun=$SECONDS
 "$bin/kybisis" install --domain "$name" --agree-tos \
-  --acme-directory https://localhost:14000/dir --acme-ca /etc/pebble-ca.pem | tee "$work/install.txt"
+  --acme-directory https://localhost:14000/dir --acme-ca /etc/pebble-ca.pem | tee "$work/install.txt" || fail "install"
 link=$(grep -o "https://$name/c#setup=.*" "$work/install.txt") || fail "no link"
 client a create "$link" --app test
 client a put notes 1 text=hello
@@ -66,7 +67,7 @@ client a usage | grep "of 8388608" || fail "the allowance did not change"
 step "Restart, and update with the same command"
 before=$(md5sum /var/lib/kybisis/acme/*)
 systemctl restart kybisis
-"$bin/kybisis" install --domain "$name" --agree-tos > /dev/null
+"$bin/kybisis" install --domain "$name" --agree-tos > /dev/null || fail "update"
 [ "$before" = "$(md5sum /var/lib/kybisis/acme/*)" ] || fail "it requested another certificate"
 client b sync
 

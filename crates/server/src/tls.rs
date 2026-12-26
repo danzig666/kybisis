@@ -270,11 +270,67 @@ impl Acme {
         params.custom_extensions = vec![CustomExtension::new_acme_identifier(digest)];
         let certificate = params.self_signed(&key)?;
         let der = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key.serialize_der()));
-        let chain = vec![certificate.der().clone()];
-        Ok(CertifiedKey::from_der(
-            chain,
-            der,
-            &aws_lc_rs::default_provider(),
-        )?)
+        let signer = aws_lc_rs::default_provider()
+            .key_provider
+            .load_private_key(der)?;
+        // Not `from_der`: it refuses the extension, which has to be critical.
+        Ok(CertifiedKey::new(vec![certificate.der().clone()], signer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn acme(dir: &Path) -> Acme {
+        Acme {
+            host: "sync.example.org".to_owned(),
+            directory: "https://acme.example/dir".to_owned(),
+            directory_ca: None,
+            contact: None,
+            dir: dir.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_proof_has_the_form_of_rfc_8737() {
+        let digest = [7; 32];
+        let proof = acme(Path::new("")).proof(&digest).unwrap();
+        let (_, certificate) = x509_parser::parse_x509_certificate(&proof.cert[0]).unwrap();
+        let names = certificate.subject_alternative_name().unwrap().unwrap();
+        assert_eq!(
+            names.value.general_names,
+            [x509_parser::extensions::GeneralName::DNSName(
+                "sync.example.org"
+            )]
+        );
+        let extension = certificate
+            .extensions()
+            .iter()
+            .find(|e| e.oid.to_id_string() == "1.3.6.1.5.5.7.1.31")
+            .unwrap();
+        assert!(extension.critical);
+        // An octet string of 32 bytes.
+        assert_eq!(extension.value, [&[4, 32][..], &digest].concat());
+    }
+
+    #[test]
+    fn a_stored_certificate_is_renewed_with_a_third_of_its_life_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let acme = acme(dir.path());
+        assert!(acme.stored().is_none());
+        let key = KeyPair::generate().unwrap();
+        let mut params = CertificateParams::new([acme.host.clone()]).unwrap();
+        params.not_before = rcgen::date_time_ymd(2026, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2026, 4, 1);
+        let certificate = params.self_signed(&key).unwrap();
+        let text = format!("{}\n{}", key.serialize_pem(), certificate.pem());
+        write_private(&acme.certificate_file(), text.as_bytes()).unwrap();
+        // 90 days from 2026-01-01, so 60 days in.
+        let start = 1_767_225_600;
+        assert_eq!(acme.stored().unwrap().renew_at(), start + 60 * 86_400);
+        // Another key does not belong to it.
+        let other = KeyPair::generate().unwrap().serialize_pem();
+        assert!(Pem::parse(certificate.pem().as_bytes(), other.as_bytes()).is_err());
     }
 }

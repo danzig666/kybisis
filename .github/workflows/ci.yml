@@ -103,7 +103,10 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --quiet ziglang==0.13.0 cargo-zigbuild==0.24.1
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
-      - run: cargo zigbuild --release --locked --target ${{ matrix.target }} -p kybisis-server -p kybisis-client
+      # One at a time. Together, Cargo would give the server the client's build of the core, which
+      # can decrypt.
+      - run: cargo zigbuild --release --locked --target ${{ matrix.target }} -p kybisis-server
+      - run: cargo zigbuild --release --locked --target ${{ matrix.target }} -p kybisis-client
       - name: Collect
         run: |
           mkdir dist

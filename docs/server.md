@@ -6,6 +6,13 @@ is stored.
 One program, `kybisis`, is the service and its administration. It keeps everything in one SQLite file.
 It stores only encrypted content, but it does see IP addresses, sizes and times.
 
+## Get the program
+
+There is no release yet. Either build it with `cargo build --release -p kybisis-server`, which needs
+Rust 1.89 and a C compiler, or take the artifact `kybisis-x86_64-unknown-linux-musl` or
+`kybisis-aarch64-unknown-linux-musl` from a run of the `ci` workflow on GitHub. Those run on any Linux.
+Build the server alone: a build of the whole workspace also puts the client's encryption code into it.
+
 ## Try it
 
 ```sh
