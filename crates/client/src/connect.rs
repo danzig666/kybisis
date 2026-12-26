@@ -3,13 +3,13 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use http::Method;
 use kybisis_core::connect::{
     Broken, ConnectCode, DigitReader, Digits, Held, Holding, Introduction, Invitation, Meeting,
     Message, Plan, Reader,
 };
 use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::wire::{Code, Exchange, Join, Open, Place, bytes_from_text, to_text};
-use ureq::http::Method;
 
 use crate::http::{Error, Http, random};
 use crate::session::Session;

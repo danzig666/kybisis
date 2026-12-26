@@ -1,8 +1,11 @@
 //! Signed requests, `spec/PROTOCOL.md` section 12.
 
 use std::fmt;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use http::{Method, Request, Response};
 use kybisis_core::cbor;
 use kybisis_core::connect::Broken;
 use kybisis_core::delivery::Rejected;
@@ -16,13 +19,10 @@ use kybisis_core::replica::EditError;
 use kybisis_core::roster::RosterError;
 use kybisis_core::sign::{Params, Role, Target, content_digest, sign_request};
 use kybisis_core::wire::{Code, Failure, Info, from_text, header, to_text};
-use ureq::http::{Method, Request, Response};
+
+use crate::transport::{Network, Transport, default_transport};
 
 const LIFETIME_S: u64 = 60;
-/// The longest wait the service offers, and time for the transfer.
-const TIMEOUT: Duration = Duration::from_secs(90);
-/// More than any limit a service can configure.
-const MAX_ANSWER: u64 = 32 << 20;
 
 #[derive(Debug)]
 pub enum Error {
@@ -36,6 +36,8 @@ pub enum Error {
     Damaged(&'static str),
     Local(String),
     Edit(EditError),
+    /// A wait ended because this device has something else to do.
+    Interrupted,
 }
 
 impl fmt::Display for Error {
@@ -52,6 +54,7 @@ impl fmt::Display for Error {
             Error::Invalid(why) => write!(f, "invalid data: {why}"),
             Error::Damaged(what) => write!(f, "{what} cannot be trusted"),
             Error::Local(why) => write!(f, "local copy: {why}"),
+            Error::Interrupted => f.write_str("interrupted"),
             Error::Edit(EditError::NotLive) => f.write_str("there is no such record"),
             Error::Edit(EditError::NotDeleted) => f.write_str("the record is not deleted"),
             Error::Edit(EditError::TooLarge { bytes }) => {
@@ -132,13 +135,88 @@ impl fmt::Debug for Keys {
     }
 }
 
+/// Ends a request that waits for news, from another thread.
+#[derive(Clone, Default)]
+pub struct Interrupt(Arc<Mutex<Waiting>>);
+
+#[derive(Default)]
+struct Waiting {
+    /// Interruptions so far. One that comes before the wait has begun counts too.
+    count: u64,
+    waits: Option<Sender<Option<Answer>>>,
+}
+
+type Answer = Result<Response<Vec<u8>>, String>;
+
+impl fmt::Debug for Interrupt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Interrupt(..)")
+    }
+}
+
+impl Interrupt {
+    pub fn count(&self) -> u64 {
+        self.0.lock().expect("nobody panics holding it").count
+    }
+
+    pub fn interrupt(&self) {
+        let mut waiting = self.0.lock().expect("nobody panics holding it");
+        waiting.count += 1;
+        if let Some(waits) = waiting.waits.take() {
+            let _ = waits.send(None);
+        }
+    }
+
+    /// Runs a request on a thread of its own, and gives up on it when there was an interruption
+    /// after the first `since`. Nothing stops the request. It ends by itself at the latest when the
+    /// service is tired of waiting, and at once if this device writes something.
+    fn run(&self, network: &Network, request: Request<Vec<u8>>, since: u64) -> Option<Answer> {
+        let (answers, answer) = channel();
+        let _alive = answers.clone();
+        {
+            let mut waiting = self.0.lock().expect("nobody panics holding it");
+            if waiting.count != since {
+                return None;
+            }
+            waiting.waits = Some(answers.clone());
+        }
+        let network = network.clone();
+        let started = std::thread::Builder::new()
+            .name("kybisis-wait".to_owned())
+            .spawn(move || {
+                let run = std::panic::AssertUnwindSafe(|| network.run(request));
+                let answer = std::panic::catch_unwind(run);
+                let failed = |_| Err("the network stack failed".to_owned());
+                let _ = answers.send(Some(answer.unwrap_or_else(failed)));
+            });
+        if let Err(error) = started {
+            return Some(Err(error.to_string()));
+        }
+        let answer = answer.recv().expect("this function has a sender");
+        self.0.lock().expect("nobody panics holding it").waits = None;
+        answer
+    }
+}
+
+/// The service's clock minus this device's, once an answer has told.
+pub type Offset = Arc<Mutex<Option<i64>>>;
+
+pub fn time(offset: &Offset) -> TimeSource {
+    TimeSource {
+        wall_ms: wall_ms(),
+        offset_ms: *offset.lock().expect("nobody panics holding it"),
+    }
+}
+
 /// A connection to one service.
 #[derive(Debug)]
 pub struct Http {
-    agent: ureq::Agent,
+    network: Network,
     origin: String,
-    /// The service's clock minus this device's, once a response has told.
-    offset_ms: Option<i64>,
+    pub(crate) offset: Offset,
+    pub(crate) interrupt: Interrupt,
+    /// Set for a request that may wait: the interruptions that were taken into account already.
+    pub(crate) since: Option<u64>,
     pub restore_id: Option<u64>,
     /// Allowance revision named by the last answer about the vault.
     pub policy: Option<String>,
@@ -146,6 +224,10 @@ pub struct Http {
 
 impl Http {
     pub fn new(origin: &str) -> Result<Http, Error> {
+        Http::with(origin, default_transport()?)
+    }
+
+    pub fn with(origin: &str, network: Arc<dyn Transport>) -> Result<Http, Error> {
         let (scheme, rest) = origin
             .split_once("://")
             .ok_or_else(|| Error::Invalid(format!("{origin} is not an address")))?;
@@ -160,21 +242,12 @@ impl Http {
         if scheme != "https" && !(scheme == "http" && local) {
             return Err(Error::Invalid(format!("{origin} does not use https")));
         }
-        let tls = ureq::tls::TlsConfig::builder()
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .build();
-        let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_connect(Some(Duration::from_secs(15)))
-            .timeout_global(Some(TIMEOUT))
-            .build()
-            .new_agent();
         Ok(Http {
-            agent,
+            network,
             origin: origin.to_owned(),
-            offset_ms: None,
+            offset: Offset::default(),
+            interrupt: Interrupt::default(),
+            since: None,
             restore_id: None,
             policy: None,
         })
@@ -185,10 +258,11 @@ impl Http {
     }
 
     pub fn time(&self) -> TimeSource {
-        TimeSource {
-            wall_ms: wall_ms(),
-            offset_ms: self.offset_ms,
-        }
+        time(&self.offset)
+    }
+
+    pub(crate) fn network(&self) -> Network {
+        self.network.clone()
     }
 
     pub fn info(&mut self) -> Result<Info, Error> {
@@ -310,25 +384,24 @@ impl Http {
 
     fn send(
         &mut self,
-        request: ureq::http::request::Builder,
+        request: http::request::Builder,
         body: Option<&[u8]>,
     ) -> Result<Vec<u8>, Error> {
-        let offline = |e: ureq::Error| Error::Offline(e.to_string());
-        let invalid = |e: ureq::http::Error| Error::Invalid(e.to_string());
+        let request = request
+            .body(body.unwrap_or_default().to_vec())
+            .map_err(|e| Error::Invalid(e.to_string()))?;
         let sent = wall_ms();
-        let result = match body {
-            Some(body) => self.agent.run(request.body(body).map_err(invalid)?),
-            None => self.agent.run(request.body(()).map_err(invalid)?),
+        let answer = match self.since {
+            Some(since) => self
+                .interrupt
+                .run(&self.network, request, since)
+                .ok_or(Error::Interrupted)?,
+            None => self.network.run(request),
         };
-        let mut response = result.map_err(offline)?;
+        let response = answer.map_err(Error::Offline)?;
         self.note(&response, sent);
         let status = response.status();
-        let content = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_ANSWER)
-            .read_to_vec()
-            .map_err(offline)?;
+        let content = response.into_body();
         if status.is_success() {
             return Ok(content);
         }
@@ -354,7 +427,7 @@ impl Http {
             } else {
                 sent.midpoint(now)
             };
-            self.offset_ms = Some(ms - guess as i64);
+            *self.offset.lock().expect("nobody panics holding it") = Some(ms - guess as i64);
         }
         if let Some(id) = text(header::RESTORE_ID).and_then(from_text::<8>) {
             self.restore_id = Some(u64::from_be_bytes(id));

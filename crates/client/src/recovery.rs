@@ -65,7 +65,7 @@ impl Session {
             .ok_or_else(|| Error::Invalid("the vault names an impossible cell".to_owned()))?;
         let replaced = self.set_sheet(Some(&code))?;
         // Before anyone relies on it.
-        let kept = self.http.recovery(&code)?;
+        let kept = self.away(|http, _, _| http.recovery(&code))?;
         let entry = code.open(&kept)?;
         if entry.vault != self.vault()
             || Some(entry.secret) != self.place.access(true).map(|a| a.secret)

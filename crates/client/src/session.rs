@@ -2,8 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use http::Method;
 use kybisis_core::cbor::Value;
 use kybisis_core::connect::Granted;
 use kybisis_core::control::StoredRoster;
@@ -21,8 +23,8 @@ use kybisis_core::wire::{
     Append, Code, Create, Manifest, Page, Snapshot, Usage, decode_changes, encode_changes,
     from_text, to_text,
 };
-use ureq::http::Method;
 
+use crate::data::{Data, Held, Shared};
 use crate::http::{Error, Http, random};
 use crate::local::{Local, Touched};
 use crate::place::{Identity, Place};
@@ -50,9 +52,8 @@ pub enum Outcome {
 
 #[derive(Debug)]
 pub struct Session {
-    pub(crate) local: Local,
+    pub(crate) data: Held,
     pub(crate) http: Http,
-    pub(crate) client: Client,
     pub(crate) identity: Identity,
     /// The vault as it is now: its ID, generation and keys.
     pub(crate) place: Place,
@@ -120,7 +121,7 @@ impl Session {
         session.keep_roster(roster)?;
         let body = create.encode()?;
         // Stored before it is sent, so an answer that gets lost does not lose the vault.
-        session.local.set("create", &body)?;
+        session.data.local.set("create", &body)?;
         session.settle(path)
     }
 
@@ -175,7 +176,8 @@ impl Session {
         local.set("identity", &identity.encode(&place)?)?;
         let client = Client::new(Replica::new(ReplicaId(random())), place.vault);
         local.save(&client, &Touched::All)?;
-        Ok(Session::with(local, http, client, identity, place))
+        let data = Data { client, local };
+        Ok(Session::with(data, Arc::default(), http, identity, place))
     }
 
     pub fn open(path: &Path) -> Result<Session, Error> {
@@ -191,12 +193,18 @@ impl Session {
         // The allowance may have changed since. Asking once more costs one request.
         client.retry_space();
         let http = Http::new(&identity.origin)?;
-        let mut session = Session::with(local, http, client, identity, place);
-        session.pages_root = match session.local.get("pages_root")? {
+        let mut session = Session::with(
+            Data { client, local },
+            Arc::default(),
+            http,
+            identity,
+            place,
+        );
+        session.pages_root = match session.data.local.get("pages_root")? {
             Some(root) => root.try_into().ok(),
             None => None,
         };
-        if let Some(stored) = session.local.get("roster")? {
+        if let Some(stored) = session.data.local.get("roster")? {
             let stored = StoredRoster::decode(&stored)?;
             // One of an earlier generation does not open, and is fetched again.
             if let Ok(roster) = session.place.open_roster(&stored) {
@@ -207,11 +215,16 @@ impl Session {
         Ok(session)
     }
 
-    fn with(local: Local, http: Http, client: Client, identity: Identity, place: Place) -> Session {
+    pub(crate) fn with(
+        data: Data,
+        shared: Arc<Shared>,
+        http: Http,
+        identity: Identity,
+        place: Place,
+    ) -> Session {
         Session {
-            local,
+            data: Held::new(data, shared),
             http,
-            client,
             identity,
             place,
             roster: Roster::default(),
@@ -225,21 +238,15 @@ impl Session {
     }
 
     fn finish_creation(&mut self) -> Result<(), Error> {
-        let Some(body) = self.local.get("create")? else {
+        let Some(body) = self.data.local.get("create")? else {
             return Ok(());
         };
-        let vault = self.client.vault();
-        self.http.call(
-            &self.place.keys,
-            Role::Admin,
-            &Method::POST,
-            vault,
-            "",
-            &body,
-        )?;
+        let vault = self.data.client.vault();
+        debug_assert_eq!(vault, self.place.vault);
+        self.admin(&Method::POST, "", &body)?;
         let create = Create::decode(&body)?;
         let time = self.http.time();
-        self.client.adopt(
+        self.data.client.adopt(
             vault,
             View::default(),
             create.cursor,
@@ -248,7 +255,7 @@ impl Session {
             &mut random,
         );
         self.save(&Touched::All)?;
-        self.local.remove("create")
+        self.data.local.remove("create")
     }
 
     pub fn app(&self) -> &str {
@@ -261,14 +268,14 @@ impl Session {
     }
 
     pub fn vault(&self) -> VaultId {
-        self.client.vault()
+        self.data.client.vault()
     }
 
     // Records ----------------------------------------------------------------------------------
 
     /// Live records of a collection with their fields.
     pub fn list(&self, collection: &str) -> Vec<(String, BTreeMap<String, Value>)> {
-        let view = self.client.replica.view();
+        let view = self.data.client.replica.view();
         view.into_iter()
             .filter(|(key, _)| key.collection == collection)
             .filter_map(|(key, state)| Some((key.id, state.values()?)))
@@ -276,7 +283,8 @@ impl Session {
     }
 
     pub fn get(&self, collection: &str, id: &str) -> Option<BTreeMap<String, Value>> {
-        self.client
+        self.data
+            .client
             .replica
             .get(&RecordKey::new(collection, id))?
             .values()
@@ -309,25 +317,30 @@ impl Session {
         &mut self,
         edit: impl FnOnce(&mut Replica, OpId) -> Result<(), EditError>,
     ) -> Result<(), Error> {
-        let op = OpId(random());
-        edit(&mut self.client.replica, op)?;
-        // An edit that was reported as failed must not be saved with the next one.
-        self.save(&Touched::Keys(BTreeSet::new()))
-            .inspect_err(|_| self.client.replica.withdraw(op))
+        self.data.edit(|replica, op| edit(replica, op()))
+    }
+
+    /// Uses the network, and lets the app have the data meanwhile. Whatever the caller knows about
+    /// edits is out of date afterwards. What came from the service only changes in this session.
+    pub(crate) fn away<T>(&mut self, call: impl FnOnce(&mut Http, &Place, &Identity) -> T) -> T {
+        self.data.lend();
+        let result = call(&mut self.http, &self.place, &self.identity);
+        self.data.take_back();
+        result
     }
 
     pub(crate) fn save(&mut self, touched: &Touched) -> Result<(), Error> {
-        self.local.save(&self.client, touched)
+        self.data.save(touched)
     }
 
     /// Edits that are not confirmed yet.
     pub fn waiting(&self) -> usize {
-        self.client.replica.outbox().len()
+        self.data.client.replica.outbox().len()
     }
 
     /// Pages of a full copy that have arrived, and how many there are.
     pub fn progress(&self) -> Option<(usize, usize)> {
-        self.client.progress()
+        self.data.client.progress()
     }
 
     // Synchronizing ----------------------------------------------------------------------------
@@ -368,35 +381,35 @@ impl Session {
         let mut compacted = false;
         loop {
             let time = self.http.time();
-            let Some(request) = self.client.next_request(time, &mut random) else {
+            let Some(request) = self.data.client.next_request(time, &mut random) else {
                 return Ok(Outcome::Removed);
             };
             if !matches!(request, Request::Read { .. }) {
                 wait_s = 0;
             }
             let caught_up = self.perform(&request, std::mem::take(&mut wait_s))?;
-            if self.client.status() == Status::NeedsAdmin {
+            if self.data.client.status() == Status::NeedsAdmin {
                 return Ok(Outcome::Unknown);
             }
-            if self.client.is_out_of_space() {
-                let now = Some((self.http.policy.clone(), self.client.snapshot()));
+            if self.data.client.is_out_of_space() {
+                let now = Some((self.http.policy.clone(), self.data.client.snapshot()));
                 let before = std::mem::replace(&mut self.full_under, now);
                 if before.is_some() && before != self.full_under {
-                    self.client.retry_space();
+                    self.data.client.retry_space();
                     self.save(&Touched::Keys(BTreeSet::new()))?;
                     continue;
                 }
             }
             // Someone has to make room. The log may hold much that newer writes replaced.
             let (entries, bytes, snapshot) = self.tail;
-            let stuck =
-                self.client.compaction_required() || (self.client.is_out_of_space() && entries > 0);
+            let stuck = self.data.client.compaction_required()
+                || (self.data.client.is_out_of_space() && entries > 0);
             if !caught_up && !stuck {
                 continue;
             }
             let large = bytes >= TAIL_BYTES.max(snapshot / 4)
                 || (entries >= TAIL_ENTRIES && bytes >= snapshot / 16);
-            if !compacted && (stuck || large) && !self.client.is_read_only() {
+            if !compacted && (stuck || large) && !self.data.client.is_read_only() {
                 if !caught_up {
                     // A snapshot covers what this device has read, so it reads everything first.
                     self.read_to_head()?;
@@ -405,9 +418,9 @@ impl Session {
                 self.compact()?;
                 continue;
             }
-            return Ok(if self.client.is_read_only() {
+            return Ok(if self.data.client.is_read_only() {
                 Outcome::ReadOnly
-            } else if self.client.is_out_of_space() || self.client.compaction_required() {
+            } else if self.data.client.is_out_of_space() || self.data.client.compaction_required() {
                 Outcome::Full
             } else {
                 Outcome::Current
@@ -416,10 +429,10 @@ impl Session {
     }
 
     fn read_to_head(&mut self) -> Result<(), Error> {
-        while !self.client.is_downloading() {
+        while !self.data.client.is_downloading() {
             let read = Request::Read {
-                vault: self.client.vault(),
-                after: self.client.cursor(),
+                vault: self.data.client.vault(),
+                after: self.data.client.cursor(),
             };
             if self.perform(&read, 0)? {
                 break;
@@ -431,12 +444,12 @@ impl Session {
     /// Replaces snapshot and log with one new snapshot of what this device has confirmed. Returns
     /// false if another device was faster or there is nothing to publish.
     pub fn compact(&mut self) -> Result<bool, Error> {
-        let Some(request) = self.client.compaction(PAGE, &mut random) else {
+        let Some(request) = self.data.client.compaction(PAGE, &mut random) else {
             return Ok(false);
         };
-        let before = self.client.snapshot();
+        let before = self.data.client.snapshot();
         self.perform(&request, 0)?;
-        Ok(self.client.snapshot() != before)
+        Ok(self.data.client.snapshot() != before)
     }
 
     /// Sends one request, applies the answer and stores the result. Returns whether this device is
@@ -467,10 +480,10 @@ impl Session {
             .ok_or_else(|| Error::Invalid("the answer names no restore ID".to_owned()))?;
         let at_head = matches!(&reply, Reply::Changes { changes, .. }
             if changes.through == changes.head);
-        let was_downloading = self.client.is_downloading();
+        let was_downloading = self.data.client.is_downloading();
         let mut touched = match &reply {
             Reply::Changes { changes, .. } if !was_downloading => {
-                let held = &self.client.replica.confirmed().held;
+                let held = &self.data.client.replica.confirmed().held;
                 let received = changes.entries.iter().flat_map(|e| &e.batch.changes);
                 Touched::Keys(received.chain(held).map(|c| c.key.clone()).collect())
             }
@@ -478,17 +491,19 @@ impl Session {
         };
         let time = self.http.time();
         let response = Response { restore_id, reply };
-        self.client.handle(request, response, time, &mut random);
-        if was_downloading && !self.client.is_downloading() {
+        self.data
+            .client
+            .handle(request, response, time, &mut random);
+        if was_downloading && !self.data.client.is_downloading() {
             touched = Touched::All;
         }
         self.save(&touched)?;
-        let blocked = self.client.is_read_only()
-            || self.client.is_out_of_space()
-            || self.client.compaction_required();
-        let sent = blocked || !self.client.replica.has_unsent();
+        let blocked = self.data.client.is_read_only()
+            || self.data.client.is_out_of_space()
+            || self.data.client.compaction_required();
+        let sent = blocked || !self.data.client.replica.has_unsent();
         // An answer from a restored service makes the client forget its position and start again.
-        let settled = self.client.cursor().is_some() && !self.client.is_downloading();
+        let settled = self.data.client.cursor().is_some() && !self.data.client.is_downloading();
         Ok(at_head && sent && settled)
     }
 
@@ -498,8 +513,7 @@ impl Session {
         rest: &str,
         body: &[u8],
     ) -> Result<Vec<u8>, Error> {
-        self.place
-            .call(&mut self.http, Role::Member, method, rest, body)
+        self.away(|http, place, _| place.call(http, Role::Member, method, rest, body))
     }
 
     fn send(&mut self, request: &Request, wait_s: u64) -> Result<Reply, Error> {
@@ -536,7 +550,7 @@ impl Session {
     /// The batch in its envelope. A repeated batch has to be the same to the byte, so the envelope
     /// is stored before it is sent for the first time.
     fn sealed_batch(&mut self, batch: &Batch) -> Result<Vec<u8>, Error> {
-        if let Some(stored) = self.local.get("batch")?
+        if let Some(stored) = self.data.local.get("batch")?
             && let Some((op_id, envelope)) = stored.split_first_chunk::<16>()
             && *op_id == batch.op_id.0
         {
@@ -549,7 +563,7 @@ impl Session {
             .seal(Kind::Batch(batch.op_id), &encode_changes(&batch.changes)?)?;
         let mut stored = batch.op_id.0.to_vec();
         stored.extend(&envelope);
-        self.local.set("batch", &stored)?;
+        self.data.local.set("batch", &stored)?;
         Ok(envelope)
     }
 
@@ -605,7 +619,7 @@ impl Session {
                 "the snapshot needs a newer version of this program".to_owned(),
             ));
         }
-        self.local.set("pages_root", &manifest.pages_root)?;
+        self.data.local.set("pages_root", &manifest.pages_root)?;
         self.pages_root = Some(manifest.pages_root);
         self.pinned = Some(Instant::now());
         Ok(Reply::Manifest {
@@ -625,7 +639,7 @@ impl Session {
             .open(Kind::Page(snapshot, PageKind::Data, number), &envelope)?;
         let changes = decode_changes(&payload)?;
         let digest = page_digest(&envelope);
-        let mut digests = self.local.page_digests()?;
+        let mut digests = self.data.local.page_digests()?;
         if let Some(slot) = digests.get_mut(number as usize) {
             *slot = Some(digest);
         }
@@ -635,7 +649,7 @@ impl Session {
         {
             return Err(Error::Damaged("the snapshot"));
         }
-        self.local.save_page(number, digest, &changes)?;
+        self.data.local.save_page(number, digest, &changes)?;
         Ok(Reply::Page { changes })
     }
 
@@ -646,13 +660,9 @@ impl Session {
         through: Cursor,
         pages: &[Vec<Change>],
     ) -> Result<Reply, Error> {
-        let bytes = self.place.publish(
-            &mut self.http,
-            &self.identity.app,
-            (previous, snapshot),
-            through,
-            pages,
-        )?;
+        let bytes = self.away(|http, place, identity| {
+            place.publish(http, &identity.app, (previous, snapshot), through, pages)
+        })?;
         self.tail = (0, 0, bytes);
         Ok(Reply::Published)
     }

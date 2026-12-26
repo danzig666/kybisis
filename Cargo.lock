@@ -1315,6 +1315,7 @@ dependencies = [
  "aws-lc-rs",
  "clap",
  "getrandom 0.4.4",
+ "http",
  "kybisis-core",
  "qrcodegen",
  "rusqlite",
