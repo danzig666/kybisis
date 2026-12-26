@@ -168,6 +168,10 @@ jobs:
           KYBISIS_STORE: userscript
       # The interface, in the Chrome that the machine has.
       - run: npm run test:browser -w js
+      # The extension, in both browsers that the machine has.
+      - run: npm test -w extension
+        env:
+          KYBISIS_BROWSERS: chrome,firefox
 
   javascript:
     strategy:
@@ -184,6 +188,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci
       - run: npm run check -w js
+      - run: npm run check -w extension
+      - run: npm run build -w extension
       - run: npm test -w js
       - run: npm test -w prototypes/probe
 

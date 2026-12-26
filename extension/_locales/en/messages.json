@@ -1,0 +1,67 @@
+{
+  "name": {
+    "message": "Kybisis list"
+  },
+  "description": {
+    "message": "Save pages to a list that your own devices share, end-to-end encrypted, through a server you choose."
+  },
+  "save": {
+    "message": "Save this page"
+  },
+  "more": {
+    "message": "Whole list and devices"
+  },
+  "pages": {
+    "message": "Saved pages"
+  },
+  "empty": {
+    "message": "Nothing saved yet."
+  },
+  "remove": {
+    "message": "Remove"
+  },
+  "devicesTitle": {
+    "message": "Share with other devices"
+  },
+  "server": {
+    "message": "Address of your Kybisis server"
+  },
+  "use": {
+    "message": "Use this server"
+  },
+  "notAnAddress": {
+    "message": "This is not the address of a server. It looks like https://sync.example.org."
+  },
+  "removeOne": {
+    "message": "Remove “$TITLE$”",
+    "placeholders": {
+      "title": {
+        "content": "$1"
+      }
+    }
+  },
+  "notAllowed": {
+    "message": "Without your permission, the extension cannot use $HOST$.",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "allow": {
+    "message": "Allow access to $HOST$",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "notSaved": {
+    "message": "This could not be saved: $REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  }
+}

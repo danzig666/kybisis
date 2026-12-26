@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Kybisis</title>
+<link rel="stylesheet" href="page.css">
+<body>
+<main>
+  <h1 data-text="pages"></h1>
+  <p id="empty" data-text="empty" hidden></p>
+  <ul id="list"></ul>
+  <h2 data-text="devicesTitle"></h2>
+  <form>
+    <label for="server" data-text="server"></label>
+    <input id="server" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://sync.example.org">
+    <button data-text="use"></button>
+  </form>
+  <p id="problem" role="alert"></p>
+  <button id="allow" hidden></button>
+  <div id="devices"></div>
+</main>
+<script src="page.js"></script>
+</body>
+</html>

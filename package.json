@@ -1,5 +1,5 @@
 {
   "name": "kybisis-workspace",
   "private": true,
-  "workspaces": ["js", "prototypes/probe"]
+  "workspaces": ["js", "extension", "prototypes/probe"]
 }

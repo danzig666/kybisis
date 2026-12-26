@@ -1,0 +1,25 @@
+{
+  "name": "kybisis-extension",
+  "version": "0.1.0",
+  "license": "MPL-2.0",
+  "private": true,
+  "type": "module",
+  "description": "A list of saved pages for Chrome and Firefox, shared with Kybisis.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "node build.mjs",
+    "test": "node build.mjs --test && node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@noble/hashes": "2.5.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "typescript": "^7.1.0"
+  }
+}

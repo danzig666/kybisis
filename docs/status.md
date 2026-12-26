@@ -111,6 +111,13 @@ answers, also for the notes and repairs.
 | A television pairs with a phone or the command line without typing, and with another television by digits | Done in a real television app, rdtnative, running in its simulator: two simulated televisions and the command line on one computer, over plain HTTP. The two connected by digits, and the command line joined by typing the number a television showed. Changes made offline, declining, removal by another device, a restored server and moving to another server worked too. **Open:** real televisions, a server with HTTPS, a phone, and in that app a QR code, a recovery sheet and managing devices. **Not tried in it:** suspending, reinstalling, a full disk and an interrupted first copy. A device that disconnects itself stays in the others' list until an administrator removes it. |
 | Favourites, `admin_pub` and membership survive reboots | Done for restarts of the app, also when it is killed. **Open:** a real reboot. |
 
+## 0.6
+
+| Asked for | State |
+|---|---|
+| Chrome and Firefox extensions | A first [extension](../extension) that saves pages to a list, with the panel for connecting devices. [Tests](../extension/test) load the packages into real browsers. They run with permission for the test server, so **not tested:** the browser's question for that permission. **Open:** bookmarks, icons, encryption of the local copy with a key that scripts cannot read, and publishing in the browsers' stores. |
+| Both browsers and the command line share one list across forced background termination | Chrome and Firefox each share a list with the command line, while the tests end the background at many moments, also in the middle of its work. Alarms send and fetch without an open page. **Open:** both browsers in one list, and a browser that ends completely. |
+
 ## Measurements
 
 Native probe (`tools/probe`), run from the command line on an LG C3 TV with webOS 10.2.2:
