@@ -18,7 +18,7 @@ use kybisis_core::sign::Role;
 use kybisis_core::sync::{Batch, Changes, Cursor, Entry, PAGE, Reply, Request, Response, Status};
 use kybisis_core::wire::{
     Append, Code, Create, Manifest, Page, Snapshot, Usage, decode_changes, encode_changes,
-    from_text, to_text,
+    from_text, password_key, to_text,
 };
 
 use crate::data::{Held, NOWHERE};
@@ -208,18 +208,22 @@ pub(crate) fn sealed_list(place: &Place, roster: &Roster) -> Result<Vec<u8>, Err
 
 impl Session {
     /// Creates a vault with a setup link from the operator, or with nothing but the address of a
-    /// service that lets anyone do so. `name` is what the other devices call this one.
+    /// service that lets anyone do so, or whose `password` this is. `name` is what the other devices
+    /// call this one.
     pub fn create(
         dial: &Dial,
         path: &Path,
         link: &str,
+        password: Option<&str>,
         app: &str,
         name: &str,
     ) -> Result<Session, Error> {
         let delivery = DeliveryKey::new(random());
         if link.starts_with("http") && !link.contains('#') {
             let origin = link.trim_end_matches('/');
-            return Session::found(dial, path, origin, app, name, delivery, None);
+            let wrong = || Error::Refused(Code::NotAllowed.into());
+            let key = password.map(|p| password_key(origin, p).ok_or_else(wrong));
+            return Session::found(dial, path, origin, app, name, delivery, key.transpose()?);
         }
         let (origin, token) = setup_link(link)?;
         Session::found(dial, path, &origin, app, name, delivery, Some(token))

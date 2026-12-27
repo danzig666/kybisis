@@ -84,6 +84,7 @@ export class Server {
       dir: join(this.dir, "data"),
       vars: {
         CREATE: /create = "(\w+)"/.exec(top)?.[1] ?? "key",
+        PASSWORD: /password = "(.*)"/.exec(top)?.[1] ?? "",
         OPEN_VAULTS: /open_vaults = (\d+)/.exec(storage)?.[1] ?? 100,
         BROWSER_ORIGINS: pages.join(" "),
         ORIGIN: this.origin,

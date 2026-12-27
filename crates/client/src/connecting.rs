@@ -8,7 +8,7 @@ use std::time::Instant;
 use kybisis_core::connect::{Digits, Introduction, PERSONAL, Plan, SHARED};
 use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::recovery::RecoveryCode;
-use kybisis_core::wire::Code;
+use kybisis_core::wire::{Code, password_key};
 use qrcodegen::{QrCode, QrCodeEcc};
 
 use crate::app::{Inner, State};
@@ -28,11 +28,13 @@ pub enum Trouble {
     Offline,
     /// This device was not allowed to connect others.
     NotAdmin,
-    /// Neither device is connected yet. One of them needs a setup link first.
+    /// Neither device is connected yet. One of them has to be the first, see [`Connecting::create`].
     NoVault,
-    /// The service makes a vault only for whoever has a setup link, or there is no service yet. The
-    /// link can be entered now.
+    /// The service makes a vault only for whoever has its password or a setup link. Or there is no
+    /// service yet, and it takes a link. Either can be entered now.
     NeedsLink,
+    /// The service has another password, or none. The right one can be entered now.
+    WrongPassword,
     TwoVaults,
     SameVault,
     /// The setup link was used already or is too old.
@@ -170,11 +172,16 @@ impl Connecting {
     }
 
     /// Something the user typed, pasted or scanned: digits, or any link that this library makes.
+    /// After [`Trouble::NeedsLink`] and [`Trouble::WrongPassword`], a password or a setup link.
     pub fn enter(&self, text: &str) {
         let text = text.trim().to_owned();
-        self.0
-            .next(Step::Checking)
-            .spawn(move |run| run.enter(&text));
+        let is_first = self.0.present().is_asking();
+        self.0.next(Step::Checking).spawn(move |run| {
+            if is_first && !text.contains("/c#") {
+                return run.use_password(&text);
+            }
+            run.enter(&text, is_first)
+        });
     }
 
     /// The user has compared the values. If this device is let in, `merge` tells whether its records
@@ -296,6 +303,18 @@ impl Flow {
 }
 
 impl Present {
+    /// Whether the first device is asked for a password or a link.
+    fn is_asking(&self) -> bool {
+        use Trouble::{NeedsLink, WrongPassword};
+        matches!(
+            self.step,
+            Step::Code {
+                trouble: Some(NeedsLink | WrongPassword),
+                ..
+            }
+        )
+    }
+
     fn move_on(&mut self) {
         self.number += 1;
         let interrupt = std::mem::take(&mut self.interrupt);
@@ -455,33 +474,67 @@ impl Run {
         // An earlier attempt may have made it, or will once the service can be reached.
         if inner.origin().is_none() {
             let Some(origin) = self.relay() else {
-                self.show(About::trouble(Trouble::NeedsLink));
+                self.ask(Trouble::NeedsLink);
                 return Ok(());
             };
-            let key = DeliveryKey::new(crate::http::random());
-            match inner.call(move |worker| worker.found(&origin, key, None))? {
-                Err(Error::Refused(f)) if f.code == Code::NotAllowed => {
-                    self.show(About::trouble(Trouble::NeedsLink));
+            // The password only goes to a service that wants one.
+            if !self.found(origin.clone(), None)? {
+                let password = inner.options.password.as_deref();
+                let key = password.and_then(|p| password_key(&origin, p));
+                if key.is_none() || !self.found(origin, key)? {
+                    self.ask(Trouble::NeedsLink);
                     return Ok(());
                 }
-                other => other?,
             }
         }
         self.finish()
     }
 
-    fn enter(&self, text: &str) -> Result<(), Error> {
-        let inner = self.inner();
+    /// Whether the service has made a vault. It refuses if it wants something else than `token`.
+    fn found(&self, origin: String, token: Option<[u8; 16]>) -> Result<bool, Error> {
+        let key = DeliveryKey::new(crate::http::random());
+        let made = self
+            .inner()
+            .call(move |worker| worker.found(&origin, key, token))?;
+        match made {
+            Err(Error::Refused(f)) if f.code == Code::NotAllowed => Ok(false),
+            other => other.map(|()| true),
+        }
+    }
+
+    /// Has the user enter a password or a link. A code would not help the first device.
+    fn ask(&self, trouble: Trouble) {
+        self.set(Step::Code {
+            code: None,
+            trouble: Some(trouble),
+            is_renewed: false,
+            is_created: false,
+        });
+    }
+
+    fn use_password(&self, password: &str) -> Result<(), Error> {
+        let Some(origin) = self.relay() else {
+            self.ask(Trouble::NeedsLink);
+            return Ok(());
+        };
+        let key = password_key(&origin, password);
+        if key.is_none() || !self.found(origin, key)? {
+            self.ask(Trouble::WrongPassword);
+            return Ok(());
+        }
+        self.finish()
+    }
+
+    /// `is_first`: the user has said that there is no other device.
+    fn enter(&self, text: &str, is_first: bool) -> Result<(), Error> {
         if text.contains("/c#setup=") {
             let (origin, token) = setup_link(text)?;
-            let key = DeliveryKey::new(crate::http::random());
-            let made = inner.call(move |worker| worker.found(&origin, key, Some(token)))?;
-            match made {
-                Err(Error::Refused(f)) if f.code == Code::NotAllowed => {
-                    self.show(About::trouble(Trouble::SetupRefused));
-                    return Ok(());
-                }
-                other => other?,
+            if !self.found(origin, Some(token))? {
+                self.show(About::trouble(Trouble::SetupRefused));
+                return Ok(());
+            }
+            if is_first {
+                return self.finish();
             }
             self.show(About {
                 is_created: true,

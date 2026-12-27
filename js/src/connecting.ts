@@ -8,6 +8,7 @@ import type { Kybisis, State } from "./kybisis.ts";
 import { readSheet, recover } from "./members.ts";
 import { newDevice, read, show, type Met } from "./relay.ts";
 import { Cancelled, isRefusal, SyncError, type Reason } from "./service.ts";
+import { passwordKey } from "./wire.ts";
 
 /** What went wrong, for the user. */
 export type Trouble =
@@ -16,12 +17,17 @@ export type Trouble =
   | "offline"
   /** This device was not allowed to connect others. */
   | "not admin"
-  /** Neither device is connected yet. One of them needs a setup link first. */
+  /** Neither device is connected yet. One of them has to be the first, see `create`. */
   | "no vault"
   | "two vaults"
   | "same vault"
-  /** The service makes a vault only for whoever has a setup link, or there is no service yet. It can be entered now. */
+  /**
+   * The service makes a vault only for whoever has its password or a setup link. Or there is no service yet, and it
+   * takes a link. Either can be entered now.
+   */
   | "needs link"
+  /** The service has another password, or none. The right one can be entered now. */
+  | "wrong password"
   /** The setup link was used already or is too old. */
   | "setup refused"
   /** The service lets this address make no more vaults for now. */
@@ -79,6 +85,10 @@ export interface Code {
 const troubleOf = (error: unknown): Trouble =>
   error instanceof SyncError ? (error.reason ?? (error.problem === "offline" ? "offline" : "failed")) : "failed";
 
+/** Whether the first device is asked for a password or a link. */
+export const isAsking = (step: Step): boolean =>
+  step.is === "code" && (step.trouble === "needs link" || step.trouble === "wrong password");
+
 /** The promises of its methods end when the next step is there. What went wrong is in that step. */
 export class Connecting {
   private readonly sync: Kybisis;
@@ -135,12 +145,11 @@ export class Connecting {
       const { relay } = this;
       // An earlier attempt may have made it, or will once the service can be reached.
       if (session.isFree) {
-        if (!relay) return await this.retry(signal, { trouble: "needs link" });
-        try {
-          await session.found(relay, this.name, session.host.random(32));
-        } catch (error) {
-          if (!isRefusal(error, "not_allowed")) throw error;
-          return await this.retry(signal, { trouble: "needs link" });
+        if (!relay) return this.ask(signal, "needs link");
+        // The password only goes to a service that wants one.
+        if (!(await this.found(relay))) {
+          const key = passwordKey(relay, this.sync.password ?? "");
+          if (!key || !(await this.found(relay, key))) return this.ask(signal, "needs link");
         }
       }
       await this.finish(signal);
@@ -149,11 +158,39 @@ export class Connecting {
     }
   }
 
-  /** Something the user typed, pasted or scanned: digits, or any link that this library makes. */
+  /** Whether the service has made a vault. It refuses if it wants something else than `authorization`. */
+  private async found(origin: string, authorization?: Uint8Array): Promise<boolean> {
+    const { session } = this.sync;
+    try {
+      await session.found(origin, this.name, session.host.random(32), authorization);
+      return true;
+    } catch (error) {
+      if (isRefusal(error, "not_allowed")) return false;
+      throw error;
+    }
+  }
+
+  /** Has the user enter a password or a link. A code would not help the first device. */
+  private ask(signal: AbortSignal, trouble: Trouble): void {
+    this.set(signal, { is: "code", code: undefined, trouble, isRenewed: false, isCreated: false });
+  }
+
+  /**
+   * Something the user typed, pasted or scanned: digits, or any link that this library makes. After `needs link` and
+   * `wrong password`, a password or a setup link.
+   */
   async enter(text: string): Promise<void> {
+    const isFirst = isAsking(this.present);
     const signal = this.next({ is: "checking" });
     try {
       const { session } = this.sync;
+      if (isFirst && text.indexOf("/c#") < 0) {
+        const { relay } = this;
+        if (!relay) return this.ask(signal, "needs link");
+        const key = passwordKey(relay, text);
+        if (!key || !(await this.found(relay, key))) return this.ask(signal, "wrong password");
+        return await this.finish(signal);
+      }
       if (text.indexOf("/c#setup=") >= 0) {
         try {
           await session.create(text, this.name);
@@ -161,6 +198,7 @@ export class Connecting {
           if (!isRefusal(error, "not_allowed")) throw error;
           return await this.retry(signal, { trouble: "setup refused" });
         }
+        if (isFirst) return await this.finish(signal);
         void this.sync.connected();
         await this.retry(signal, { isCreated: true });
       } else if (text.indexOf("/c#recover=") >= 0 || isSheetCode(text)) {

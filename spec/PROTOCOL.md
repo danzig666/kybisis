@@ -529,7 +529,13 @@ All below `/v1/vaults/{vault}` and signed by a member unless the row says someth
 - A pin lasts ten minutes. Pinning again extends it.
 - `authorization` in *create* is the one-time value from the operator's link,
   `{origin}/c#setup={base64url of 16 bytes}`. The part after `#` never reaches the server by itself.
-  Without it, *create* gets `not_allowed`, except where `create` in *info* is `open`. There the service
+  Or it is made from the service's password, if it has one, which works any number of times: the first 16
+  bytes of SHA-256(`kybisis/password/v1` || 0x00 || origin || 0x00 || password). A password has 8 to 200
+  characters from U+0020 to U+007E, without spaces around it. For `https://sync.example.org` and
+  `correct horse` that is `732140f976090eedb0524fda1ed250d1` in hexadecimal. Another service that gets to see
+  it cannot use it here. *info* says `key` for such a service. A new vault without a valid link counts against
+  the limit of its address, so that nobody can guess for long.
+  Without `authorization`, *create* gets `not_allowed`, except where `create` in *info* is `open`. There the service
   limits how many vaults one address makes (`rate_limited`) and how many there are (`not_allowed`). After
   either there is no such vault, because repeating a *create* that had arrived succeeds. A service that has
   no room for more says `key` in *info*.

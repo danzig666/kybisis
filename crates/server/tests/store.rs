@@ -25,6 +25,7 @@ const LIMITS: Limits = Limits {
     tail_entries: 1024,
     staging_pool: 64 * MIB,
     open_vaults: 0,
+    password: None,
 };
 const CELL: u32 = 5;
 const MANIFEST: usize = 100;

@@ -429,7 +429,7 @@ impl Service {
             ("version", env!("CARGO_PKG_VERSION").to_owned()),
             ("origin", config.origin.clone()),
             ("certificate", certificate),
-            ("new vaults", config.create.name().to_owned()),
+            ("new vaults", config.creators().to_owned()),
             ("vaults", totals.vaults.to_string()),
             ("awaiting confirmation", totals.held.to_string()),
             ("default allowance", mebibytes(default)),

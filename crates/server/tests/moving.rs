@@ -112,7 +112,15 @@ impl Case {
 
     fn create(&self, name: &str) -> Session {
         let link = self.world.link(0);
-        Session::create(&self.dial, &self.dir.path().join(name), &link, "test", name).unwrap()
+        Session::create(
+            &self.dial,
+            &self.dir.path().join(name),
+            &link,
+            None,
+            "test",
+            name,
+        )
+        .unwrap()
     }
 
     fn add(&self, name: &str, other: &mut Session, is_admin: bool) -> Session {

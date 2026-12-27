@@ -29,7 +29,7 @@ export async function command(cell: Cell, request: Request, url: URL): Promise<A
         vault: toText(id), held, usedBytes: usage.used, limitBytes: usage.limit, isDefault: usage.inherited,
       }));
       return json({
-        origin: cell.origin(url), create: cell.create, defaultBytes: store.defaultBytes, databaseBytes: cell.db.size,
+        origin: cell.origin(url), create: cell.creators, defaultBytes: store.defaultBytes, databaseBytes: cell.db.size,
         waiting: cell.waiters, vaults,
       });
     }

@@ -7,7 +7,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import type { Bytes } from "../../js/src/bytes.ts";
 import type { Value } from "../../js/src/cbor.ts";
 import { base64, fromText, toText } from "../../js/src/http.ts";
-import { encodeNotes, VERSION } from "../../js/src/wire.ts";
+import { encodeNotes, passwordKey, VERSION } from "../../js/src/wire.ts";
 import { AHEAD_S, checkTime, Replays, verify, type Signature } from "./auth.ts";
 import { command } from "./operator.ts";
 import { MAX_MESSAGE, Relay, spend, type Seat } from "./relay.ts";
@@ -29,6 +29,8 @@ export interface Env {
   ORIGIN?: string;
   /** A secret. Without it there are no operator's commands. */
   OPERATOR_KEY?: string;
+  /** A secret. Creates vaults like a link does, but any number of them. */
+  PASSWORD?: string;
 }
 
 /** Transitions an administrator hands over at once. */
@@ -82,7 +84,8 @@ export class Cell extends DurableObject<Env> {
     this.db = new Database(ctx.storage.sql);
     const settings = {
       defaultMib: Number(env.DEFAULT_VAULT_MIB),
-      openVaults: CREATE === "open" ? Number(env.OPEN_VAULTS) : 0,
+      // A password that nobody needs would only look like protection.
+      openVaults: CREATE === "open" && !env.PASSWORD ? Number(env.OPEN_VAULTS) : 0,
     };
     this.store = ctx.storage.transactionSync(() => new Store(this.db, settings, random));
     this.relay = new Relay(this.db);
@@ -261,6 +264,13 @@ export class Cell extends DurableObject<Env> {
     }));
   }
 
+  /** Who can create vaults, for the operator. */
+  get creators(): string {
+    if (this.create === "closed") return "nobody";
+    if (this.env.PASSWORD) return "with the password or a link";
+    return this.create === "open" ? "anyone who has the address" : "with a link";
+  }
+
   get operatorKey(): string | undefined {
     return this.env.OPERATOR_KEY;
   }
@@ -339,8 +349,9 @@ export class Cell extends DurableObject<Env> {
         const create = readCreate(body);
         // Repeating a request that had arrived costs nothing. So whoever is told to come back later knows that
         // there is no vault.
-        if (!create.authorization && !store.exists(id)) spend(this.db, "vaults", from, now);
-        return change(() => store[action](id, create, now));
+        if (!store.exists(id) && !store.hasLink(create, now)) spend(this.db, "vaults", from, now);
+        const password = passwordKey(this.origin(url), this.env.PASSWORD ?? "");
+        return change(() => store[action](id, create, now, password));
       }
       case "read":
         return this.read(id, found.after, found.waitS);

@@ -39,8 +39,11 @@ sudo ./kybisis install --domain sync.example.org --agree-tos
 
 `--agree-tos` accepts the terms of Let's Encrypt, which issues the certificate. `--dry-run` shows what
 would be done. The installer creates the user `kybisis`, puts the program in `/usr/local/bin`, writes
-`/etc/kybisis/kybisis.toml` and a systemd unit, waits for the certificate and prints a link for the
-first app. Data is in `/var/lib/kybisis`.
+`/etc/kybisis/kybisis.toml` and a systemd unit, waits for the certificate and prints a password. Data is in
+`/var/lib/kybisis`.
+
+Enter the address in your apps. The first device of each app asks for the password. All others connect to that one
+and do not need it.
 
 To **update**, run the same command with the new program. It keeps configuration and data.
 
@@ -129,7 +132,8 @@ are errors.
 | `origin` | | What apps connect to, such as `https://sync.example.org`. Do not change it later: devices store it. |
 | `listen` | | Address and port |
 | `data_dir` | | Relative to the configuration file |
-| `create` | `"key"` | `"key"`: a new vault needs a link. `"open"`: anyone who reaches the service can make one, so apps need only its address. `"closed"`: no new vaults. |
+| `create` | `"key"` | `"key"`: a new vault needs the password or a link. `"open"`: as long as there is no password, anyone who reaches the service can make one. Only for a service that strangers cannot reach. `"closed"`: no new vaults. |
+| `password` | | What the first device of an app needs, 8 to 200 characters. Apps can [have it built in](apps.md#the-password). An address can make ten vaults at once, and then one every ten minutes. Wrong passwords count too. |
 | `browser_origins` | `[]` | Web pages that may use the service, such as `["https://app.example"]` |
 | `max_connections` | `4096` | |
 | `relay` | `true` | Devices can meet here to connect. It passes on small encrypted messages for ten minutes and stores nothing on disk. |
@@ -143,7 +147,7 @@ are errors.
 | `[storage] read_page_kib` | `1024` | Largest answer to one read of the log |
 | `[storage] max_tail_entries` | `1024` | A device has to compact at this length of the log |
 | `[storage] staging_pool_mib` | `512` | Shared by all unfinished uploads |
-| `[storage] open_vaults` | `100` | With `create = "open"`: from this many vaults on, a new one needs a link. Vaults cannot be removed yet, so raise this when it is reached. One address can make ten at once, and then one every ten minutes. |
+| `[storage] open_vaults` | `20` | With `create = "open"`: from this many vaults on, a new one needs a link. Vaults cannot be removed yet, so raise this when it is reached. |
 | `[storage] disk_reserve_mib` | `1024` | Writes stop when less is free |
 | `[backup] keep` | `7` | Daily copies in `data_dir/backups`. `0` turns them off. |
 

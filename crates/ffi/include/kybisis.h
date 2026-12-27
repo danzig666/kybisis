@@ -132,6 +132,9 @@ typedef struct KybOptions {
   void *changed_context;
   /* NULL for the one of this library. */
   const KybTransport *transport;
+  /* The password of the service, if the app knows it. Then the user of the first device is not asked.
+   * Whoever has the app can find it there, so it only keeps out those who do not. Can be empty. */
+  KybText password;
 } KybOptions;
 
 /* Opens what is stored on this device. It does not wait for the network. */
@@ -443,8 +446,11 @@ typedef enum KybTrouble {
   /* The service lets this address make no more vaults for now. */
   KYB_TROUBLE_TOO_MANY = 15,
   KYB_TROUBLE_FAILED = 16,
-  /* The service makes a vault only for whoever has a setup link. It can be entered now. */
-  KYB_TROUBLE_NEEDS_LINK = 17
+  /* The service makes a vault only for whoever has its password or a setup link. Either can be entered
+   * now. */
+  KYB_TROUBLE_NEEDS_LINK = 17,
+  /* The right password can be entered now. */
+  KYB_TROUBLE_WRONG_PASSWORD = 18
 } KybTrouble;
 
 /* What is not about the present step is 0, false or empty. */

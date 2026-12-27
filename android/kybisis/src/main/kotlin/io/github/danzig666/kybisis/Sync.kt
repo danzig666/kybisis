@@ -39,7 +39,9 @@ class Sync private constructor(options: Options, network: Network) {
          *
          * [app] must never change. [relay] is a server where codes for connecting are exchanged. With
          * [isLive], a request stays open while the app is visible, so that changes from other devices arrive
-         * within a second. Without it, they arrive when the app opens, and about once an hour.
+         * within a second. Without it, they arrive when the app opens, and about once an hour. With the
+         * [password] of the server, the user of the first device is not asked for it. Whoever has the app can
+         * find it there.
          */
         fun start(
             application: Application,
@@ -48,10 +50,11 @@ class Sync private constructor(options: Options, network: Network) {
             deviceName: String = Build.MODEL,
             isShared: Boolean = false,
             isLive: Boolean = false,
+            password: String? = null,
         ): Sync {
             check(current == null) { "it was started already" }
             val file = File(application.noBackupFilesDir, "kybisis.db")
-            val sync = open(Options(file.path, app, deviceName, relay, isShared, isLive))
+            val sync = open(Options(file.path, app, deviceName, relay, isShared, isLive, password))
             current = sync
             Presence(application, sync.kybisis).begin()
             return sync

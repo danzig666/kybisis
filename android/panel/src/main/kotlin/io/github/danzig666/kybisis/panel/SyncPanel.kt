@@ -255,6 +255,7 @@ private fun textOf(trouble: Trouble) = when (trouble) {
     Trouble.NOT_ADMIN -> R.string.kybisis_trouble_not_admin
     Trouble.NO_VAULT -> R.string.kybisis_trouble_no_vault
     Trouble.NEEDS_LINK -> R.string.kybisis_trouble_needs_link
+    Trouble.WRONG_PASSWORD -> R.string.kybisis_trouble_wrong_password
     Trouble.TWO_VAULTS -> R.string.kybisis_trouble_two_vaults
     Trouble.SAME_VAULT -> R.string.kybisis_trouble_same_vault
     Trouble.SETUP_REFUSED -> R.string.kybisis_trouble_setup_refused
@@ -474,11 +475,11 @@ private fun ShowCode(model: PanelModel, step: Step.ShowCode, remote: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (remote) {
+        if (remote && !step.asks) {
             step.code?.let { Shown(it, canCopy = false) }
             DigitPad(model)
         } else {
-            Enter(model)
+            Enter(model, step.asks)
             step.code?.let { Shown(it, canCopy = true) }
         }
     }
@@ -522,7 +523,7 @@ private fun Picture(code: Code) {
 }
 
 @Composable
-private fun Enter(model: PanelModel) = Column(
+private fun Enter(model: PanelModel, isPassword: Boolean) = Column(
     Modifier.widthIn(max = 400.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
 ) {
@@ -530,8 +531,8 @@ private fun Enter(model: PanelModel) = Column(
         model.typed,
         { model.typed = it },
         Modifier.fillMaxWidth(),
-        label = { Text(stringResource(R.string.kybisis_enter)) },
-        placeholder = { Text(stringResource(R.string.kybisis_enter_hint)) },
+        label = { Text(stringResource(if (isPassword) R.string.kybisis_password else R.string.kybisis_enter)) },
+        placeholder = { if (!isPassword) Text(stringResource(R.string.kybisis_enter_hint)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { model.enter() }),

@@ -36,6 +36,8 @@ const HERE: &str = "here";
 struct Settings {
     origin: String,
     create: String,
+    #[serde(default)]
+    password: String,
     relay: bool,
     default_vault_mib: i64,
     staging_pool_mib: u32,
@@ -50,7 +52,7 @@ impl Settings {
             let entries = entries.into_iter().map(|(k, v)| (k.to_owned(), v));
             entries.collect::<toml::Table>()
         };
-        let config = table(vec![
+        let mut config = table(vec![
             ("origin", self.origin.trim_end_matches('/').into()),
             ("listen", "0.0.0.0:8787".into()),
             ("data_dir", ".".into()),
@@ -75,6 +77,10 @@ impl Settings {
                 table(vec![("keep", self.daily_backups.into())]).into(),
             ),
         ]);
+        let password = self.password.trim();
+        if !password.is_empty() {
+            config.insert("password".to_owned(), password.into());
+        }
         format!("# Made from the settings in Home Assistant at every start.\n{config}")
     }
 }
@@ -294,6 +300,10 @@ mod tests {
         let config = Config::load(&prepare(OPTIONS).unwrap()).unwrap();
         assert_eq!(config.origin, "https://sync.example.org");
         assert_eq!(config.storage.default_vault_mib, 64);
+        assert_eq!(config.password, None);
+        let with = OPTIONS.replacen("\"relay\"", "\"password\": \"correct horse\", \"relay\"", 1);
+        let config = Config::load(&prepare(&with).unwrap()).unwrap();
+        assert_eq!(config.password.as_deref(), Some("correct horse"));
         for (from, to, why) in [
             ("https://sync.example.org/", "", "such as https://"),
             ("https:", "http:", "https"),
@@ -304,6 +314,11 @@ mod tests {
                 "origin",
             ),
             ("64", "0", "default_vault_mib"),
+            (
+                "\"relay\"",
+                "\"password\": \"short\", \"relay\"",
+                "password must",
+            ),
         ] {
             let error = prepare(&OPTIONS.replacen(from, to, 1)).unwrap_err();
             assert!(error.contains(why), "{to}: {error}");

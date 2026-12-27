@@ -7,11 +7,30 @@ use std::collections::BTreeMap;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use sha2::{Digest, Sha256};
 
 use crate::cbor::{self, Error, Value};
 use crate::ids::{OpId, SnapshotId};
 use crate::replica::Change;
 use crate::sync::Cursor;
+
+/// The `authorization` of a creation with the password of the service at `origin`. No other service
+/// can use it. None if it cannot be a password, which has 8 to 200 characters that every keyboard
+/// has.
+pub fn password_key(origin: &str, password: &str) -> Option<[u8; 16]> {
+    let password = password.trim();
+    let is_typable = password.bytes().all(|b| (0x20..0x7f).contains(&b));
+    if !is_typable || !(8..=200).contains(&password.len()) {
+        return None;
+    }
+    let digest = Sha256::new()
+        .chain_update("kybisis/password/v1\0")
+        .chain_update(origin)
+        .chain_update("\0")
+        .chain_update(password)
+        .finalize();
+    Some(digest[..16].try_into().expect("sixteen bytes"))
+}
 
 /// Protocol draft. Different drafts do not talk to each other.
 pub const VERSION: u64 = 1;
@@ -187,7 +206,7 @@ pub struct Create {
     /// The first device list, at revision 1. Empty for a successor, which gets its list when it
     /// takes over.
     pub roster: Vec<u8>,
-    /// From a setup link. Not part of what makes two creations equal.
+    /// From a setup link or [`password_key`]. Not part of what makes two creations equal.
     pub authorization: Option<[u8; 16]>,
 }
 
@@ -853,6 +872,20 @@ mod tests {
         };
         assert!(Upload::decode(&extra(upload.encode().unwrap())).is_err());
         assert!(Failure::decode(&extra(Failure::from(Code::Busy).encode())).is_ok());
+    }
+
+    #[test]
+    fn a_password_works_at_one_service() {
+        let key = password_key("https://sync.example.org", " correct horse\n");
+        let expected = 0x7321_40f9_7609_0eed_b052_4fda_1ed2_50d1_u128;
+        assert_eq!(key, Some(expected.to_be_bytes()));
+        assert_ne!(
+            key,
+            password_key("https://other.example.org", "correct horse")
+        );
+        for bad in ["", "seven77", "corr\u{e9}ct horse", "two\nlines"] {
+            assert_eq!(password_key("https://sync.example.org", bad), None);
+        }
     }
 
     #[test]

@@ -56,6 +56,9 @@ pub struct Options {
     pub device_name: String,
     /// Where codes for connecting are exchanged, such as `https://sync.example.org`.
     pub relay: Option<String>,
+    /// The password of that service, if the app knows it. Then the user of the first device is not
+    /// asked. Whoever has the app can find it there, so it only keeps out those who do not.
+    pub password: Option<String>,
     /// Whether anyone in the room can use this device, such as a television. If two new devices
     /// connect, the other one gets to manage them, unless both are shared.
     pub is_shared: bool,
@@ -74,6 +77,7 @@ impl Options {
             app: app.to_owned(),
             device_name: String::new(),
             relay: None,
+            password: None,
             is_shared: false,
             is_live: false,
             transport: None,

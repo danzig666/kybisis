@@ -65,8 +65,10 @@
     <string name="kybisis_trouble_old_sheet">This recovery code doesn\'t work any more. There may be a newer one.</string>
     <string name="kybisis_trouble_offline">The service can\'t be reached. Check the connection.</string>
     <string name="kybisis_trouble_not_admin">This device can\'t add others. Use a device that can.</string>
-    <string name="kybisis_trouble_no_vault">Neither device is connected yet. Enter a setup link from your sync server on one of them first.</string>
-    <string name="kybisis_trouble_needs_link">This sync server needs a setup link for a first device. Whoever runs it can make one. Enter it here.</string>
+    <string name="kybisis_trouble_no_vault">Neither device is connected yet. On one of them, choose that it is the first one.</string>
+    <string name="kybisis_trouble_needs_link">This sync server has a password for the first device. Whoever runs it knows it, or can make a setup link.</string>
+    <string name="kybisis_trouble_wrong_password">That isn\'t the password of this sync server. Capital letters matter.</string>
+    <string name="kybisis_password">Password or setup link</string>
     <string name="kybisis_trouble_two_vaults">Both devices are connected already, but not to each other. Disconnect one of them first.</string>
     <string name="kybisis_combine">Bring everything from here</string>
     <string name="kybisis_combine_sure">This device leaves the devices it is connected to now, and takes a copy of everything along. Nothing changes for them. After this, connect the two devices again.</string>

@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.core.app.ActivityOptionsCompat
 import io.github.danzig666.kybisis.Connecting
 import io.github.danzig666.kybisis.Edit
@@ -137,14 +138,17 @@ class SyncPanelTest {
     }
 
     @Test
-    fun `a first phone is asked for a link where it needs one`() {
-        server.start()
+    fun `a first phone is asked for the password or a link`() {
+        server.start(password = "correct horse")
         val phone = open("Phone")
         show(phone)
         press("Start syncing")
         press("No, this is the first one")
-        see("needs a setup link")
-        screen.onNodeWithText("Enter the code from the other device").performTextInput(server.setupLink())
+        see("has a password for the first device")
+        screen.onNodeWithText("Password or setup link").performTextInput("wrong password")
+        press("Continue")
+        see("That isn't the password")
+        screen.onNodeWithText("Password or setup link").performTextReplacement("correct horse")
         press("Continue")
         see("Ready. Now connect your other devices.")
     }

@@ -251,7 +251,7 @@ fn a01_two_apps_of_one_device_do_not_depend_on_each_other() {
     let create = |file: &str, app: &str| {
         let link = server.command(&["link"]).unwrap();
         let link = link.lines().next().unwrap();
-        Session::create(&dial(), &server.path(file), link, app, "television").unwrap()
+        Session::create(&dial(), &server.path(file), link, None, app, "television").unwrap()
     };
     let mut films = create("films.db", "org.example.films");
     let mut music = create("music.db", "org.example.music");
@@ -559,7 +559,7 @@ fn a_lost_answer_does_not_lose_a_new_vault() {
     proxy.allow(600);
     let path = server.path("a.db");
     assert!(matches!(
-        Session::create(&dial(), &path, link, "test", "a"),
+        Session::create(&dial(), &path, link, None, "test", "a"),
         Err(Error::Offline(_))
     ));
     proxy.allow(i64::MAX);
@@ -568,7 +568,7 @@ fn a_lost_answer_does_not_lose_a_new_vault() {
     assert_eq!(a.sync().unwrap(), Outcome::Current);
     // The link is used up, and a refused creation leaves nothing behind.
     let other = server.path("other.db");
-    let refused = Session::create(&dial(), &other, link, "test", "other");
+    let refused = Session::create(&dial(), &other, link, None, "test", "other");
     assert!(matches!(refused, Err(Error::Refused(f)) if f.code == Code::NotAllowed));
     assert!(!other.exists());
 }

@@ -386,6 +386,7 @@ pub struct KybOptions {
     changed: Option<extern "C" fn(*mut c_void)>,
     changed_context: *mut c_void,
     transport: *const KybTransport,
+    password: KybText,
 }
 
 /// The app's callback, until it is closed.
@@ -448,12 +449,13 @@ pub unsafe extern "C" fn kyb_open(options: *const KybOptions, app: *mut *mut Kyb
             return Err(invalid("a place for the app is missing"));
         }
         // SAFETY: The rules of the header, for all of these.
-        let (path, name, device_name, relay, transport) = unsafe {
+        let (path, name, device_name, relay, password, transport) = unsafe {
             (
                 text(given.path)?,
                 text(given.app)?,
                 text(given.device_name)?,
                 text(given.relay)?,
+                text(given.password)?,
                 given.transport.as_ref(),
             )
         };
@@ -463,6 +465,7 @@ pub unsafe extern "C" fn kyb_open(options: *const KybOptions, app: *mut *mut Kyb
         let mut options = Options::new(path, name);
         options.device_name = device_name.to_owned();
         options.relay = Some(relay.to_owned()).filter(|r| !r.is_empty());
+        options.password = Some(password.to_owned()).filter(|p| !p.is_empty());
         options.is_shared = given.is_shared;
         options.is_live = given.is_live;
         let mut host = None;
@@ -1267,6 +1270,7 @@ fn trouble(trouble: Trouble) -> i32 {
         Trouble::TooMany => 15,
         Trouble::Failed => 16,
         Trouble::NeedsLink => 17,
+        Trouble::WrongPassword => 18,
     }
 }
 
@@ -1926,6 +1930,7 @@ mod tests {
             changed: None,
             changed_context: std::ptr::null_mut(),
             transport: &transport,
+            password: NO_TEXT,
         };
         let mut app = std::ptr::null_mut();
         // SAFETY: As the header says.

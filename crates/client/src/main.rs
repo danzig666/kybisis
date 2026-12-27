@@ -26,9 +26,12 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Create a vault with a link from the operator of a service, or at an address where anyone can
+    /// Create a vault with a link from the operator of a service, or at its address
     Create {
         link: String,
+        /// The password of the service, if it wants one
+        #[arg(long)]
+        password: Option<String>,
         /// Name of the application the data belongs to
         #[arg(long)]
         app: String,
@@ -170,8 +173,14 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<(), Error> {
     let data = &cli.data;
     match cli.command {
-        Command::Create { link, app, name } => {
-            let session = Session::create(&Dial::system()?, data, &link, &app, &name)?;
+        Command::Create {
+            link,
+            password,
+            app,
+            name,
+        } => {
+            let (dial, password) = (Dial::system()?, password.as_deref());
+            let session = Session::create(&dial, data, &link, password, &app, &name)?;
             println!("Created vault {}", to_text(&session.vault().0));
         }
         Command::Connect {
