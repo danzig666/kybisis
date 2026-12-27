@@ -157,7 +157,7 @@ Not reached. What is missing needs people, not only code.
 
 | Asked for | State |
 |---|---|
-| Signed builds | [A workflow](../.github/workflows/release.yml) for the server and the command line on Linux and Windows, the web files, the extension and the Android sample, started by hand. It builds those for Linux and the web twice and compares them, and signs the checksums of all. Each file comes with a [list of its parts](../tools/parts.mjs) (SBOM, CycloneDX), which leaves out the standard libraries of Rust and C. It publishes nothing. **Open:** its first run, and builds for macOS. |
+| Signed builds | [A workflow](../.github/workflows/release.yml) for the server and the command line on Linux and Windows, the web files, the extension and the Android sample, started by hand. It builds those for Linux and the web twice and compares them, and signs the checksums of all. Each file comes with a [list of its parts](../tools/parts.mjs) (SBOM, CycloneDX), which leaves out the standard libraries of Rust and C. It publishes nothing. The [pre-releases](https://github.com/danzig666/kybisis/releases) are made of it. **Open:** builds for macOS. |
 | Stable protocol | **Open.** It waits for the independent review, and for a rule for old deletion markers. |
 | Published limits | [Measured load](load.md) and [the server's limits](server.md#how-much-it-can-take). |
 | Release gates | **Open:** a real television, phone and camera, a certificate from Let's Encrypt with public DNS, a real Home Assistant, and people who try it without help. |

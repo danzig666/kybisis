@@ -10,9 +10,9 @@ Without a machine for it, there is [a version for Cloudflare](cloudflare.md).
 
 ## Get the program
 
-There is no release yet. Either build it with `cargo build --release -p kybisis-server`, which needs
-Rust 1.89 and a C compiler, or take the artifact `kybisis-x86_64-unknown-linux-musl` or
-`kybisis-aarch64-unknown-linux-musl` from a run of the `ci` workflow on GitHub. Those run on any Linux.
+There are only [pre-releases for testing](https://github.com/danzig666/kybisis/releases) so far. Take
+`kybisis-x86_64-unknown-linux-musl` or `kybisis-aarch64-unknown-linux-musl`, which run on any Linux, or build it
+with `cargo build --release -p kybisis-server`, which needs Rust 1.89 and a C compiler.
 Build the server alone: a build of the whole workspace also puts the client's encryption code into it.
 
 ## Try it

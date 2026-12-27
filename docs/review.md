@@ -66,5 +66,5 @@ cargo run --release -p kybisis-sim -- random --schedules 100000 --seed 1
 
 `spec/fixtures` has an example for every format, with the keys that made it. A new one is made by `cargo run -p kybisis-fixtures`.
 
-Please report findings as an [issue](https://github.com/danzig666/kybisis/issues). There is no release yet, so nobody is
+Please report findings as an [issue](https://github.com/danzig666/kybisis/issues). There are only pre-releases for testing, so nobody is
 harmed by a public report. Every finding gets an entry in [plan-review.md](plan-review.md), with what was done about it.
