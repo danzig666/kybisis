@@ -43,7 +43,8 @@ pub struct Recent {
     pub at_ms: u64,
     /// Edits from here lost against those of another device. Otherwise they were made here.
     pub is_replaced: bool,
-    /// Empty if they were too large to keep. Then Undo cannot take them back, but a restore point can.
+    /// Empty if they were too large to keep. Then Undo cannot take them back, but a restore
+    /// point from before them can.
     pub changes: Vec<Changed>,
 }
 
@@ -231,9 +232,11 @@ impl Data {
         });
         let step = step.ok_or_else(|| Error::Invalid("there is nothing to undo".to_owned()))?;
         if step.changes.is_empty() {
-            return Err(Error::Invalid(
-                "this step was too large to keep. A restore point has what was before".to_owned(),
-            ));
+            let mut problem = "this step was too large to keep".to_owned();
+            if self.points()?.iter().any(|p| p.at_ms <= step.at_ms) {
+                problem += ". A restore point has what was before";
+            }
+            return Err(Error::Invalid(problem));
         }
         self.edit(|replica, op| {
             let mut changes = step.changes.into_iter();
@@ -452,6 +455,26 @@ mod tests {
             file.push(end);
             let _ = std::fs::remove_file(file);
         }
+    }
+
+    /// Only a restore point that exists is worth mentioning.
+    #[test]
+    fn a_first_step_that_is_too_large_promises_nothing() {
+        let mut held = Held::in_memory().unwrap();
+        let long = "x".repeat(40_000);
+        let add = |held: &mut Held, from: u32| {
+            let all = |r: &mut Replica, op: &mut dyn FnMut() -> OpId| {
+                (from..from + 4).try_for_each(|n| {
+                    r.put(key(&n.to_string()), fields(&[("f", &long)]), op(), TIME)
+                })
+            };
+            held.edit(all).unwrap();
+            held.undo(None, TIME).unwrap_err().to_string()
+        };
+        let problem = add(&mut held, 0);
+        assert!(held.points().unwrap().is_empty());
+        assert!(problem.contains("too large") && !problem.contains("restore point"));
+        assert!(add(&mut held, 4).contains("restore point"));
     }
 
     #[test]

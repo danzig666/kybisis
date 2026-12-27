@@ -91,18 +91,23 @@ pub fn list(dir: &Path) -> Vec<String> {
     found
 }
 
-/// Whether there is a backup from the last day. One from the future, made with a wrong clock, is none.
-pub fn is_recent(dir: &Path, now_ms: u64) -> bool {
-    let yesterday = stamp(now_ms.saturating_sub(24 * 3600 * 1000));
+/// The backups up to now, and those from the future. Those were made while the clock was wrong. How old they
+/// are is unknown, so they never count as the newest, and are never deleted in place of others.
+pub fn by_time(dir: &Path, now_ms: u64) -> (Vec<String>, Vec<String>) {
     let now = stamp(now_ms);
-    list(dir)
-        .iter()
-        .any(|made| yesterday < *made && *made <= now)
+    list(dir).into_iter().partition(|made| *made <= now)
 }
 
-/// Deletes the oldest until `keep` are left.
-pub fn prune(dir: &Path, keep: usize) -> std::io::Result<()> {
-    let backups = list(dir);
+/// Whether there is a backup from the last day.
+pub fn is_recent(dir: &Path, now_ms: u64) -> bool {
+    let yesterday = stamp(now_ms.saturating_sub(24 * 3600 * 1000));
+    let (until_now, _) = by_time(dir, now_ms);
+    until_now.last().is_some_and(|made| yesterday < *made)
+}
+
+/// Deletes the oldest until `keep` are left, not counting those from the future.
+pub fn prune(dir: &Path, keep: usize, now_ms: u64) -> std::io::Result<()> {
+    let (backups, _) = by_time(dir, now_ms);
     for old in &backups[..backups.len().saturating_sub(keep)] {
         fs::remove_dir_all(dir.join(format!("{PREFIX}{old}")))?;
     }
@@ -200,24 +205,86 @@ pub struct Restored {
 // it. Without that, the service would find no database between two steps, and begin an empty one.
 
 const READY: &str = "ready-";
+const BEFORE: &str = "before-";
+const RESTORING: &str = "restoring";
+
+fn beside(database: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
+    let (Some(dir), Some(stem)) = (database.parent(), database.file_stem()) else {
+        return Ok(Vec::new());
+    };
+    let start = format!("{}.", stem.to_string_lossy());
+    let all = fs::read_dir(dir)?.flatten().filter_map(|entry| {
+        let name = entry.file_name().into_string().ok()?;
+        Some((entry.path(), name.strip_prefix(&start)?.to_owned()))
+    });
+    Ok(all.collect())
+}
+
+/// Fails if there is no database, but something that a restore has left. The service would begin an empty
+/// one, and the vaults would seem to be gone. Call it after [`finish_restore`].
+pub fn check_present(database: &Path) -> Result<(), String> {
+    if database.exists() {
+        return Ok(());
+    }
+    let mut left: Vec<String> = beside(database)
+        .map_err(|e| format!("{}: {e}", database.display()))?
+        .into_iter()
+        .filter(|(_, name)| name.starts_with(BEFORE) || name == RESTORING)
+        .map(|(path, _)| path.display().to_string())
+        .collect();
+    if left.is_empty() {
+        return Ok(());
+    }
+    left.sort();
+    Err(format!(
+        "{} is missing, and a restore was not finished. Nothing was changed. Either restore a backup again, or \
+         rename the newest `{BEFORE}` file to {DATABASE} to go on with what was there before. To begin with \
+         nothing, move these files away: {}",
+        database.display(),
+        left.join(", ")
+    ))
+}
+
+/// A time for the names of a restore that begins now. No earlier one has used it: its copy of what was there
+/// before may be the only one.
+fn free_stamp(database: &Path, now_ms: u64) -> std::io::Result<String> {
+    let names: Vec<String> = beside(database)?
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    let mut ms = now_ms;
+    loop {
+        let made = stamp(ms);
+        let used = [READY, BEFORE].map(|kind| format!("{kind}{made}"));
+        // With the ends of the log files, too.
+        if !names
+            .iter()
+            .any(|n| used.iter().any(|u| n.starts_with(u.as_str())))
+        {
+            return Ok(made);
+        }
+        ms += 1000;
+    }
+}
 
 /// Finishes a restore that was interrupted, if there is one. Returns where the database that it replaced
 /// is. Call it before opening the database, with the data directory locked.
 pub fn finish_restore(database: &Path) -> Result<Option<PathBuf>, String> {
     let failed = |e: std::io::Error| format!("{}: {e}", database.display());
-    let (Some(dir), Some(stem)) = (database.parent(), database.file_stem()) else {
+    let Some(dir) = database.parent() else {
         return Ok(None);
     };
-    let start = format!("{}.{READY}", stem.to_string_lossy());
-    let ready = fs::read_dir(dir).map_err(failed)?.flatten().find_map(|e| {
-        let name = e.file_name().into_string().ok()?;
-        let made = name.strip_prefix(&start)?;
-        is_stamp(made).then(|| (e.path(), made.to_owned()))
-    });
+    let ready = beside(database)
+        .map_err(failed)?
+        .into_iter()
+        .find_map(|(path, name)| {
+            let made = name.strip_prefix(READY)?;
+            is_stamp(made).then(|| (path, made.to_owned()))
+        });
     let Some((ready, made)) = ready else {
         return Ok(None);
     };
-    let old = database.with_extension(format!("before-{made}"));
+    let old = database.with_extension(format!("{BEFORE}{made}"));
     // The log goes first. The new database must never be beside the log of the old one.
     for suffix in ["-wal", "-shm", ""] {
         let named = |path: &Path| {
@@ -260,7 +327,7 @@ pub fn restore(from: &Path, data_dir: &Path, database: &Path) -> Result<Restored
     {
         notes.extend(store::transitions(&db).unwrap_or_default());
     }
-    let fresh = database.with_extension("restoring");
+    let fresh = database.with_extension(RESTORING);
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", fresh.display());
     let _ = fs::remove_file(&fresh);
     fs::copy(&source, &fresh).map_err(|e| failed(&e))?;
@@ -303,7 +370,8 @@ pub fn restore(from: &Path, data_dir: &Path, database: &Path) -> Result<Restored
         .open(&fresh)
         .and_then(|f| f.sync_all())
         .map_err(|e| failed(&e))?;
-    let ready = database.with_extension(format!("{READY}{}", stamp(now_ms())));
+    let made = free_stamp(database, now_ms()).map_err(|e| failed(&e))?;
+    let ready = database.with_extension(format!("{READY}{made}"));
     fs::rename(&fresh, &ready).map_err(|e| failed(&e))?;
     let old = finish_restore(database)?.ok_or_else(|| failed(&"it is gone"))?;
     Ok(Restored {
@@ -363,12 +431,12 @@ mod tests {
         for time in &times {
             made(dir, &format!("{PREFIX}{time}"), &both);
         }
-        prune(dir, 9).unwrap();
+        prune(dir, 9, NOW).unwrap();
         assert_eq!(list(dir).len(), 5);
-        prune(dir, 2).unwrap();
+        prune(dir, 2, NOW).unwrap();
         assert_eq!(list(dir), [times[1].clone(), times[0].clone()]);
         assert_eq!(count(), strangers + 2);
-        prune(dir, 0).unwrap();
+        prune(dir, 0, NOW).unwrap();
         assert_eq!(count(), strangers);
     }
 
@@ -387,6 +455,53 @@ mod tests {
         assert!(!is_recent(dir.path(), NOW));
         add(NOW - 23 * HOUR);
         assert!(is_recent(dir.path(), NOW));
+        // Nor does it take the place of one that was just made.
+        add(NOW + 2000 * HOUR);
+        prune(dir.path(), 1, NOW).unwrap();
+        assert!(is_recent(dir.path(), NOW));
+        let (until_now, later) = by_time(dir.path(), NOW);
+        assert_eq!(until_now, [stamp(NOW - 23 * HOUR)]);
+        assert_eq!(later.len(), 2);
+        // In time, it is one like any other.
+        prune(dir.path(), 1, NOW + 3000 * HOUR).unwrap();
+        assert_eq!(list(dir.path()), [stamp(NOW + 2000 * HOUR)]);
+    }
+
+    #[test]
+    fn every_restore_has_names_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join(DATABASE);
+        let mut used = Vec::new();
+        for n in 0..5 {
+            let made = free_stamp(&database, NOW).unwrap();
+            assert!(is_stamp(&made) && !used.contains(&made), "{used:?}");
+            // Whatever is left of an earlier one.
+            let kind = ["before-", "ready-"][n % 2];
+            let end = ["", "", "-wal"][n % 3];
+            fs::write(database.with_extension(format!("{kind}{made}{end}")), "").unwrap();
+            used.push(made);
+        }
+        assert_eq!(used[0], stamp(NOW));
+    }
+
+    /// Versions before 0.1.0-alpha.2 could stop between two steps with no database in place.
+    #[test]
+    fn a_missing_database_with_leftovers_is_no_new_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join(DATABASE);
+        check_present(&database).unwrap();
+        fs::write(dir.path().join("cell-0.db-wal"), "").unwrap();
+        check_present(&database).unwrap();
+        for left in ["cell-0.restoring", "cell-0.before-20270101T000000Z"] {
+            let left = dir.path().join(left);
+            fs::write(&left, "").unwrap();
+            let problem = check_present(&database).unwrap_err();
+            assert!(problem.contains(&left.display().to_string()), "{problem}");
+            fs::write(&database, "").unwrap();
+            check_present(&database).unwrap();
+            fs::remove_file(&database).unwrap();
+            fs::remove_file(&left).unwrap();
+        }
     }
 
     /// Wherever it is interrupted, the next start finds one of the two databases, and never none.

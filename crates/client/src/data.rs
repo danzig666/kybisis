@@ -40,6 +40,9 @@ pub struct Data {
     pub local: Local,
     /// What the app may see differently since it was shown last.
     unseen: Touched,
+    /// `client` has something that could not be stored, and what is stored could not be read either.
+    /// Nothing is stored until it can: that would keep a part of it.
+    is_ahead: bool,
 }
 
 impl Data {
@@ -48,6 +51,7 @@ impl Data {
             client,
             local,
             unseen: Touched::All,
+            is_ahead: false,
         }
     }
 
@@ -71,9 +75,34 @@ impl Data {
     }
 
     fn save_with(&mut self, touched: Touched, meta: &[(&str, Option<&[u8]>)]) -> Result<(), Error> {
-        self.local.save(&self.client, &touched, meta)?;
-        self.see(touched);
+        let stored = match self.is_ahead {
+            true => Err(Error::Local("an earlier change was not stored".to_owned())),
+            false => self.local.save(&self.client, &touched, meta),
+        };
+        match stored {
+            Ok(()) => self.see(touched),
+            Err(_) => _ = self.go_back(),
+        }
+        stored
+    }
+
+    /// Takes the client back to what is stored. Whatever comes next must not build on what is not: the
+    /// next step stores only its own changes, and a position after changes that are missing would lose
+    /// them for good.
+    fn go_back(&mut self) -> Result<(), Error> {
+        self.is_ahead = true;
+        self.unseen = Touched::All;
+        self.client = self.local.load()?;
+        self.is_ahead = false;
         Ok(())
+    }
+
+    fn catch_up(&mut self) -> Result<(), Error> {
+        if self.is_ahead {
+            self.go_back()
+        } else {
+            Ok(())
+        }
     }
 
     fn see(&mut self, touched: Touched) {
@@ -89,6 +118,7 @@ impl Data {
         &mut self,
         write: impl FnOnce(&mut Replica, &mut dyn FnMut() -> OpId) -> Result<(), EditError>,
     ) -> Result<(), Error> {
+        self.catch_up()?;
         // Only those that are stored already. The new ones may have to be taken back.
         self.client.replica.join_drafts();
         let known = self.client.replica.outbox().len();
@@ -125,6 +155,7 @@ impl Data {
         afresh: bool,
         meta: &[(&str, Option<&[u8]>)],
     ) -> Result<(), Error> {
+        self.catch_up()?;
         if self.client.vault() != NOWHERE {
             return Err(Error::Invalid("it is connected already".to_owned()));
         }
@@ -132,7 +163,6 @@ impl Data {
         let mut meta = meta.to_vec();
         meta.push((LEFT, None));
         self.local.mark(Some(Why::Connect));
-        let before = self.client.clone();
         if afresh {
             self.local.note(Note::Forget);
             self.client = Client::new(Replica::new(ReplicaId(random())), vault);
@@ -142,15 +172,12 @@ impl Data {
             }
             self.client.follow(vault);
         }
-        let stored = self.save_with(Touched::All, &meta);
-        if stored.is_err() {
-            self.client = before;
-        }
-        stored
+        self.save_with(Touched::All, &meta)
     }
 
     /// Forgets the vault and its keys, and keeps the content.
     pub fn disconnect(&mut self) -> Result<(), Error> {
+        self.catch_up()?;
         let left = self.client.vault();
         debug_assert!(left != NOWHERE);
         self.client.follow(NOWHERE);

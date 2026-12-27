@@ -160,7 +160,8 @@ sudo kybisis backup /mnt/backup
 ```
 
 Only directories named like the one below, with both files in them, count as backups. The server never deletes
-anything else there. The copy is checked before it gets its final name. Never copy `cell-0.db` with ordinary tools while the
+anything else there. It also leaves alone what has a date in the future, from a time when the clock was wrong:
+`kybisis status` counts those, and you can delete them. The copy is checked before it gets its final name. Never copy `cell-0.db` with ordinary tools while the
 service runs.
 
 ```sh
@@ -170,7 +171,8 @@ sudo systemctl start kybisis
 ```
 
 On a new machine, install first with the same domain, then restore. The database that was there is kept
-beside the new one. If a restore is interrupted, the next start finishes it, or nothing has changed yet. After a restore every vault can be read but not changed, until one of its
+beside the new one. If a restore is interrupted, the next start finishes it, or nothing has changed yet. If the database is missing
+and something of a restore is there, the server does not start, and says what to do. After a restore every vault can be read but not changed, until one of its
 administrators confirms it: a backup can be older than what the devices have seen. The devices then
 send again what the backup lacks. `kybisis status` counts the vaults that still wait.
 

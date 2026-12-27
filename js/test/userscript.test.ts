@@ -204,3 +204,90 @@ test("a document from a newer version does no harm", async () => {
   assert.ok(storage.values.has("kybisis test tab x 0"));
   await tab.close();
 });
+
+/** Storage whose calls wait or fail when a test says so. */
+class Faulty extends Storage {
+  wait: (() => Promise<void>) | undefined;
+  fails: (call: "set" | "delete", name: string) => boolean = () => false;
+
+  override tab() {
+    const tab = super.tab();
+    const [set, remove] = [tab.setValue.bind(tab), tab.deleteValue.bind(tab)];
+    tab.setValue = async (name, value) => {
+      if (this.fails("set", name)) throw new Error("no space");
+      await set(name, value);
+      await this.wait?.();
+    };
+    tab.deleteValue = async (name) => {
+      if (this.fails("delete", name)) throw new Error("not now");
+      await remove(name);
+    };
+    return tab;
+  }
+}
+
+test("a sign of life takes nothing away that is saved at the same moment", async () => {
+  for (const lifeFirst of [true, false]) {
+    const storage = new Faulty(() => 1);
+    const open = script(storage, { ms: 1_800_000_000_000 });
+    const tab = await open();
+    await tab.put("1", "initial");
+    let go = () => {};
+    let waits = 1;
+    storage.wait = () => (waits-- > 0 ? new Promise((resolve) => (go = resolve)) : Promise.resolve());
+    const renew = () => (tab.store as unknown as { renew(): Promise<void> }).renew();
+    const steps = lifeFirst ? [renew(), tab.put("1", "saved")] : [tab.put("1", "saved"), renew()];
+    await pause(10);
+    go();
+    await Promise.all(steps);
+    storage.wait = undefined;
+    assert.deepEqual([...tab.read().values()], [{ set: "saved" }]);
+    await tab.close();
+    const later = await open();
+    assert.deepEqual([...later.read().values()], [{ set: "saved" }]);
+    await later.close();
+  }
+});
+
+test("what is reported about an edit is what is found later", async () => {
+  const cases: [string, Faulty["fails"], boolean][] = [
+    ["the document", (call, name) => call === "set" && / tab /.test(name), false],
+    ["the announcement", (call, name) => call === "set" && / news$/.test(name), true],
+    ["the old document", (call) => call === "delete", true],
+  ];
+  for (const [what, fails, isSaved] of cases) {
+    const storage = new Faulty(() => 1);
+    const open = script(storage, { ms: 1_800_000_000_000 });
+    const tab = await open();
+    await tab.put("1", "initial");
+    storage.fails = fails;
+    const edit = tab.put("2", "second");
+    if (isSaved) await edit;
+    else await assert.rejects(edit, /no space/);
+    assert.equal(tab.read().size, isSaved ? 2 : 1, what);
+    storage.fails = () => false;
+    const other = await open();
+    assert.equal(other.read().size, isSaved ? 2 : 1, what);
+    await other.close();
+    // The next edit cleans up.
+    await tab.put("3", "third");
+    assert.equal([...storage.values.keys()].filter((name) => / tab /.test(name)).length, 1, what);
+    await tab.close();
+  }
+});
+
+test("a deletion that failed can be tried again", async () => {
+  const storage = new Faulty(() => 1);
+  const open = script(storage, { ms: 1_800_000_000_000 });
+  const tab = await open();
+  await tab.put("1", "secret");
+  storage.fails = (call) => call === "set";
+  await assert.rejects(tab.session.keeper.clear(), /no space/);
+  assert.equal(tab.read().size, 1);
+  storage.fails = () => false;
+  await tab.put("2", "goes on");
+  await tab.session.keeper.clear();
+  const later = await open();
+  assert.equal(later.read().size, 0);
+  for (const t of [tab, later]) await t.close();
+});

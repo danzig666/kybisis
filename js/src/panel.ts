@@ -673,9 +673,10 @@ class Drawn {
     const { texts: t, sync } = this;
     title.textContent = t.recent;
     const recent = sync.recent(30);
+    const points = sync.points();
     const about = (r: Recent) => {
       const [first] = r.changes;
-      if (!first) return t.tooMuch;
+      if (!first) return points.some((p) => p.atMs <= r.atMs) ? `${t.tooMuch} ${t.lookEarlier}` : t.tooMuch;
       const { collection, id, before, after } = first;
       const fields = sync.collection(collection).get(id)?.fields;
       const name = this.describe(collection, id, fields ?? { ...after, ...before });

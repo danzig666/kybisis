@@ -103,6 +103,16 @@ test("a recorded request does nothing, also after the object lost its memory", a
   assert.match(await command(service, ["status"]), new RegExp(`${toText(vault)}  0.0 MiB of 1.0 MiB \\(default\\)`));
   await command(service, ["quota", "set", toText(vault), "5"]);
   assert.match(await command(service, ["status"]), /of 5.0 MiB\n?$/);
+  for (const wrong of ["5MiB", "", " 6", "6.5", "-1", "0", "1e3", "NaN", "9".repeat(400)]) {
+    await assert.rejects(command(service, ["quota", "set", toText(vault), wrong]), /whole number/, wrong);
+  }
+  for (const mib of ["6", undefined]) {
+    const answer = await fetch(`${service.origin}/operator/quota`, {
+      method: "POST", headers: { authorization: `Bearer ${service.key}` }, body: JSON.stringify({ vault: toText(vault), mib }),
+    });
+    assert.match(((await answer.json()) as { problem: string }).problem, /not a number/);
+  }
+  assert.match(await command(service, ["status"]), /of 5.0 MiB\n?$/);
   await command(service, ["quota", "clear", toText(vault)]);
   assert.match(await command(service, ["status"]), /of 1.0 MiB \(default\)$/);
 });

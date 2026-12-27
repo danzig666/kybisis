@@ -6,8 +6,10 @@
 
 import { sha256 } from "@noble/hashes/sha2.js";
 
+import audit from "../../crates/server/src/audit.sql";
 import moves from "../../crates/server/src/moves.sql";
 import schema from "../../crates/server/src/schema.sql";
+import { toText } from "../../js/src/http.ts";
 import { concat, type Bytes } from "../../js/src/bytes.ts";
 import type { Transition } from "../../js/src/control.ts";
 import { follows } from "../../js/src/control.ts";
@@ -1183,6 +1185,8 @@ export class Store {
       this.db.run(`INSERT INTO ${table} (${names.join(", ")}) VALUES (${marks})`, ...values);
     }
     if (this.meta("cell") !== 0 || this.meta("service") === undefined) throw new Refused("bad_request");
+    const problems = this.audit();
+    if (problems.length > 0) throw new Error(problems.slice(0, 10).join("; "));
     this.db.run("UPDATE meta SET value = ? WHERE key = 'restore_id'", restoreId);
     this.db.run("UPDATE vaults SET held = 1 WHERE state = 'active'");
     // Its administrator starts again, from what the vault holds now.
@@ -1191,6 +1195,15 @@ export class Store {
     this.db.run("DELETE FROM authorizations");
     this.applyDefault();
     return this.catchUp(notes);
+  }
+
+  /** Compares the running totals with what is stored, as the other server does. A line for each problem. */
+  audit(): string[] {
+    const checks = audit.split("-- : ").slice(1).map((part) => {
+      const end = part.indexOf("\n");
+      return { what: part.slice(0, end), query: part.slice(end + 1).replace(/;\s*$/, "") };
+    });
+    return checks.flatMap(({ what, query }) => this.db.all(query).map((row) => `vault ${toText(blob(row.id))}: ${what}`));
   }
 
   /** Applies what is known to have happened after the copy. */

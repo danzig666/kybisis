@@ -151,22 +151,34 @@ export class View {
   }
 }
 
-/** Divides a record that has grown past `max` bytes. Merging the parts gives it back. */
+const LONGEST = { ms: Number.MAX_SAFE_INTEGER, counter: 0xffffffff, replica: new Uint8Array(16) };
+
+/**
+ * What counts towards `MAX_CHANGE_BYTES`: the size without the deletion vector, and with stamps as long as
+ * they can get. So the same fields always weigh the same, and what was accepted once can be written again:
+ * after a deletion, or with another stamp.
+ */
+export function weightOf({ collection, id, state }: Change): number {
+  const fields = new Map([...(state.fields ?? [])].map(([name, { op }]) => [name, { ...LONGEST, op }]));
+  return sizeOf({ collection, id, state: { vector: new Map(), fields } });
+}
+
+/** Divides a record that has grown past a weight of `max`. Merging the parts gives it back. */
 export function split(change: Change, max: number): Change[] {
   const { vector, fields } = change.state;
-  if (fields === undefined || sizeOf(change) <= max) return [change];
+  if (fields === undefined || weightOf(change) <= max) return [change];
   const part = (entries: [string, FieldWrite][]): Change => ({
     ...change,
     state: { vector, fields: new Map(entries) },
   });
-  const empty = sizeOf(part([]));
+  const empty = weightOf(part([]));
   // How much longer the head of a map gets with the number of its entries.
   const head = (count: number) => (count < 24 ? 0 : count < 256 ? 1 : count < 65_536 ? 2 : 4);
   const parts: Change[] = [];
   let open: [string, FieldWrite][] = [];
   let used = empty;
   for (const entry of [...fields].sort(([a], [b]) => compareText(a, b))) {
-    const size = sizeOf(part([entry])) - empty;
+    const size = weightOf(part([entry])) - empty;
     if (open.length > 0 && used + size + head(open.length + 1) > max) {
       parts.push(part(open));
       open = [];
@@ -364,7 +376,7 @@ export class Replica {
         ]),
       );
       change = { collection, id, state: { vector: before?.vector ?? new Map(), fields } };
-      size = sizeOf(change);
+      size = weightOf(change);
     } catch (error) {
       throw new EditError("unencodable", (error as Error).message);
     }
@@ -394,7 +406,7 @@ export class Replica {
           const [a, b] = [first.change.state, pending.change.state];
           const [x, y] = [plausible(a), plausible(b)];
           const joined = { ...pending.change, state: merge(a, b) };
-          if ((x === undefined || y === undefined || x === y) && sizeOf(joined) <= MAX_CHANGE_BYTES) {
+          if ((x === undefined || y === undefined || x === y) && weightOf(joined) <= MAX_CHANGE_BYTES) {
             kept[n] = { ...first, change: joined };
             continue;
           }
@@ -410,12 +422,15 @@ export class Replica {
    * Gives drafts their final stamps, before sending. A believable stamp stays, so an offline edit
    * stays older than what others wrote after it. Any other becomes now, and later ones move with it
    * as far as their order needs. A draft that others were joined to has several stamps, and each
-   * counts by itself. False, without a change, until the time has been checked.
+   * counts by itself. What a later draft here has replaced goes away first: it can win nowhere, and so
+   * its stamp must not move others. That makes it irrelevant which drafts were joined. False, without a
+   * change, until the time has been checked.
    */
   settleDrafts(time: Time): boolean {
     const now = adjusted(time);
     const limit = horizon(time);
     if (time.offsetMs === undefined || now === undefined || limit === undefined) return false;
+    this.dropReplaced();
     const nameOf = (w: FieldWrite) => `${w.ms} ${w.counter} ${toHex(w.replica)}`;
     const stamps = new Map<string, FieldWrite>();
     for (const { phase, change } of this.outbox) {
@@ -449,6 +464,36 @@ export class Replica {
     }
     this.clock = clock;
     return true;
+  }
+
+  /**
+   * Removes writes from drafts that do not survive the later drafts of the same record. All of them
+   * together stay the same.
+   */
+  private dropReplaced(): void {
+    const drafts = new Map<string, RecordState[]>();
+    for (const { phase, change } of this.outbox) {
+      if (phase !== "draft") continue;
+      const key = keyOf(change);
+      const states = drafts.get(key);
+      if (states) states.push(change.state);
+      else drafts.set(key, [change.state]);
+    }
+    const whole = new Map<string, RecordState>();
+    for (const [key, states] of drafts) if (states.length > 1) whole.set(key, states.reduce(merge));
+    if (whole.size === 0) return;
+    this.outbox = this.outbox.map((pending) => {
+      const { change } = pending;
+      const { vector, fields } = change.state;
+      const last = whole.get(keyOf(change));
+      if (pending.phase !== "draft" || !fields || !last) return pending;
+      const isCurrent = sameVector(vector, last.vector);
+      const kept = new Map([...fields].filter(([name, w]) => {
+        const now = isCurrent ? last.fields?.get(name) : undefined;
+        return now && now.ms === w.ms && now.counter === w.counter && compareBytes(now.replica, w.replica) === 0;
+      }));
+      return kept.size === fields.size ? pending : { ...pending, change: { ...change, state: { vector, fields: kept } } };
+    });
   }
 
   /** What to send next. It is final from here on: save that before sending it. */

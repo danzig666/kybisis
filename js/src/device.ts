@@ -55,6 +55,8 @@ export class Device {
   points: readonly Point[] = [];
   /** This step begins a restore point for this reason, if there is anything to restore. */
   marked: Why | undefined;
+  /** When this step was noted in the history. Its restore point must not seem to be a later one. */
+  toldMs: number | undefined;
 
   // What the store has.
   private told = new Set<string>();
@@ -244,7 +246,8 @@ export class Device {
    */
   takeChanges(nowMs?: number, room = POINT_BYTES): Changes {
     const changes = new Map<string, Bytes | undefined>();
-    this.keepPast(nowMs, room);
+    this.keepPast(nowMs === undefined ? undefined : Math.min(nowMs, this.toldMs ?? nowMs), room);
+    this.toldMs = undefined;
     pointChanges(this.pointed, this.points, changes);
     this.pointed = this.points;
     this.records(changes);

@@ -30,10 +30,15 @@ function open() {
     databaseSize: 0,
     exec(query: string, ...params: SQLInputValue[]) {
       const buffer = (v: unknown) => (v instanceof Uint8Array ? v.slice().buffer : v);
+      // Node before 26 knows neither buffers nor parameters with numbers.
+      const given = params.map((p) => ((p as unknown) instanceof ArrayBuffer ? new Uint8Array(p as unknown as ArrayBuffer) : p));
+      const order: number[] = [];
+      const plain = query.replace(/\?(\d+)/g, (_, n: string) => (order.push(Number(n) - 1), "?"));
+      const values = order.length > 0 ? order.map((n) => given[n]!) : given;
       let rows: object[] = [];
       if (params.length === 0 && query.includes(";")) db.exec(query);
       else {
-        const found = db.prepare(query).all(...params) as object[];
+        const found = db.prepare(plain).all(...values) as object[];
         rows = found.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, buffer(v)])));
       }
       return { toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };

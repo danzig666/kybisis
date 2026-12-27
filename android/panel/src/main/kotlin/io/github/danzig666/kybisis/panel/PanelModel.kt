@@ -267,7 +267,10 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
 
     fun showRecent() {
         go(Screen.Recently)
-        during({ kybisis.recent(30u) }) { recent = it }
+        during({ kybisis.recent(30u) to kybisis.points() }) { (steps, all) ->
+            recent = steps
+            points = all
+        }
     }
 
     fun undo(step: Recent) = during({

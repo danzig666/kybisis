@@ -463,7 +463,12 @@ impl Session {
     }
 
     pub(crate) fn save(&mut self, touched: Touched) -> Result<(), Error> {
-        self.data.save(touched)
+        let saved = self.data.save(touched);
+        if saved.is_err() && self.data.client.vault() != self.place.vault {
+            // It is back at what is stored, and that can be from before this device moved to a successor.
+            self.data.client.follow(self.place.vault);
+        }
+        saved
     }
 
     /// Edits that are not confirmed yet.
