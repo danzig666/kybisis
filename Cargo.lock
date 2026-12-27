@@ -1491,6 +1491,7 @@ dependencies = [
  "kybisis-core",
  "qrcodegen",
  "rusqlite",
+ "rust-embed",
  "tempfile",
  "ureq",
 ]

@@ -10,7 +10,7 @@ publish.workspace = true
 
 [features]
 default = ["archive", "cli", "ureq"]
-archive = ["dep:age"]
+archive = ["dep:age", "dep:rust-embed"]
 cli = ["dep:clap", "ureq"]
 # Requests with ureq. A program that brings its own network stack can omit it, see `Transport`.
 ureq = ["dep:ureq", "dep:aws-lc-rs"]
@@ -30,6 +30,9 @@ clap = { version = "4", features = ["derive"], optional = true }
 qrcodegen = "1.8.0"
 # The format of exported files. It brings many crates, so programs that do not export can omit it.
 age = { version = "0.13.0", default-features = false, optional = true }
+# Only for its feature: without it, `age` contains the time at which its source was unpacked, and no two builds are
+# the same.
+rust-embed = { version = "8", default-features = false, features = ["deterministic-timestamps"], optional = true }
 
 # Only for its feature: without it, building on Windows needs an assembler.
 [target.'cfg(windows)'.dependencies]
