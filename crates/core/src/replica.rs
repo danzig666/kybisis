@@ -10,7 +10,7 @@
 //!
 //! The application sees `confirmed` with the outbox merged on top.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cbor::{self, Error, Value};
 use crate::hlc::{EARLIEST_PLAUSIBLE_MS, Hlc, Stamp, TimeSource};
@@ -90,11 +90,18 @@ impl Change {
             state: RecordState::live(state.vector.clone(), fields),
         };
         let empty = part(Fields::new()).size();
+        // How much longer the head of a map gets with the number of its entries.
+        let head = |count: usize| match count {
+            0..24 => 0,
+            24..256 => 1,
+            256..65_536 => 2,
+            _ => 4,
+        };
         let (mut parts, mut open, mut used) = (Vec::new(), Fields::new(), empty);
         for (name, write) in fields {
             let one = Fields::from([(name, write)]);
             let size = part(one.clone()).size() - empty;
-            if !open.is_empty() && used + size > max {
+            if !open.is_empty() && used + size + head(open.len() + 1) > max {
                 parts.push(part(std::mem::take(&mut open)));
                 used = empty;
             }
@@ -519,7 +526,8 @@ impl Replica {
     /// A draft keeps its stamp if it is believable: within `horizon` and not from before the
     /// earliest plausible time. In particular, an offline edit stays older than remote edits made
     /// after it, even when those were read first. An unbelievable draft is stamped now, and later
-    /// drafts move with it as far as needed to keep the order the edits were made in.
+    /// drafts move with it as far as needed to keep the order the edits were made in. A draft that
+    /// others were joined to has several stamps, and each counts by itself.
     ///
     /// Returns false, changing nothing, until the time has been checked against the service.
     pub fn settle_drafts(&mut self, time: TimeSource) -> bool {
@@ -527,28 +535,32 @@ impl Replica {
         else {
             return false;
         };
+        let mut writes = Vec::new();
+        for pending in &mut self.outbox {
+            if let (Phase::Draft, Body::Live(fields)) =
+                (pending.phase, &mut pending.change.state.body)
+            {
+                writes.extend(fields.values_mut());
+            }
+        }
+        // In the order the edits were made in.
+        let stamps: BTreeSet<Stamp> = writes.iter().map(|w| w.stamp).collect();
         let mut clock = self.settled;
         let mut restamped = Hlc::default();
-        for pending in &mut self.outbox {
-            if pending.phase != Phase::Draft {
-                continue;
-            }
-            let Body::Live(fields) = &mut pending.change.state.body else {
-                continue;
-            };
-            let Some(old) = fields.values().map(|w| w.stamp).max() else {
-                continue;
-            };
+        let mut moved = BTreeMap::new();
+        for old in stamps {
             if (EARLIEST_PLAUSIBLE_MS..=horizon).contains(&old.ms)
                 && (old.ms, old.counter) > (restamped.ms, restamped.counter)
             {
                 clock.observe(old);
                 continue;
             }
-            let stamp = clock.tick(now, self.id);
+            moved.insert(old, clock.tick(now, self.id));
             restamped = clock;
-            for write in fields.values_mut() {
-                write.stamp = stamp;
+        }
+        for write in writes {
+            if let Some(stamp) = moved.get(&write.stamp) {
+                write.stamp = *stamp;
             }
         }
         self.clock = clock;
@@ -698,6 +710,34 @@ fn set_all(fields: BTreeMap<String, Value>) -> BTreeMap<String, FieldOp> {
 mod tests {
     use super::*;
     use crate::record::MAX_VALUE_DEPTH;
+
+    #[test]
+    fn no_part_is_too_large_whatever_its_number_of_fields() {
+        let stamp = Hlc::default().tick(EARLIEST_PLAUSIBLE_MS, ReplicaId([1; 16]));
+        for count in [23, 24, 25, 255, 256, 257, 700] {
+            let fields: Fields = (0..count)
+                .map(|n| {
+                    let op = FieldOp::Set(Value::text("x".repeat(100)));
+                    (format!("f{n:03}"), FieldWrite { stamp, op })
+                })
+                .collect();
+            let whole = Change {
+                key: RecordKey::new("c", "1"),
+                state: RecordState::live(DeletionVector::default(), fields),
+            };
+            let limits = (0..8).map(|less| whole.size() - less);
+            for max in limits.chain([3000, MAX_CHANGE_BYTES]) {
+                let parts = whole.clone().split(max);
+                assert!(parts.iter().all(|p| p.size() <= max), "{count} {max}");
+                if max + 8 > whole.size() {
+                    assert_eq!(parts.len(), 1 + usize::from(max < whole.size()));
+                }
+                let mut state = parts[0].state.clone();
+                parts.iter().for_each(|p| state.merge(&p.state));
+                assert_eq!(state, whole.state);
+            }
+        }
+    }
 
     /// A value sits deeper in a batch or in storage than alone.
     #[test]

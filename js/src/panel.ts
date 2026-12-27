@@ -675,7 +675,7 @@ class Drawn {
     const recent = sync.recent(30);
     const about = (r: Recent) => {
       const [first] = r.changes;
-      if (!first) return "";
+      if (!first) return t.tooMuch;
       const { collection, id, before, after } = first;
       const fields = sync.collection(collection).get(id)?.fields;
       const name = this.describe(collection, id, fields ?? { ...after, ...before });
@@ -693,7 +693,7 @@ class Drawn {
         });
         undo.setAttribute("aria-label", `${label}: ${text}`);
         const when = new Date(r.atMs).toLocaleString(this.language);
-        return this.el("li", {}, this.el("span", {}, text, this.el("br"), this.el("span", { className: "dim", textContent: when })), undo);
+        return this.el("li", {}, this.el("span", {}, text, this.el("br"), this.el("span", { className: "dim", textContent: when })), r.changes.length > 0 && undo);
       })),
       this.back(),
     ];

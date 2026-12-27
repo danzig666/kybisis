@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 
 import type { Surroundings } from "../src/background.ts";
 import { publicKey } from "../src/hpke.ts";
-import { Kybisis, type Options, type Status } from "../src/kybisis.ts";
+import { Kybisis, type Batch, type Options, type Status } from "../src/kybisis.ts";
 import { admit } from "../src/members.ts";
 import { EditError } from "../src/replica.ts";
 import { webHost } from "../src/web.ts";
@@ -269,11 +269,11 @@ test("the history has a limit and survives a restart", async () => {
   await sync.close();
   const later = await open({ store: again() });
   assert.deepEqual(later.recent(), recent);
-  // One that takes more than there is room for is left out.
+  // One that takes more than there is room for stays without its changes, and the others stay.
   await later.batch((b) => {
     for (let n = 0; n < 40; n++) b.put("films", `large ${n}`, { title: "x".repeat(6000) });
   });
-  assert.ok(later.recent().every((r) => r.changes.length === 1));
+  assert.deepEqual(later.recent().map((r) => r.changes.length), [0, ...Array.from({ length: 99 }, () => 1)]);
 });
 
 test("devices show each other's edits while they are open", async () => {
@@ -452,4 +452,103 @@ test("a tab shows what another one wrote, whatever it is doing at that moment", 
     await Promise.all([edit, ...idle]);
     await until(`edit ${steps} is shown`, () => shown === `edit ${steps}`, 5000);
   }
+});
+
+test("what an app gets back is its own", async () => {
+  const make = storage();
+  const sync = await open({ store: make() });
+  const files = sync.collection("files");
+  const given = new Uint8Array([1, 2, 3]);
+  const stored = files.put("1", { data: given, in: { list: [new Uint8Array([4, 5])] }, name: "a" });
+  // Even before it is stored.
+  given[0] = 9;
+  await stored;
+  await files.patch("1", { data: new Uint8Array([1, 2, 4]) });
+  const spoil = (fields: unknown): void => {
+    if (fields instanceof Uint8Array) fields.fill(77);
+    else if (fields !== null && typeof fields === "object") Object.values(fields).forEach(spoil);
+  };
+  const point = sync.points()[0];
+  spoil(files.get("1"));
+  spoil(files.list());
+  spoil(sync.recent());
+  if (point) spoil(sync.differences(point.id));
+  await new Promise<void>((done) => {
+    const end = files.subscribe((items) => (spoil(items), end(), done()));
+  });
+  await files.patch("1", { name: "b" });
+  const expected = { data: new Uint8Array([1, 2, 4]), in: { list: [new Uint8Array([4, 5])] }, name: "b" };
+  assert.deepEqual(files.get("1")?.fields, expected);
+  await sync.close();
+  const again = await open({ store: make() });
+  assert.deepEqual(again.collection("files").get("1")?.fields, expected);
+  await again.undo();
+  await again.undo(again.recent()[2]!.id);
+  assert.deepEqual(again.collection("files").get("1")?.fields, { ...expected, name: "a", data: new Uint8Array([1, 2, 3]) });
+});
+
+test("a batch waits for a callback that takes its time", async () => {
+  const sync = await open();
+  const later = () => new Promise((r) => setTimeout(r, 10));
+  await sync.batch(async (b) => {
+    b.put("films", "1", { title: "one" });
+    await later();
+    b.put("films", "2", { title: "two" });
+  });
+  assert.deepEqual(titles(sync), ["one", "two"]);
+  assert.equal(sync.recent().length, 1);
+  await assert.rejects(
+    sync.batch(async (b) => {
+      b.put("films", "3", { title: "three" });
+      await later();
+      throw new Error("no answer");
+    }),
+    /no answer/,
+  );
+  assert.deepEqual(titles(sync), ["one", "two"]);
+  // One that is over takes nothing more, instead of losing it.
+  let kept: Batch | undefined;
+  await sync.batch((b) => void (kept = b));
+  assert.throws(() => kept!.put("films", "4", { title: "four" }), /over/);
+});
+
+test("large records can be exported, imported, deleted and brought back", async () => {
+  const make = storage();
+  let sync = await open({ store: make() });
+  const long = (n: number) => String.fromCharCode(97 + (n % 26)).repeat(60_000);
+  const whole = Object.fromEntries(Array.from({ length: 20 }, (_, n) => [`f${n}`, long(n)]));
+  for (const [name, text] of Object.entries(whole)) await sync.collection("large").put("1", { [name]: text });
+  await sync.collection("large").put("2", { small: true });
+  await sync.close();
+  sync = await open({ store: make() });
+  const { file, passphrase } = await sync.export();
+  const other = await open();
+  const preview = await other.previewImport(file, passphrase);
+  assert.equal(preview.added, 2);
+  await preview.apply();
+  assert.deepEqual(other.collection("large").get("1")?.fields, whole);
+
+  const pair = { one: long(1).slice(0, 40_000), two: long(2).slice(0, 40_000) };
+  for (const [name, text] of Object.entries(pair)) await other.collection("large").put("3", { [name]: text });
+  await other.collection("large").delete("3");
+  await other.undo();
+  assert.deepEqual(other.collection("large").get("3")?.fields, pair);
+  assert.equal(other.recent()[0]!.changes.length, 1, "it is one step");
+});
+
+test("Undo does not take back something older than a step it could not keep", async () => {
+  const sync = await open();
+  await films(sync).put("a", { title: "first" });
+  await films(sync).put("a", { title: "second" });
+  const { id } = sync.recent()[0]!;
+  await sync.batch((b) => {
+    for (let n = 0; n < 4; n++) b.put("films", `large ${n}`, { title: "x".repeat(50_000) });
+  });
+  const [step, ...earlier] = sync.recent();
+  assert.deepEqual([step!.why, step!.changes], ["edited", []]);
+  assert.equal(earlier.length, 2);
+  await assert.rejects(sync.undo(), /too large/);
+  assert.equal(films(sync).list().length, 5);
+  await sync.undo(id);
+  assert.equal(films(sync).get("a")?.fields.title, "first");
 });

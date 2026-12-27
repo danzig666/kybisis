@@ -8,10 +8,11 @@ import { readArchive, writeArchive } from "./archive.ts";
 import { compareBytes, type Bytes } from "./bytes.ts";
 import { encode } from "./cbor.ts";
 import { becomeLike } from "./points.ts";
-import { sizeOf, type Change, type Replica } from "./replica.ts";
-import { valuesOf } from "./record.ts";
+import { keyOf, sizeOf, type Change, type Replica } from "./replica.ts";
+import { toValue, valuesOf } from "./record.ts";
 import { damaged, invalid } from "./service.ts";
 import type { Session } from "./session.ts";
+import { PAGE, paginate } from "./sync.ts";
 
 /**
  * The passphrase has 140 random bits, so making each guess slow adds nothing. This takes a fraction
@@ -21,7 +22,6 @@ const WORK = 15;
 const LENGTH = 28;
 /** Crockford's base 32. */
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const PAGE_BYTES = 240 * 1024;
 
 const grouped = (text: string) => text.replace(/(.{4})(?=.)/g, "$1-");
 
@@ -43,17 +43,7 @@ export async function exportContent(session: Session): Promise<{ file: Bytes; pa
   // What a clock far ahead wrote is not visible yet. In a file without a clock it would replace what
   // the user sees now.
   const content = device.client.replica.view();
-  const pages: Change[][] = [];
-  let used = PAGE_BYTES;
-  for (const change of content) {
-    const size = sizeOf(change);
-    if (used + size > PAGE_BYTES) {
-      pages.push([]);
-      used = 0;
-    }
-    pages[pages.length - 1]!.push(change);
-    used += size;
-  }
+  const pages = paginate(content, PAGE).filter((page) => page.length > 0);
   const header = {
     app,
     vault: device.isConnected ? device.place.vault : new Uint8Array(16),
@@ -67,7 +57,11 @@ export async function exportContent(session: Session): Promise<{ file: Bytes; pa
   const file = await encrypter.encrypt(writeArchive(header, pages));
   // Read back before anyone relies on it.
   const again = await openExport(file, passphrase);
-  if (again.records.length !== content.length) throw damaged("the export");
+  const isSame = (change: Change, n: number) => {
+    const read = again.records[n]!;
+    return keyOf(read) === keyOf(change) && compareBytes(encode(toValue(read.state)), encode(toValue(change.state))) === 0;
+  };
+  if (again.records.length !== content.length || !content.every(isSame)) throw damaged("the export");
   return { file, passphrase };
 }
 

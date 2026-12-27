@@ -274,6 +274,30 @@ fn drafts_of_one_record_become_one() {
     assert_eq!(*vector, tv.replica.get(&film()).unwrap().vector);
 }
 
+/// Only what was written with the wrong clock gets a new stamp, joined or not.
+#[test]
+fn a_clock_that_jumps_ahead_does_not_make_an_earlier_edit_newer() {
+    for joins in [false, true] {
+        let (mut tv, mut phone) = (Device::new(1), Device::new(2));
+        tv.put("earlier", T);
+        phone.put("later", T + 10_000);
+        let op = tv.op();
+        let color = BTreeMap::from([("color".to_owned(), Value::text("red"))]);
+        tv.replica
+            .put(film(), color, op, at(T + 86_400_000))
+            .unwrap();
+        if joins {
+            tv.replica.join_drafts();
+        }
+        assert_eq!(tv.replica.outbox().len(), if joins { 1 } else { 2 });
+        assert!(tv.replica.settle_drafts(at(T + 20_000)));
+        tv.replica.receive(&phone.sent(), FAR);
+        assert_eq!(tv.shown().as_deref(), Some("later"));
+        let state = tv.replica.get(&film()).unwrap();
+        assert_eq!(state.fields().unwrap()["color"].stamp.ms, T + 20_000);
+    }
+}
+
 #[test]
 fn an_offline_edit_is_not_made_newer_by_reading_first() {
     let (mut tv, mut phone) = pair_with_film();

@@ -62,7 +62,8 @@ Where it matters only at one moment, call `sync.sync()` instead.
 - **There is no schema.** The library does not check what the fields of a record are. Versions of an app
   that know a field keep it, and so do versions that do not. Add new fields with new names, treat
   missing ones as normal, and use another `app` for content that older versions must not touch.
-- **`batch`** stores several edits as one step, which Undo takes back as one. Other devices can still see
+- **`batch`** stores several edits as one step, which Undo takes back as one. If its callback is `async`, it is
+  stored when that has finished, or not at all if it fails. Other devices can still see
   the parts at different moments.
 - **One edit** can have up to 64 KiB, however many fields it changes. `put` fails with an `EditError` above that.
   How much a vault holds is up to the server.

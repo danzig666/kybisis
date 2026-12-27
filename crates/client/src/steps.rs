@@ -43,6 +43,7 @@ pub struct Recent {
     pub at_ms: u64,
     /// Edits from here lost against those of another device. Otherwise they were made here.
     pub is_replaced: bool,
+    /// Empty if they were too large to keep. Then Undo cannot take them back, but a restore point can.
     pub changes: Vec<Changed>,
 }
 
@@ -172,8 +173,8 @@ fn decode(bytes: &[u8]) -> Result<Vec<Changed>, Error> {
     all.collect()
 }
 
-/// Stores a step, and forgets the oldest ones if there are too many. After one that is too large by
-/// itself nothing is left: the newest one in the list would not be what the user did last.
+/// Stores a step, and forgets the oldest ones if there are too many. One that is too large by itself
+/// stays without its changes: Undo must not take an older one for what the user did last.
 pub fn note(db: &Connection, note: Note, now_ms: u64) -> Result<(), Error> {
     let (is_replaced, changes) = match note {
         Note::Edited(changes) => (false, changes),
@@ -186,8 +187,12 @@ pub fn note(db: &Connection, note: Note, now_ms: u64) -> Result<(), Error> {
     if changes.is_empty() {
         return Ok(());
     }
+    let mut changes = encode(changes)?;
+    if changes.len() as i64 > MAX_BYTES {
+        changes = encode(Vec::new())?;
+    }
     db.prepare_cached("INSERT INTO steps (at_ms, replaced, changes) VALUES (?, ?, ?)")?
-        .execute(params![now_ms as i64, is_replaced, encode(changes)?])?;
+        .execute(params![now_ms as i64, is_replaced, changes])?;
     db.prepare_cached(
         "DELETE FROM steps WHERE n <= (SELECT coalesce(max(n), 0) FROM (
              SELECT n, row_number() OVER (ORDER BY n DESC) AS place,
@@ -225,6 +230,11 @@ impl Data {
             None => !step.is_replaced,
         });
         let step = step.ok_or_else(|| Error::Invalid("there is nothing to undo".to_owned()))?;
+        if step.changes.is_empty() {
+            return Err(Error::Invalid(
+                "this step was too large to keep. A restore point has what was before".to_owned(),
+            ));
+        }
         self.edit(|replica, op| {
             let mut changes = step.changes.into_iter();
             changes.try_for_each(|change| take_back(replica, change, op, time))
@@ -403,7 +413,8 @@ mod tests {
             put(&mut data, "a", &[("title", &long)]);
             put(&mut data, "a", &[("title", "short")]);
         }
-        assert_eq!(data.recent(usize::MAX).unwrap().len(), 2);
+        let kept = data.recent(usize::MAX).unwrap();
+        assert_eq!(kept.len(), 2);
         // Undo must not take back something older instead of this.
         data.edit(|r, op| {
             (0..9).try_for_each(|n| {
@@ -417,6 +428,10 @@ mod tests {
         })
         .unwrap();
         assert!(data.undo(None, TIME).is_err());
+        let recent = data.recent(usize::MAX).unwrap();
+        assert!(recent[0].changes.is_empty());
+        assert_eq!(recent[1..], kept);
+        data.undo(Some(kept[0].id), TIME).unwrap();
 
         put(&mut data, "a", &[("title", "last")]);
         data.connect(VaultId([1; 16]), true, &[]).unwrap();

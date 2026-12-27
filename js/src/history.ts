@@ -28,6 +28,7 @@ export interface HistoryEntry {
   atMs: number;
   /** `edited`: on this device. `replaced`: an edit from here lost against one from elsewhere. */
   why: "edited" | "replaced";
+  /** Empty if they were too large to keep. */
   changes: HistoryChange[];
 }
 
@@ -52,10 +53,15 @@ export function decodeEntry(content: Bytes): HistoryEntry {
 const sameValue = (a: Value | undefined, b: Value | undefined) =>
   a === b || (a !== undefined && b !== undefined && compareBytes(encode(a), encode(b)) === 0);
 
-/** The history with one more entry, and without the oldest ones if it gets too long. */
+/**
+ * The history with one more entry, and without the oldest ones if it gets too long. An entry that is too
+ * long by itself stays without its changes: Undo must not take an older one for what the user did last.
+ */
 export function remember(history: readonly HistoryEntry[], added: readonly HistoryEntry[]): readonly HistoryEntry[] {
   const known = new Set(history.map((e) => toHex(e.id)));
-  const fresh = added.filter((e) => !known.has(toHex(e.id)));
+  const fresh = added
+    .filter((e) => !known.has(toHex(e.id)))
+    .map((e) => (encodeEntry(e).length > MAX_BYTES ? { ...e, changes: [] } : e));
   if (fresh.length === 0) return history;
   const all = [...history, ...fresh].sort((a, b) => a.order - b.order || compareBytes(a.id, b.id));
   let bytes = 0;

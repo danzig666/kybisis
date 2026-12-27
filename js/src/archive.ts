@@ -22,6 +22,7 @@ export interface Item {
 
 function frame(value: Value): Bytes {
   const body = encode(value);
+  if (body.length > MAX_FRAME) throw new Error("the page is too large");
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, body.length);
   return concat(length, body);

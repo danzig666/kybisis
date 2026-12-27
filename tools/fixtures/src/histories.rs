@@ -326,6 +326,46 @@ impl World<'_> {
     }
 }
 
+/// A clock that jumps ahead between two edits of the same record and is corrected before they are sent.
+/// Only the later one may get a new stamp. Random histories rarely come across this.
+pub fn corrected_clock() -> Json {
+    const START: u64 = EARLIEST_PLAUSIBLE_MS + 1_000_000;
+    let id = ReplicaId([0xa0; 16]);
+    let mut replica = Replica::new(id);
+    let mut steps = Vec::new();
+    let mut step = |replica: &Replica, mut step: Json| {
+        step["device"] = json!(0);
+        step["state"] = json!(digest(replica));
+        steps.push(step);
+    };
+    let day = 86_400_000;
+    for (n, (field, later)) in [("a", 0), ("bb", day), ("z", day), ("a", 0), ("z", 0)]
+        .into_iter()
+        .enumerate()
+    {
+        let time = TimeSource {
+            wall_ms: START + later + n as u64 * 1000,
+            offset_ms: None,
+        };
+        let fields = BTreeMap::from([(field.to_owned(), Value::Int(n as i64))]);
+        let op = OpId([n as u8 + 1; 16]);
+        let made = edit(&mut replica, 0, KEYS[0], fields, field, op, time);
+        step(&replica, made);
+        replica.join_drafts();
+        step(&replica, json!({"do": "join"}));
+        if n == 2 {
+            let time = TimeSource {
+                wall_ms: START + 20_000,
+                offset_ms: Some(0),
+            };
+            let result = replica.settle_drafts(time);
+            let settle = json!({"do": "settle", "time": [time.wall_ms, 0], "result": result});
+            step(&replica, settle);
+        }
+    }
+    json!({"seed": "corrected clock", "devices": [hex(id.0)], "steps": steps})
+}
+
 /// One history, and the kinds of steps with their results.
 pub fn history(seed: u64, steps: usize, large: bool) -> (Json, BTreeSet<String>) {
     let mut rng = Rng::new(seed);

@@ -160,12 +160,14 @@ export function split(change: Change, max: number): Change[] {
     state: { vector, fields: new Map(entries) },
   });
   const empty = sizeOf(part([]));
+  // How much longer the head of a map gets with the number of its entries.
+  const head = (count: number) => (count < 24 ? 0 : count < 256 ? 1 : count < 65_536 ? 2 : 4);
   const parts: Change[] = [];
   let open: [string, FieldWrite][] = [];
   let used = empty;
   for (const entry of [...fields].sort(([a], [b]) => compareText(a, b))) {
     const size = sizeOf(part([entry])) - empty;
-    if (open.length > 0 && used + size > max) {
+    if (open.length > 0 && used + size + head(open.length + 1) > max) {
       parts.push(part(open));
       open = [];
       used = empty;
@@ -406,27 +408,45 @@ export class Replica {
 
   /**
    * Gives drafts their final stamps, before sending. A believable stamp stays, so an offline edit
-   * stays older than what others wrote after it. Any other becomes now, and later drafts move with
-   * it as far as their order needs. False, without a change, until the time has been checked.
+   * stays older than what others wrote after it. Any other becomes now, and later ones move with it
+   * as far as their order needs. A draft that others were joined to has several stamps, and each
+   * counts by itself. False, without a change, until the time has been checked.
    */
   settleDrafts(time: Time): boolean {
     const now = adjusted(time);
     const limit = horizon(time);
     if (time.offsetMs === undefined || now === undefined || limit === undefined) return false;
+    const nameOf = (w: FieldWrite) => `${w.ms} ${w.counter} ${toHex(w.replica)}`;
+    const stamps = new Map<string, FieldWrite>();
+    for (const { phase, change } of this.outbox) {
+      if (phase === "draft") for (const w of change.state.fields?.values() ?? []) stamps.set(nameOf(w), w);
+    }
     let clock = this.settled;
     let restamped = NOTHING;
-    this.outbox = this.outbox.map((pending) => {
-      const old = newest(pending.change.state);
-      if (pending.phase !== "draft" || old === undefined) return pending;
+    const moved = new Map<string, Clock>();
+    // In the order the edits were made in.
+    const inOrder = [...stamps].sort(
+      ([, a], [, b]) => a.ms - b.ms || a.counter - b.counter || compareBytes(a.replica, b.replica),
+    );
+    for (const [name, old] of inOrder) {
       if (old.ms >= EARLIEST_MS && old.ms <= limit && isLater(old, restamped)) {
         clock = latest(clock, old);
-        return pending;
+      } else {
+        clock = restamped = tick(clock, now);
+        moved.set(name, clock);
       }
-      clock = restamped = tick(clock, now);
-      const { vector, fields } = pending.change.state;
-      const stamped = new Map([...fields!].map(([name, w]) => [name, { ...w, ...clock, replica: this.id }]));
-      return { ...pending, change: { ...pending.change, state: { vector, fields: stamped } } };
-    });
+    }
+    if (moved.size > 0) {
+      this.outbox = this.outbox.map((pending) => {
+        const { vector, fields } = pending.change.state;
+        if (pending.phase !== "draft" || !fields) return pending;
+        const stamped = new Map([...fields].map(([name, w]) => {
+          const stamp = moved.get(nameOf(w));
+          return [name, stamp ? { ...w, ...stamp, replica: this.id } : w];
+        }));
+        return { ...pending, change: { ...pending.change, state: { vector, fields: stamped } } };
+      });
+    }
     this.clock = clock;
     return true;
   }

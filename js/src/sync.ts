@@ -288,7 +288,7 @@ export class Client {
       previous: this.active,
       snapshot: ids(),
       through: this.position,
-      pages: paginate(this.replica.state.confirmed, page),
+      pages: paginate(this.replica.state.confirmed.changes(), page),
     };
   }
 
@@ -506,12 +506,12 @@ function readClock(value: Value | undefined): Clock {
   throw new Error("the stored state is damaged");
 }
 
-/** Splits a view at change boundaries. An empty view still has one page. */
-export function paginate(view: View, page: Budget): Change[][] {
+/** Splits content at change boundaries. Without any there is still one page. */
+export function paginate(changes: readonly Change[], page: Budget): Change[][] {
   let last: Change[] = [];
   const pages = [last];
   let used = 0;
-  for (const whole of view.changes()) {
+  for (const whole of changes) {
     for (const change of split(whole, MAX_CHANGE_BYTES)) {
       // The array head and the frame of the page fit in what a budget leaves unused.
       const size = sizeOf(change);
