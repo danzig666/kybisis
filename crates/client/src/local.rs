@@ -303,6 +303,8 @@ impl Local {
     }
 
     pub fn load(&mut self) -> Result<Client, Error> {
+        // They were for a step that was not stored.
+        (self.marked, self.note) = (None, None);
         let mut confirmed = View::default();
         let decode = |bytes: Vec<u8>| Change::decode(&bytes).map_err(Error::from);
         for change in column(&self.db, "SELECT change FROM records")? {

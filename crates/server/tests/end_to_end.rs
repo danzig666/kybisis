@@ -91,6 +91,107 @@ fn an_edit_that_is_refused_leaves_nothing_behind() {
     assert_eq!(text(&b, "3").unwrap(), "saved");
 }
 
+/// Whatever could not be stored is read again, also by a program that goes on without a new start.
+#[test]
+fn an_answer_that_cannot_be_stored_is_not_lost() {
+    let faults = [
+        ("INSERT ON records", "true"),
+        ("DELETE ON outbox", "true"),
+        (
+            "INSERT ON meta",
+            "NEW.key = 'state' AND NOT EXISTS (SELECT 1 FROM outbox)",
+        ),
+    ];
+    let server = Server::new();
+    for (n, (event, when)) in faults.into_iter().enumerate() {
+        for restarts in [false, true] {
+            let file = |who: &str| server.path(&format!("{who}{n}{restarts}.db"));
+            let mut a = server.create(file("a").file_name().unwrap().to_str().unwrap());
+            a.put("notes", "0", field(Value::text("before"))).unwrap();
+            a.sync().unwrap();
+            let mut b = server.join(file("b").file_name().unwrap().to_str().unwrap(), &mut a);
+            b.sync().unwrap();
+            b.put("notes", "2", field(Value::text("from b"))).unwrap();
+            b.sync().unwrap();
+            drop(a);
+            // There is no space for the answer to the second edit, and there is again after the third.
+            let db = rusqlite::Connection::open(file("a")).unwrap();
+            db.execute_batch(&format!(
+                "CREATE TRIGGER full BEFORE {event}
+                 WHEN {when} AND (SELECT count(*) FROM steps) = 2
+                 BEGIN SELECT RAISE(ABORT, 'no space'); END"
+            ))
+            .unwrap();
+            db.close().unwrap();
+            let mut a = Session::open(&file("a")).unwrap();
+            a.put("notes", "1", field(Value::text("from a"))).unwrap();
+            for _ in 0..2 {
+                assert!(a.sync().unwrap_err().to_string().contains("no space"));
+                assert_eq!((text(&a, "1").unwrap(), a.waiting()), ("from a".into(), 1));
+            }
+            if restarts {
+                drop(a);
+                a = Session::open(&file("a")).unwrap();
+            }
+            a.put("notes", "3", field(Value::text("later"))).unwrap();
+            assert_eq!(a.sync().unwrap(), Outcome::Current);
+            for _ in 0..2 {
+                let all = ["0", "1", "2", "3"].map(|id| text(&a, id).unwrap_or_default());
+                let expected = ["before", "from a", "from b", "later"];
+                assert_eq!(all, expected, "{event}, new start: {restarts}");
+                assert_eq!(a.waiting(), 0);
+                drop(a);
+                a = Session::open(&file("a")).unwrap();
+            }
+            b.sync().unwrap();
+            assert_eq!(text(&b, "1").unwrap(), "from a");
+        }
+    }
+}
+
+/// Each restore keeps what it replaces, however quickly they follow each other. And a service whose
+/// database was moved away by a restore does not begin an empty one.
+#[test]
+fn no_restore_loses_what_was_there_before() {
+    let mut server = Server::new();
+    server.create("a.db");
+    let backups = server.path("elsewhere");
+    let made = server
+        .command(&["backup", backups.to_str().unwrap()])
+        .unwrap();
+    server.create("b.db");
+    server.kill();
+    let restores = 3;
+    for _ in 0..restores {
+        server.command(&["restore", "--from", made.trim()]).unwrap();
+    }
+    let data = server.path("data");
+    let mut old: Vec<_> = std::fs::read_dir(&data)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains("before-"))
+        .collect();
+    old.sort();
+    let vaults = |path: &std::path::Path| -> u64 {
+        let db = rusqlite::Connection::open(path).unwrap();
+        db.query_row("SELECT count(*) FROM vaults", [], |r| r.get(0))
+            .unwrap()
+    };
+    let counts: Vec<_> = old.iter().map(|path| vaults(path)).collect();
+    assert_eq!(counts, [2, 1, 1]);
+    assert_eq!(old.len(), restores);
+
+    let database = data.join("cell-0.db");
+    std::fs::remove_file(&database).unwrap();
+    let problem = server.command(&["serve"]).unwrap_err();
+    assert!(problem.contains("a restore was not finished"), "{problem}");
+    assert!(!database.exists());
+    // As the message says.
+    std::fs::rename(&old[0], &database).unwrap();
+    server.start();
+    assert_eq!(vaults(&database), 2);
+}
+
 #[test]
 fn q10_a_device_without_space_for_a_new_copy_keeps_what_it_has() {
     let mut server = Server::new();

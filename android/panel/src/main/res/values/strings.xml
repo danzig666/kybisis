@@ -88,7 +88,8 @@
     <string name="kybisis_recent">Recently changed</string>
     <string name="kybisis_recent_none">Nothing was changed here lately.</string>
     <string name="kybisis_undo">Undo</string>
-    <string name="kybisis_too_much">Too much at once to undo here. Look in “Earlier versions”.</string>
+    <string name="kybisis_too_much">Too much at once to undo here.</string>
+    <string name="kybisis_look_earlier">Look in “Earlier versions”.</string>
     <string name="kybisis_bring_back">Use this instead</string>
     <string name="kybisis_added">added</string>
     <string name="kybisis_deleted">deleted</string>

@@ -108,6 +108,11 @@ The value of a field is nested at most 16 deep. The messages and files that carr
 around it, and those count towards the limit in section 3. An edit with a deeper value is refused, and so is
 a received change.
 
+One edit is at most 64 KiB, counted without its deletion vector and with stamps as long as they can get (9 bytes
+for `ms`, 5 for the counter). So what was accepted once can be written again, also after a deletion. Records
+that have grown beyond that are divided between fields. A part can exceed 64 KiB only by its vector and
+stamps.
+
 A live body may be empty: a record can exist without fields. A full record, a partial update and a
 deletion marker all have this one form. Clearing a field is different from setting it to null.
 
@@ -143,6 +148,8 @@ stamp says. A deletion never removes a field written after a recreation that it 
 - A wall clock before 2026-01-01 is wrong. Edits made then wait on the device.
 - An edit gets its final stamp just before it is first sent, which requires a verified offset. A
   stamp that is already believable is kept. From then on it must never change.
+- Before that, a write leaves the device's unsent edits if a later one of them replaces it: a newer write of the
+  same field, or a deletion. So it does not matter whether a device joins its unsent edits or sends each.
 - A received write stamped more than `max_hlc_drift` after `now` is **held**: stored unchanged, not
   shown and not used to advance the clock. It is applied when `now` reaches it. It must not be
   rewritten. Deletion vectors have no time and always apply.

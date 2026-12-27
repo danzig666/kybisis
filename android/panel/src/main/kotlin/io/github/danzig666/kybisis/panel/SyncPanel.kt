@@ -612,7 +612,10 @@ private fun Recently(model: PanelModel, remote: Boolean, describe: Describe) {
 
 @Composable
 private fun textOf(model: PanelModel, step: Recent, describe: Describe): String {
-    val (record, before, after) = step.changes.firstOrNull() ?: return stringResource(R.string.kybisis_too_much)
+    val tooMuch = stringResource(R.string.kybisis_too_much)
+    val lookEarlier = stringResource(R.string.kybisis_look_earlier)
+    val (record, before, after) = step.changes.firstOrNull()
+        ?: return if (model.points.any { it.atMs <= step.atMs }) "$tooMuch $lookEarlier" else tooMuch
     val what = when {
         step.isReplaced -> R.string.kybisis_replaced
         before == null -> R.string.kybisis_added

@@ -1769,41 +1769,18 @@ pub fn audit(db: &Connection) -> Result<Vec<String>> {
     if db.prepare("PRAGMA foreign_key_check")?.exists([])? {
         problems.push("rows without an owner".to_owned());
     }
-    let mut wrong = |what: &str, sql: &str| -> Result<()> {
+    for (what, sql) in include_str!("audit.sql")
+        .split("-- : ")
+        .skip(1)
+        .filter_map(|part| part.split_once('\n'))
+    {
         let mut statement = db.prepare(sql)?;
         let ids = statement.query_map([], |r| r.get::<_, [u8; 16]>(0))?;
         for id in ids {
             let id = kybisis_core::wire::to_text(&id?);
             problems.push(format!("vault {id}: {what}"));
         }
-        Ok(())
-    };
-    wrong(
-        "the counted snapshot size is wrong",
-        "SELECT v.id FROM vaults v LEFT JOIN images i ON i.vid = v.vid AND i.phase = 'active'
-         WHERE v.state IN ('active','pending') AND (i.iid IS NULL OR v.snapshot_bytes <> i.stored_bytes OR i.stored_bytes <>
-             length(i.manifest) + (SELECT coalesce(sum(length(body)), 0) FROM pages p WHERE p.iid = i.iid))",
-    )?;
-    wrong(
-        "the counted log size is wrong",
-        "SELECT v.id FROM vaults v JOIN images i ON i.vid = v.vid AND i.phase = 'active'
-         LEFT JOIN log l ON l.vid = v.vid AND l.seq > i.through_seq GROUP BY v.vid
-         HAVING v.tail_count <> count(l.n) OR v.tail_bytes <> coalesce(sum(length(l.body)), 0)
-             OR v.seq <> i.through_seq + count(l.n)",
-    )?;
-    wrong(
-        "it is closed and nothing says what replaced it, or the other way round",
-        "SELECT id FROM vaults v WHERE (state = 'closed') <>
-             EXISTS (SELECT source_id FROM transitions t WHERE t.source_id = v.id UNION ALL
-                     SELECT source_id FROM moves m WHERE m.source_id = v.id AND m.finished)",
-    )?;
-    wrong(
-        "it waits for its content from another service, and nothing says so, or the other way round",
-        "SELECT id FROM vaults v WHERE state = 'pending' AND source_id IS NULL AND
-             NOT EXISTS (SELECT 1 FROM arrivals a WHERE a.id = v.id AND a.state = 'waiting')
-         UNION ALL SELECT id FROM arrivals a WHERE state = 'waiting' AND
-             NOT EXISTS (SELECT 1 FROM vaults v WHERE v.id = a.id AND v.state = 'pending')",
-    )?;
+    }
     Ok(problems)
 }
 

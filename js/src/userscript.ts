@@ -87,8 +87,10 @@ export class UserscriptStore implements Store {
   private number = 0;
   private since = 0;
   private revision = 0;
-  /** Names of this tab's documents. There is more than one only for a moment. */
+  /** The name of this tab's document, if there is one. */
   private written: string[] = [];
+  /** Names of its earlier ones that could not be deleted yet. They do no harm until then. */
+  private old: string[] = [];
   private count = 0;
   /** The others' documents by name, as of the last `load`. */
   private others = new Map<string, Document>();
@@ -97,6 +99,9 @@ export class UserscriptStore implements Store {
   /** Names of those whose edits are in `entries`. */
   private merged = new Set<string>();
 
+  /** One thing after the other: a document that is being replaced must not be written by two at once. */
+  private last: Promise<unknown> = Promise.resolve();
+  private isAlive = false;
   private changed: (() => void) | undefined;
   private timers: ReturnType<typeof setInterval>[] = [];
   private closed = false;
@@ -108,7 +113,26 @@ export class UserscriptStore implements Store {
     this.tab = toText(host.random(12));
   }
 
-  async load(): Promise<Contents> {
+  load(): Promise<Contents> {
+    return this.queue(() => this.loadNow());
+  }
+
+  commit(revision: number, changes: Changes): Promise<boolean> {
+    return this.queue(() => this.commitNow(revision, changes));
+  }
+
+  /** Leaves a document without content, so that tabs which are still open delete theirs. */
+  clear(): Promise<void> {
+    return this.queue(() => this.clearNow());
+  }
+
+  private queue<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.last.then(run);
+    this.last = result.catch(() => {});
+    return result;
+  }
+
+  private async loadNow(): Promise<Contents> {
     await this.readOthers();
     const all = [...this.others.values()];
     this.since = Math.max(this.since, ...all.map((d) => d.since));
@@ -161,7 +185,7 @@ export class UserscriptStore implements Store {
     return { revision: this.revision, entries: new Map(this.entries) };
   }
 
-  async commit(revision: number, changes: Changes): Promise<boolean> {
+  private async commitNow(revision: number, changes: Changes): Promise<boolean> {
     // What others wrote since could be merged later as well. But a step should see it if it can.
     if (revision !== this.revision || (await this.hasNews())) return false;
     const before = { entries: this.entries, number: this.number, since: this.since };
@@ -182,15 +206,22 @@ export class UserscriptStore implements Store {
     return true;
   }
 
-  /** Leaves a document without content, so that tabs which are still open delete theirs. */
-  async clear(): Promise<void> {
+  private async clearNow(): Promise<void> {
     await this.readOthers();
+    const before = { entries: this.entries, number: this.number, since: this.since };
     this.number = Math.max(this.number, ...[...this.others.values()].map((d) => d.number)) + 1;
     this.since = this.number;
     this.entries = new Map();
+    try {
+      await this.write();
+    } catch (error) {
+      Object.assign(this, before);
+      throw error;
+    }
     this.revision++;
-    await this.write();
-    await this.forget([...this.others.keys()]);
+    // Unlike after an edit, whoever asked for this has to know if something is still there.
+    await this.forget([...this.others.keys(), ...this.old]);
+    this.old = [];
   }
 
   watch(changed: () => void): void {
@@ -261,22 +292,34 @@ export class UserscriptStore implements Store {
     this.written = [];
   }
 
+  /** What counts is that the document is there. What comes after that is made up for by the next one. */
   private async write(): Promise<void> {
     const content = encode([1, this.host.now(), this.number, this.since, new Map(this.entries)]);
     const name = `${this.prefix}tab ${this.tab} ${this.count++}`;
-    await this.manager.setValue(name, base64(content));
-    const before = this.written;
+    try {
+      await this.manager.setValue(name, base64(content));
+    } catch (error) {
+      // It may be there all the same, and nobody may find what was reported as not saved.
+      await this.manager.deleteValue(name).catch(() => this.old.push(name));
+      throw error;
+    }
+    const before = [...this.old, ...this.written];
     this.written = [name];
-    await this.forget(before);
-    await this.manager.setValue(`${this.prefix}news`, name);
+    this.old = [];
+    for (const old of before) await this.manager.deleteValue(old).catch(() => this.old.push(old));
+    // Without it, the others notice a little later.
+    await this.manager.setValue(`${this.prefix}news`, name).catch(() => {});
     // Also brings the document back if another tab took this one for gone, after a long sleep.
-    if (this.count === 1) this.every(ALIVE_MS, () => void this.renew().catch(() => {}));
+    if (!this.isAlive) this.every(ALIVE_MS, () => void this.renew().catch(() => {}));
+    this.isAlive = true;
   }
 
-  private async renew(): Promise<void> {
-    // Others may have given up what is in it.
-    if (await this.hasNews()) this.changed?.();
-    else await this.write();
+  private renew(): Promise<void> {
+    return this.queue(async () => {
+      // Others may have given up what is in it.
+      if (await this.hasNews()) this.changed?.();
+      else await this.write();
+    });
   }
 
   private async forget(names: readonly string[]): Promise<void> {

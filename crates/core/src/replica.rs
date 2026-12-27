@@ -75,10 +75,26 @@ impl Change {
         self.encode().map_or(0, |bytes| bytes.len())
     }
 
-    /// Divides a record that has grown past `max` bytes over several changes with the same
-    /// deletion vector. Merging them gives the record back. Every part has at least one field.
+    /// What counts towards [`MAX_CHANGE_BYTES`]: the size without the deletion vector, and with stamps as
+    /// long as they can get. So the same fields always weigh the same, and what was accepted once can be
+    /// written again: after a deletion, or with another stamp.
+    pub fn weight(&self) -> usize {
+        let stamp = Stamp {
+            ms: cbor::MAX_SAFE_INT as u64,
+            counter: u32::MAX,
+            replica: ReplicaId([0; 16]),
+        };
+        let mut fields = self.state.fields().cloned().unwrap_or_default();
+        fields.values_mut().for_each(|write| write.stamp = stamp);
+        let state = RecordState::live(DeletionVector::default(), fields);
+        let key = self.key.clone();
+        Change { key, state }.size()
+    }
+
+    /// Divides a record that has grown past a [weight](Change::weight) of `max` over several changes with
+    /// the same deletion vector. Merging them gives the record back. Every part has at least one field.
     pub fn split(self, max: usize) -> Vec<Change> {
-        if self.size() <= max {
+        if self.weight() <= max {
             return vec![self];
         }
         let Change { key, state } = self;
@@ -89,7 +105,7 @@ impl Change {
             key: key.clone(),
             state: RecordState::live(state.vector.clone(), fields),
         };
-        let empty = part(Fields::new()).size();
+        let empty = part(Fields::new()).weight();
         // How much longer the head of a map gets with the number of its entries.
         let head = |count: usize| match count {
             0..24 => 0,
@@ -100,7 +116,7 @@ impl Change {
         let (mut parts, mut open, mut used) = (Vec::new(), Fields::new(), empty);
         for (name, write) in fields {
             let one = Fields::from([(name, write)]);
-            let size = part(one.clone()).size() - empty;
+            let size = part(one.clone()).weight() - empty;
             if !open.is_empty() && used + size + head(open.len() + 1) > max {
                 parts.push(part(std::mem::take(&mut open)));
                 used = empty;
@@ -479,7 +495,7 @@ impl Replica {
             key,
             state: RecordState::live(vector, fields),
         };
-        let bytes = change.size();
+        let bytes = change.weight();
         if bytes > MAX_CHANGE_BYTES {
             return Err(EditError::TooLarge { bytes });
         }
@@ -510,7 +526,7 @@ impl Replica {
                 let apart = matches!((plausible(a), plausible(b)), (Some(x), Some(y)) if x != y);
                 let mut joined = first.change.clone();
                 joined.state.merge(b);
-                if !apart && joined.size() <= MAX_CHANGE_BYTES {
+                if !apart && joined.weight() <= MAX_CHANGE_BYTES {
                     first.change = joined;
                     continue;
                 }
@@ -527,7 +543,9 @@ impl Replica {
     /// earliest plausible time. In particular, an offline edit stays older than remote edits made
     /// after it, even when those were read first. An unbelievable draft is stamped now, and later
     /// drafts move with it as far as needed to keep the order the edits were made in. A draft that
-    /// others were joined to has several stamps, and each counts by itself.
+    /// others were joined to has several stamps, and each counts by itself. What a later draft here has
+    /// replaced goes away first: it can win nowhere, and so its stamp must not move others. That makes
+    /// it irrelevant which drafts were joined.
     ///
     /// Returns false, changing nothing, until the time has been checked against the service.
     pub fn settle_drafts(&mut self, time: TimeSource) -> bool {
@@ -535,6 +553,7 @@ impl Replica {
         else {
             return false;
         };
+        self.drop_replaced();
         let mut writes = Vec::new();
         for pending in &mut self.outbox {
             if let (Phase::Draft, Body::Live(fields)) =
@@ -565,6 +584,36 @@ impl Replica {
         }
         self.clock = clock;
         true
+    }
+
+    /// Removes writes from drafts that do not survive the later drafts of the same record. All of them
+    /// together stay the same.
+    fn drop_replaced(&mut self) {
+        let drafts = || self.outbox.iter().filter(|p| p.phase == Phase::Draft);
+        let mut count: BTreeMap<&RecordKey, usize> = BTreeMap::new();
+        for pending in drafts() {
+            *count.entry(&pending.change.key).or_default() += 1;
+        }
+        let mut whole: BTreeMap<RecordKey, RecordState> = BTreeMap::new();
+        for Pending { change, .. } in drafts().filter(|p| count[&p.change.key] > 1) {
+            match whole.get_mut(&change.key) {
+                Some(state) => state.merge(&change.state),
+                None => _ = whole.insert(change.key.clone(), change.state.clone()),
+            }
+        }
+        for pending in &mut self.outbox {
+            let change = &mut pending.change;
+            let Some(whole) = whole.get(&change.key) else {
+                continue;
+            };
+            if let (Phase::Draft, Body::Live(fields)) = (pending.phase, &mut change.state.body) {
+                let is_current = change.state.vector == whole.vector;
+                let last = whole.fields();
+                fields.retain(|name, write| {
+                    is_current && last.and_then(|f| f.get(name)) == Some(&*write)
+                });
+            }
+        }
     }
 
     /// The drafts and possibly-lost sends to submit next. They become immutable: persist that
@@ -725,12 +774,13 @@ mod tests {
                 key: RecordKey::new("c", "1"),
                 state: RecordState::live(DeletionVector::default(), fields),
             };
-            let limits = (0..8).map(|less| whole.size() - less);
+            let limits = (0..8).map(|less| whole.weight() - less);
             for max in limits.chain([3000, MAX_CHANGE_BYTES]) {
                 let parts = whole.clone().split(max);
-                assert!(parts.iter().all(|p| p.size() <= max), "{count} {max}");
-                if max + 8 > whole.size() {
-                    assert_eq!(parts.len(), 1 + usize::from(max < whole.size()));
+                assert!(parts.iter().all(|p| p.size() <= p.weight()));
+                assert!(parts.iter().all(|p| p.weight() <= max), "{count} {max}");
+                if max + 8 > whole.weight() {
+                    assert_eq!(parts.len(), 1 + usize::from(max < whole.weight()));
                 }
                 let mut state = parts[0].state.clone();
                 parts.iter().for_each(|p| state.merge(&p.state));

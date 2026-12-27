@@ -2,9 +2,11 @@
 // random order, and have to give the same answers. New ones on every run; KYBISIS_SEED repeats one.
 
 import assert from "node:assert/strict";
+import { cpSync } from "node:fs";
 import { createServer, request as ask } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 import { ed25519 } from "@noble/curves/ed25519.js";
@@ -431,4 +433,64 @@ test("a copy of one service brings its vaults to the other", { skip: !cloudflare
   await recover(c, readSheet(link), "c");
   assert.equal(await c.sync(), "current");
   assert.equal(text(c, "2"), "after the copy, back again");
+});
+
+test("both services refuse the same damaged copies, and lose nothing by that", { skip: !cloudflare }, async (t) => {
+  const own = await Server.start('create = "key"', "", ["*"], undefined, undefined, true);
+  const local = await Server.start('create = "key"', "", ["*"]);
+  t.after(() => Promise.all([own.stop(), local.stop()]));
+  const a = await local.create("a");
+  await a.sync();
+  // Enough for a snapshot and something after it.
+  for (let n = 0; n < 12; n++) await put(a, `long ${n}`, "x".repeat(30_000));
+  await a.sync();
+  for (let n = 0; n < 3; n++) {
+    await put(a, `short ${n}`, "x");
+    await a.sync();
+  }
+  const good = (await local.command("backup", join(local.dir, "good"))).trim();
+  const damages: Record<string, string> = {
+    "no log entry": "DELETE FROM log WHERE n = (SELECT max(n) FROM log)",
+    "a shorter log entry": "UPDATE log SET body = substr(body, 2) WHERE n = (SELECT max(n) FROM log)",
+    "no page": "DELETE FROM pages WHERE pid = (SELECT max(p.pid) FROM pages p JOIN images i USING (iid) WHERE i.phase = 'active')",
+    "no active snapshot": "UPDATE images SET phase = 'dropped' WHERE phase = 'active'",
+    "a wrong position": "UPDATE vaults SET seq = seq + 1",
+    "a wrong count": "UPDATE vaults SET tail_count = tail_count + 1",
+    "closed by nothing": "UPDATE vaults SET state = 'closed'",
+    "rows without a vault": "DELETE FROM vaults",
+  };
+  const states = async () => [await local.command("status"), await own.command("status")];
+  // What would be lost.
+  await (await local.create("b")).sync();
+  await (await own.create("c")).sync();
+  const before = await states();
+  const restore = async (from: string) => {
+    const results = [];
+    results.push(await local.command("restore", "--from", from).then(() => "", String));
+    await own.pause();
+    results.push(await own.command("restore", "--from", from).then(() => "", String));
+    await own.resume();
+    return results;
+  };
+  for (const [what, damage] of Object.entries(damages)) {
+    const copy = join(local.dir, what.replaceAll(" ", "-"));
+    cpSync(good, copy, { recursive: true });
+    const db = new DatabaseSync(join(copy, "cell-0.db"), { enableForeignKeyConstraints: false });
+    assert.ok(Number(db.prepare(damage).run().changes) > 0, what);
+    db.close();
+    const [here, there] = await restore(copy);
+    assert.match(here!, /no usable copy: (vault \S+: |.*FOREIGN KEY)/, what);
+    assert.match(there!, /the backup is damaged: /, what);
+    assert.deepEqual((await states()).map((s) => s.match(/^.*vaults.*$/gm)), before.map((s) => s.match(/^.*vaults.*$/gm)), what);
+  }
+
+  // Many rows are no damage.
+  const many = join(local.dir, "many");
+  cpSync(good, many, { recursive: true });
+  const db = new DatabaseSync(join(many, "cell-0.db"));
+  db.exec(`WITH RECURSIVE n(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 70000)
+    INSERT INTO receipts SELECT (SELECT min(vid) FROM vaults), randomblob(16), randomblob(32), 4102444800000 FROM n`);
+  db.close();
+  assert.deepEqual(await restore(many), ["", ""]);
+  for (const status of await states()) assert.match(status, /^vaults +1$/m);
 });

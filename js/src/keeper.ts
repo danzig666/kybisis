@@ -96,6 +96,8 @@ export class Keeper {
       try {
         await this.store.clear();
       } catch (error) {
+        // Some of it may be gone.
+        await this.undo();
         throw failed(error);
       }
       this.current = undefined;

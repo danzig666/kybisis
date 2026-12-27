@@ -230,6 +230,7 @@ jobs:
       - run: npm run check -w extension
       - run: npm run build -w extension
       - run: npm test -w js
+      - run: npm test -w cloudflare
       - run: npm test -w prototypes/probe
 
   # Shows that the core compiles for each platform, not that a client works there.

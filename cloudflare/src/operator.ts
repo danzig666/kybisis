@@ -47,6 +47,7 @@ export async function command(cell: Cell, request: Request, url: URL): Promise<A
       };
       const id = fromText(vault, 16);
       if (!id) return problem("that is not the ID of a vault");
+      if (mib !== null && typeof mib !== "number") return problem("the allowance is not a number");
       try {
         cell.write(() => store.setQuota(id, mib ?? undefined));
       } catch (error) {

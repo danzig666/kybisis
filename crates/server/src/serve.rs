@@ -66,6 +66,7 @@ impl Service {
                 old.display()
             );
         }
+        backup::check_present(&path)?;
         let new = Identity {
             cell: 0,
             service: random(),
@@ -247,7 +248,7 @@ impl Service {
                 let keep = config.backup.keep as usize;
                 let made = tokio::task::spawn_blocking(move || {
                     backup::create(&database, &file, &dir)?;
-                    backup::prune(&dir, keep).map_err(say)
+                    backup::prune(&dir, keep, now_ms()).map_err(say)
                 });
                 if let Err(error) = made.await.unwrap_or_else(|e| Err(say(e))) {
                     eprintln!("the daily backup failed: {error}");
@@ -418,9 +419,11 @@ impl Service {
             Tls::Off { .. } => "none, plain HTTP".to_owned(),
             _ => self.certificates.state(),
         };
-        let backup = backup::list(&config.data_dir.join("backups"))
-            .pop()
-            .unwrap_or_else(|| "none".to_owned());
+        let (mut backups, later) = backup::by_time(&config.data_dir.join("backups"), now_ms());
+        let mut backup = backups.pop().unwrap_or_else(|| "none".to_owned());
+        if !later.is_empty() {
+            backup += &format!(", and {} with a date in the future", later.len());
+        }
         let counters = &self.app.counters;
         let lines = [
             ("version", env!("CARGO_PKG_VERSION").to_owned()),

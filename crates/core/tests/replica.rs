@@ -224,15 +224,14 @@ fn drafts_made_with_a_wrong_clock_are_stamped_once_it_is_corrected() {
         assert!(tv.replica.settle_drafts(at(T + 5)));
         assert_eq!(tv.shown().as_deref(), Some("third"));
         let batch = tv.replica.take_batch(10, usize::MAX, false);
-        let stamps: Vec<_> = batch
+        // What was replaced before anyone saw it is not sent.
+        let titles: Vec<_> = batch
             .iter()
-            .map(|p| p.change.state.fields().unwrap()["title"].stamp)
+            .map(|p| p.change.state.fields().unwrap().get("title"))
             .collect();
-        assert!(stamps.is_sorted() && stamps[0] < stamps[1] && stamps[1] < stamps[2]);
-        assert!(
-            stamps.iter().all(|s| (T..=T + 5).contains(&s.ms)),
-            "{stamps:?}"
-        );
+        assert!(titles.len() == 3 && titles[0].is_none() && titles[1].is_none());
+        let stamp = titles[2].unwrap().stamp;
+        assert!((T..=T + 5).contains(&stamp.ms), "{stamp:?}");
 
         // Sent stamps are final, whatever the clock does next.
         tv.replica.settle_drafts(at(T + 1_000_000));
@@ -272,6 +271,37 @@ fn drafts_of_one_record_become_one() {
     assert_eq!(tv.shown().as_deref(), Some("and again"));
     let vector = &tv.replica.outbox()[2].change.state.vector;
     assert_eq!(*vector, tv.replica.get(&film()).unwrap().vector);
+}
+
+/// An edit that a deletion replaced moves no other edit, joined or not.
+#[test]
+fn an_edit_that_was_deleted_again_changes_nothing_about_what_wins() {
+    for joins in [false, true] {
+        let (mut tv, mut phone) = (Device::new(1), Device::new(2));
+        let gone = RecordKey::new("films", "gone");
+        let early = TimeSource {
+            wall_ms: 5_000,
+            offset_ms: None,
+        };
+        let (put, delete) = (tv.op(), tv.op());
+        tv.replica
+            .put(gone.clone(), title("gone"), put, early)
+            .unwrap();
+        tv.replica.delete(gone, delete).unwrap();
+        if joins {
+            tv.replica.join_drafts();
+        }
+        tv.put("older", T);
+        phone.put("newer", T + 10_000);
+        for device in [&mut tv, &mut phone] {
+            assert!(device.replica.settle_drafts(at(T + 20_000)));
+        }
+        let stamp = |device: &Device| {
+            let last = device.replica.outbox().last().unwrap();
+            last.change.state.fields().unwrap()["title"].stamp
+        };
+        assert!(stamp(&tv) < stamp(&phone), "joined: {joins}");
+    }
 }
 
 /// Only what was written with the wrong clock gets a new stamp, joined or not.

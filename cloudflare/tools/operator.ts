@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
-import { concat } from "../../js/src/bytes.ts";
 import { decode, encode, type Value } from "../../js/src/cbor.ts";
 
 export interface Access {
@@ -81,7 +80,12 @@ export async function command(access: Access, words: readonly string[]): Promise
   }
   if (name === "quota" && ((rest[0] === "set" && rest.length === 3) || (rest[0] === "clear" && rest.length === 2))) {
     const [action, vault, size] = rest;
-    await told(ask(access, "POST", "quota", JSON.stringify({ vault, mib: action === "set" ? Number(size) : null })));
+    const mib = action === "set" ? Number(size) : null;
+    // What is no number would become null on the way, and that means the default.
+    if (mib !== null && !(/^\d+$/.test(size!) && mib >= 1 && mib <= 1 << 20)) {
+      throw new Error(`the allowance must be a whole number of MiB from 1 to 1048576, without a unit, and not ${size}`);
+    }
+    await told(ask(access, "POST", "quota", JSON.stringify({ vault, mib })));
     return "Done.";
   }
   if (name === "backup" && rest.length === 1) return backup(access, rest[0]!);
@@ -119,7 +123,8 @@ async function backup(access: Access, into: string): Promise<string> {
       }
       db.exec("COMMIT");
       const problems = [...db.prepare("PRAGMA foreign_key_check").all(), ...db.prepare("PRAGMA quick_check").all()];
-      if (JSON.stringify(problems) !== '[{"quick_check":"ok"}]') throw new Error("the copy is damaged");
+      const counts = schema("audit.sql").split("-- : ").slice(1).flatMap((part) => db.prepare(part.slice(part.indexOf("\n"))).all());
+      if (JSON.stringify(problems) !== '[{"quick_check":"ok"}]' || counts.length > 0) throw new Error("the copy is damaged");
     } finally {
       db.close();
     }
@@ -135,6 +140,7 @@ async function restore(access: Access, from: string): Promise<string> {
   const file = statSync(from).isDirectory() ? join(from, DATABASE) : from;
   const db = new DatabaseSync(file, { readOnly: true });
   const pieces: Uint8Array[] = [];
+  let bytes = 0;
   try {
     const { user_version: layout } = db.prepare("PRAGMA user_version").get() as { user_version: number };
     if (layout !== LAYOUT) throw new Error(`${from} is not a backup that this version knows`);
@@ -148,14 +154,20 @@ async function restore(access: Access, from: string): Promise<string> {
         const length = new Uint8Array(4);
         new DataView(length.buffer).setUint32(0, piece.length);
         pieces.push(length, piece);
+        bytes += length.length + piece.length;
       }
     }
   } finally {
     db.close();
   }
-  const result = await told<{ vaults: number; closed: number; wrong: number }>(
-    ask(access, "POST", "restore", concat(...pieces)),
-  );
+  // One by one: there can be more rows than a call may have arguments.
+  const content = new Uint8Array(bytes);
+  let at = 0;
+  for (const piece of pieces) {
+    content.set(piece, at);
+    at += piece.length;
+  }
+  const result = await told<{ vaults: number; closed: number; wrong: number }>(ask(access, "POST", "restore", content));
   const lines = [`${result.vaults} vaults are back. Each takes changes again once one of its administrators confirms it.`];
   if (result.closed > 0) lines.push(`${result.closed} had been replaced since the copy, and stay closed.`);
   if (result.wrong > 0) lines.push(`${result.wrong} replacements do not fit the copy.`);

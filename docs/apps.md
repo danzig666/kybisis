@@ -65,6 +65,8 @@ Where it matters only at one moment, call `sync.sync()` instead.
 - **`batch`** stores several edits as one step, which Undo takes back as one. If its callback is `async`, it is
   stored when that has finished, or not at all if it fails. Other devices can still see
   the parts at different moments.
+- **What `get`, `list` and `subscribe` give** is shared: everyone who reads a record gets the same object until
+  the record changes. Do not change it. To edit a copy, take `structuredClone(item.fields)`.
 - **One edit** can have up to 64 KiB, however many fields it changes. `put` fails with an `EditError` above that.
   How much a vault holds is up to the server.
 

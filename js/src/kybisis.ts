@@ -117,7 +117,7 @@ export interface Recent {
   atMs: number;
   /** `replaced`: an edit made here lost against one from another device. */
   why: "edited" | "replaced";
-  /** Empty if they were too large to keep. Then Undo cannot take them back, but a restore point can. */
+  /** Empty if they were too large to keep. Then Undo cannot take them back, but a restore point from before can. */
   changes: {
     collection: string;
     id: string;
@@ -185,20 +185,30 @@ function fieldsToStored(fields: object): Map<string, Value> {
   return new Map(Object.keys(fields).map((name) => [name, toStored((fields as Fields)[name] as AppValue)]));
 }
 
-function toApp(value: Value): AppValue {
+/** Sets `target[name]`. An assignment to `__proto__` would not create a field. */
+function show(target: object, name: string | number, value: Value): void {
+  const about = { enumerable: true, configurable: true };
+  if (value instanceof Uint8Array) {
+    // Everyone who reads the record gets the same object, and nothing can protect the bytes in it. So
+    // each look at them gives a copy.
+    const set = (other: unknown) => void Object.defineProperty(target, name, { value: other, writable: true, ...about });
+    Object.defineProperty(target, name, { get: () => new Uint8Array(value), set, ...about });
+  } else {
+    Object.defineProperty(target, name, { value: toApp(value), writable: true, ...about });
+  }
+}
+
+function toApp(value: Exclude<Value, Uint8Array>): AppValue {
   if (value === null || typeof value !== "object") return value;
-  // Whatever the app does with it, what is stored stays as it is.
-  if (value instanceof Uint8Array) return new Uint8Array(value);
-  if (Array.isArray(value)) return value.map(toApp);
-  return fieldsToApp(value);
+  if (!Array.isArray(value)) return fieldsToApp(value);
+  const out: AppValue[] = [];
+  value.forEach((inner, n) => show(out, n, inner));
+  return out;
 }
 
 function fieldsToApp(values: Values): Fields {
   const out: Fields = {};
-  for (const [name, value] of values) {
-    // An assignment to `__proto__` would not create a field.
-    Object.defineProperty(out, name, { value: toApp(value), enumerable: true, configurable: true, writable: true });
-  }
+  for (const [name, value] of values) show(out, name, value);
   return out;
 }
 
@@ -528,12 +538,17 @@ export class Kybisis {
    * so it can be taken back too. Only fields that the step had changed get their earlier values.
    */
   async undo(id?: string): Promise<void> {
-    const { history } = this.session.device;
-    const entry =
-      id === undefined ? [...history].reverse().find((e) => e.why === "edited") : history.find((e) => toHex(e.id) === id);
-    if (!entry) throw invalid("there is nothing to undo");
-    if (entry.changes.length === 0) throw invalid("this step was too large to keep. A restore point has what was before");
-    await this.session.edit((replica, time, opId) => takeBack(replica, entry, time, opId));
+    await this.session.edit((replica, time, opId, { history, points }) => {
+      // Only here it is certain which one is the newest: another edit or another tab may have been faster.
+      const entry =
+        id === undefined ? [...history].reverse().find((e) => e.why === "edited") : history.find((e) => toHex(e.id) === id);
+      if (!entry) throw invalid("there is nothing to undo");
+      if (entry.changes.length === 0) {
+        const isKept = points.some((p) => p.atMs <= entry.atMs);
+        throw invalid(`this step was too large to keep${isKept ? ". A restore point has what was before" : ""}`);
+      }
+      takeBack(replica, entry, time, opId);
+    });
     this.background.nudge();
   }
 

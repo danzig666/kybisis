@@ -8,6 +8,7 @@ import { publicKey } from "../src/hpke.ts";
 import { Kybisis, type Batch, type Options, type Status } from "../src/kybisis.ts";
 import { admit } from "../src/members.ts";
 import { EditError } from "../src/replica.ts";
+import { MemoryStore } from "../src/store.ts";
 import { webHost } from "../src/web.ts";
 import { Flaky, Server, storage } from "./server.ts";
 
@@ -551,4 +552,78 @@ test("Undo does not take back something older than a step it could not keep", as
   assert.equal(films(sync).list().length, 5);
   await sync.undo(id);
   assert.equal(films(sync).get("a")?.fields.title, "first");
+});
+
+test("Undo takes back the newest edit there is, and nothing older", async () => {
+  // The edit before is still being stored.
+  const sync = await open();
+  await films(sync).put("1", { title: "initial" });
+  await Promise.all([films(sync).patch("1", { title: "changed" }), sync.undo()]);
+  assert.deepEqual(titles(sync), ["initial"]);
+
+  // It was made in another tab, and nobody has told this one.
+  const shared = new MemoryStore();
+  const tab = () => open({ store: Object.assign(new MemoryStore(shared), { watch: undefined }) });
+  const a = await tab();
+  await films(a).put("1", { title: "initial" });
+  const b = await tab();
+  await films(b).patch("1", { title: "changed" });
+  await a.undo();
+  for (const one of [a, await tab()]) assert.deepEqual(titles(one), ["initial"]);
+});
+
+test("a first step that is too large to undo promises no restore point", async () => {
+  const sync = await open();
+  const four = (from: number) =>
+    sync.batch((b) => {
+      for (let n = from; n < from + 4; n++) b.put("films", String(n), { title: "x".repeat(40_000) });
+    });
+  await four(0);
+  assert.equal(sync.points().length, 0);
+  await assert.rejects(sync.undo(), (e: Error) => /too large to keep$/.test(e.message));
+  await four(4);
+  assert.equal(sync.points().length, 1);
+  await assert.rejects(sync.undo(), /A restore point has what was before/);
+});
+
+test("the largest field that is accepted can be deleted and come back", async () => {
+  const sync = await open();
+  let length = 65_536;
+  for (;; length--) {
+    try {
+      await films(sync).put("1", { title: "x".repeat(length) });
+      break;
+    } catch (error) {
+      assert.ok(error instanceof EditError && length > 65_400);
+    }
+  }
+  await films(sync).delete("1");
+  await sync.undo();
+  assert.equal(titles(sync)[0]!.length, length);
+});
+
+test("nobody can change the bytes that others are shown", async () => {
+  const sync = await open();
+  const files = sync.collection<{ data: Uint8Array; in: { list: Uint8Array[] } }>("files");
+  const expected = { data: new Uint8Array([1, 2]), in: { list: [new Uint8Array([3])] } };
+  await files.put("1", expected);
+  const seen: unknown[] = [];
+  files.subscribe((all) => {
+    for (const { fields } of all) {
+      seen.push(structuredClone(fields));
+      fields.data[0] = 9;
+    }
+  });
+  const item = files.get("1")!;
+  item.fields.data[0] = 9;
+  files.list()[0]!.fields.in.list[0]!.fill(9);
+  await files.put("2", expected);
+  await until("the second one", () => seen.length >= 2);
+  for (const fields of [...seen, files.get("1")!.fields, { ...item.fields }]) assert.deepEqual({ ...(fields as object) }, expected);
+  assert.equal(files.get("1"), item);
+  // An app may put its own in there before it stores the whole.
+  const mine = item.fields as { data: Uint8Array; in: { list: Uint8Array[] } };
+  mine.data = new Uint8Array([5]);
+  await files.put("1", mine);
+  assert.deepEqual(files.get("1")!.fields.data, new Uint8Array([5]));
 });

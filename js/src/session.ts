@@ -282,7 +282,8 @@ export class Session {
     if (changes.length === 0) return;
     const { history } = device;
     const order = (history[history.length - 1]?.order ?? 0) + 1;
-    device.history = remember(history, [{ id, order, atMs: this.host.now(), why, changes }]);
+    device.toldMs = this.host.now();
+    device.history = remember(history, [{ id, order, atMs: device.toldMs, why, changes }]);
   }
 
   /** Sends and reads until there is nothing left to do. */
