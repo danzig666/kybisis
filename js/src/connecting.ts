@@ -20,6 +20,8 @@ export type Trouble =
   | "no vault"
   | "two vaults"
   | "same vault"
+  /** The service makes a vault only for whoever has a setup link, or there is no service yet. It can be entered now. */
+  | "needs link"
   /** The setup link was used already or is too old. */
   | "setup refused"
   /** The service lets this address make no more vaults for now. */
@@ -119,6 +121,32 @@ export class Connecting {
   close(): void {
     this.end();
     this.run = new AbortController();
+  }
+
+  /**
+   * Makes a vault at the server that the options name, for the first device. Ask the user before whether there is
+   * another one: two vaults do not become one by themselves. It ends with the step `done`, or with `code` and
+   * `needs link`. If there is a vault already, that stays.
+   */
+  async create(): Promise<void> {
+    const signal = this.next({ is: "checking" });
+    try {
+      const { session } = this.sync;
+      const { relay } = this;
+      // An earlier attempt may have made it, or will once the service can be reached.
+      if (session.isFree) {
+        if (!relay) return await this.retry(signal, { trouble: "needs link" });
+        try {
+          await session.found(relay, this.name, session.host.random(32));
+        } catch (error) {
+          if (!isRefusal(error, "not_allowed")) throw error;
+          return await this.retry(signal, { trouble: "needs link" });
+        }
+      }
+      await this.finish(signal);
+    } catch (error) {
+      await this.fail(signal, error);
+    }
   }
 
   /** Something the user typed, pasted or scanned: digits, or any link that this library makes. */

@@ -207,8 +207,8 @@ pub(crate) fn sealed_list(place: &Place, roster: &Roster) -> Result<Vec<u8>, Err
 }
 
 impl Session {
-    /// Creates a vault with a setup link from the operator. `name` is what the other devices call
-    /// this one.
+    /// Creates a vault with a setup link from the operator, or with nothing but the address of a
+    /// service that lets anyone do so. `name` is what the other devices call this one.
     pub fn create(
         dial: &Dial,
         path: &Path,
@@ -216,8 +216,12 @@ impl Session {
         app: &str,
         name: &str,
     ) -> Result<Session, Error> {
-        let (origin, token) = setup_link(link)?;
         let delivery = DeliveryKey::new(random());
+        if link.starts_with("http") && !link.contains('#') {
+            let origin = link.trim_end_matches('/');
+            return Session::found(dial, path, origin, app, name, delivery, None);
+        }
+        let (origin, token) = setup_link(link)?;
         Session::found(dial, path, &origin, app, name, delivery, Some(token))
     }
 

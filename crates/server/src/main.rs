@@ -108,6 +108,8 @@ const TRIAL_CONFIG: &str = r#"# A trial that only this machine can reach.
 origin = "http://127.0.0.1:8787"
 listen = "127.0.0.1:8787"
 data_dir = "."
+# Apps on this machine need only the address.
+create = "open"
 
 [tls]
 mode = "off"
@@ -243,7 +245,9 @@ fn serve(path: &Path, mode: Mode) -> Result<(), String> {
             home_assistant::show_page(service.clone(), page, home_assistant::SUPERVISOR).await?;
         }
         if mode == Mode::Trial {
-            println!("Open this link in an app on this machine:\n");
+            println!("Enter this as the server in an app on this machine:\n");
+            println!("{}\n", service.app.origin);
+            println!("If it asks for a link:\n");
             println!("{}", service.link(60).await?);
         }
         let stopping = service.clone();

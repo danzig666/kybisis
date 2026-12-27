@@ -253,3 +253,40 @@ test("two new devices make a vault, if the service lets them", async () => {
   const [c, d] = await pair(false, false);
   for (const side of [c, d]) assert.equal((await side.step("failed")).trouble, "no vault");
 });
+
+test("the first device needs only the address where anyone can make a vault", async () => {
+  const anyone = await Server.start('create = "open"');
+  servers.push(anyone);
+  const one = await open("One", { relay: anyone.origin });
+  await put(one, "1", "2");
+  await one.flow.create();
+  const done = await one.step("done");
+  assert.deepEqual([done.count, done.state, one.sync.status.isAdmin], [2, "current", true]);
+  // Pressing it again makes no second vault.
+  const { vault } = one.sync.session.device.place;
+  await one.flow.create();
+  await one.step("done");
+  assert.deepEqual(one.sync.session.device.place.vault, vault);
+
+  const two = await open("Two", { relay: anyone.origin });
+  one.flow.start();
+  void two.flow.enter((await one.code()).digits!);
+  await agree(one, two);
+  assert.equal(ids(two), "1,2");
+});
+
+test("elsewhere the first device is asked for a link", async () => {
+  for (const relay of [server.origin, undefined]) {
+    const one = await open("One", { relay });
+    await put(one, "1");
+    await one.flow.create();
+    await one.step("code", (s) => s.trouble === "needs link");
+    assert.equal(one.sync.status.state, "local");
+    void one.flow.enter(await server.link());
+    await one.step("code", (s) => s.isCreated);
+  }
+  const offline = await open("Offline", { relay: "http://127.0.0.1:1" });
+  await offline.flow.create();
+  assert.equal((await offline.step("failed")).trouble, "offline");
+  assert.equal(offline.sync.status.state, "local");
+});

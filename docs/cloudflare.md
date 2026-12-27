@@ -24,8 +24,15 @@ node tools/operator.ts setup https://kybisis.<name>.workers.dev   # makes the op
 node tools/operator.ts link                                       # a link that creates one vault
 ```
 
-Open the link with an app, or paste it there. To install a newer version later, run `git pull`, `npm ci` and
-`npx wrangler deploy`. The data stays.
+Open the link with an app, or paste it there.
+
+**Without links:** run `npx wrangler deploy --var CREATE:open` instead, also for every later version. Then apps need
+only the address, and make their vaults themselves. So can anyone else who finds the address, until there are 100
+vaults. They cannot see or change your data, but use up the free plan's limits, and vaults cannot be deleted yet.
+After that many, a new one needs a link again.
+
+To install a newer version later, run `git pull`, `npm ci` and
+`npx wrangler deploy`, with `--var` if you used it. The data stays.
 
 **Use a domain of your own if you have one,** under "Domains & Routes" of the Worker, and run `setup` again with
 that address. Apps remember the address of their server. With your own domain, you can bring everything to another

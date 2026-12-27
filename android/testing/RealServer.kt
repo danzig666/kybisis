@@ -16,13 +16,14 @@ class RealServer : AutoCloseable {
     private val config = File(dir, "kybisis.toml")
     private var process: Process? = null
 
-    fun start() {
+    /** [create]: who may make a vault. */
+    fun start(create: String = "key") {
         config.writeText(
             """
             origin = "$origin"
             listen = "${origin.removePrefix("http://")}"
             data_dir = "data"
-            create = "key"
+            create = "$create"
             [tls]
             mode = "off"
             """.trimIndent(),

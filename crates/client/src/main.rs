@@ -26,7 +26,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Create a vault with a link from the operator of a service
+    /// Create a vault with a link from the operator of a service, or at an address where anyone can
     Create {
         link: String,
         /// Name of the application the data belongs to

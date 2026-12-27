@@ -79,7 +79,7 @@ video, canvas.camera { width: 100%; max-width: 24em; display: block; margin-bott
 @media print { button { display: none; } }
 `;
 
-type View = "home" | "connect" | "scan" | "recent" | "points" | "point" | "recovery" | "file" | "sure";
+type View = "home" | "another" | "connect" | "scan" | "recent" | "points" | "point" | "recovery" | "file" | "sure";
 type Child = Node | string | false | undefined | null;
 
 export function panel(sync: Kybisis, options: PanelOptions = {}): Panel {
@@ -117,6 +117,8 @@ class Drawn {
   private usage: StorageUsage | undefined;
   private typed = "";
   private asAdmin = false;
+  /** This device makes a vault, and does not look for another one. */
+  private isFirst = false;
   private question: Question | undefined;
   private busy: string | undefined;
   private problem: string | undefined;
@@ -214,11 +216,33 @@ class Drawn {
     if (view === "home") void this.ask();
   }
 
-  private connect(): void {
+  /** The first of all devices has nothing to connect to. Only the user knows which one that is. */
+  private begin(): void {
+    if (this.flow.lets) this.connect();
+    else this.go("another");
+  }
+
+  /** `isFirst`: makes a vault. */
+  private connect(isFirst = false): void {
     this.typed = "";
-    this.step = { is: "opening" };
+    this.isFirst = isFirst;
+    this.step = { is: isFirst ? "checking" : "opening" };
     this.go("connect");
-    this.flow.start(this.asAdmin);
+    if (isFirst) void this.flow.create();
+    else this.flow.start(this.asAdmin);
+  }
+
+  private another(title: HTMLElement): Child[] {
+    const { texts: t } = this;
+    title.textContent = t.begin;
+    return [
+      this.p(t.another),
+      this.el("div", {},
+        this.button("existing", t.anotherYes, () => this.connect(), "main"),
+        this.button("first", t.anotherNo, () => this.connect(true)),
+        this.back(),
+      ),
+    ];
   }
 
   /** Gives up the vault of this device, to go to that of another one with everything. */
@@ -239,6 +263,7 @@ class Drawn {
   private onStep(step: Step): void {
     const before = this.step;
     this.step = step;
+    if (step.is === "code") this.isFirst = false;
     // Another code on the same screen must not take the focus or what was typed.
     const isSame = before.is === step.is;
     if (step.is === "code" && step.trouble === undefined && !isSame) this.typed = "";
@@ -246,7 +271,7 @@ class Drawn {
     const t = this.texts;
     if (step.is === "code") this.say(step.trouble ? t.trouble[step.trouble] : step.isRenewed ? t.renewed : "");
     if (step.is === "confirm") this.say(`${this.confirmTitle(step)} ${t.same} ${step.value}`);
-    if (step.is === "done") this.say(t.done(step.count));
+    if (step.is === "done") this.say(this.isFirst ? t.created : t.done(step.count));
     if (step.is === "failed") this.say(t.trouble[step.trouble]);
   }
 
@@ -374,6 +399,7 @@ class Drawn {
     const title = this.el("h2", { tabIndex: -1 });
     const views: Record<View, () => Child[]> = {
       home: () => this.home(title),
+      another: () => this.another(title),
       connect: () => this.connecting(title),
       scan: () => this.scan(title),
       recent: () => this.recent(title),
@@ -420,7 +446,7 @@ class Drawn {
         : undefined,
       this.notice ? this.p(this.notice) : undefined,
       this.el("div", {},
-        canAdd && this.button("connect", isOut ? t.connectThis : t.connect, () => this.connect(), "main"),
+        canAdd && this.button("connect", isOut ? t.begin : t.connect, () => this.begin(), "main"),
         ["unavailable", "offline", "full", "failing", "clock", "storage"].indexOf(state) >= 0 &&
           this.button("retry", t.retry, () => sync.sync()),
         state === "restored" && status.isAdmin &&
@@ -528,7 +554,7 @@ class Drawn {
       }
       case "done":
         return [
-          this.p(step.state === "current" ? t.done(step.count) : t.doneLater),
+          this.p(step.state !== "current" ? t.doneLater : this.isFirst ? t.created : t.done(step.count)),
           this.button("done", t.close, () => this.go("home"), "main"),
         ];
       case "restored":
@@ -541,7 +567,7 @@ class Drawn {
           this.p(t.trouble[step.trouble], "bad"),
           step.trouble === "failed" && step.error ? this.p(step.error.message, "dim") : undefined,
           this.el("div", {},
-            this.button("retry", t.retry, () => this.connect(), "main"),
+            this.button("retry", t.retry, () => this.connect(this.isFirst), "main"),
             step.trouble === "two vaults" && this.button("combine", t.combine, () => this.combine()),
             this.back(),
           ),

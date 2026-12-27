@@ -30,6 +30,9 @@ pub enum Trouble {
     NotAdmin,
     /// Neither device is connected yet. One of them needs a setup link first.
     NoVault,
+    /// The service makes a vault only for whoever has a setup link, or there is no service yet. The
+    /// link can be entered now.
+    NeedsLink,
     TwoVaults,
     SameVault,
     /// The setup link was used already or is too old.
@@ -85,7 +88,7 @@ pub enum Step {
         trouble: Option<Trouble>,
         /// This is another code than before, and nobody asked for that.
         is_renewed: bool,
-        /// A vault was just made with a setup link.
+        /// A vault was just made with a setup link, and other devices can connect.
         is_created: bool,
     },
     Checking,
@@ -156,6 +159,14 @@ impl Connecting {
             run.show(About::default());
             Ok(())
         });
+    }
+
+    /// Makes a vault at the service that the app's options name, for the first device. Ask the user
+    /// before whether there is another one: two vaults do not become one by themselves. It ends with
+    /// [`Step::Done`], or with [`Step::Code`] and [`Trouble::NeedsLink`]. If there is a vault
+    /// already, that stays.
+    pub fn create(&self) {
+        self.0.next(Step::Checking).spawn(Run::create);
     }
 
     /// Something the user typed, pasted or scanned: digits, or any link that this library makes.
@@ -437,6 +448,26 @@ impl Run {
         let met = display.wait()?;
         self.meet(met, device);
         Ok(())
+    }
+
+    fn create(&self) -> Result<(), Error> {
+        let inner = self.inner();
+        // An earlier attempt may have made it, or will once the service can be reached.
+        if inner.origin().is_none() {
+            let Some(origin) = self.relay() else {
+                self.show(About::trouble(Trouble::NeedsLink));
+                return Ok(());
+            };
+            let key = DeliveryKey::new(crate::http::random());
+            match inner.call(move |worker| worker.found(&origin, key, None))? {
+                Err(Error::Refused(f)) if f.code == Code::NotAllowed => {
+                    self.show(About::trouble(Trouble::NeedsLink));
+                    return Ok(());
+                }
+                other => other?,
+            }
+        }
+        self.finish()
     }
 
     fn enter(&self, text: &str) -> Result<(), Error> {

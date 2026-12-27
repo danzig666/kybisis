@@ -21,8 +21,8 @@ Build the server alone: a build of the whole workspace also puts the client's en
 kybisis
 ```
 
-This starts a service in `./kybisis-data` that only the same machine can reach, and prints a link for
-the first app.
+This starts a service in `./kybisis-data` that only the same machine can reach, and prints its address. Enter that
+in an app.
 
 ## Install on Linux
 
@@ -129,7 +129,7 @@ are errors.
 | `origin` | | What apps connect to, such as `https://sync.example.org`. Do not change it later: devices store it. |
 | `listen` | | Address and port |
 | `data_dir` | | Relative to the configuration file |
-| `create` | `"key"` | `"key"`: a new vault needs a link. `"open"`: anyone who reaches the service can make one, so two new devices need nothing but each other. `"closed"`: no new vaults. |
+| `create` | `"key"` | `"key"`: a new vault needs a link. `"open"`: anyone who reaches the service can make one, so apps need only its address. `"closed"`: no new vaults. |
 | `browser_origins` | `[]` | Web pages that may use the service, such as `["https://app.example"]` |
 | `max_connections` | `4096` | |
 | `relay` | `true` | Devices can meet here to connect. It passes on small encrypted messages for ten minutes and stores nothing on disk. |
