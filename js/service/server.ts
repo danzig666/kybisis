@@ -1,6 +1,8 @@
 // The real server and the Rust client, for the tests in this directory:
 //
 //   cargo build -p kybisis-server -p kybisis-client && npm run test:service --prefix js
+//
+// With KYBISIS_SERVICE=cloudflare it is the service in `cloudflare` instead, on this computer.
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -23,6 +25,22 @@ import { webHost } from "../src/web.ts";
 const exe = process.platform === "win32" ? ".exe" : "";
 const bin = process.env.KYBISIS_BIN ?? fileURLToPath(new URL("../../target/debug/", import.meta.url));
 const run = promisify(execFile);
+
+interface Local {
+  key: string;
+  origin: string;
+  stop(): Promise<void>;
+}
+
+/** The parts of `cloudflare/tools` that are used here. It is not a part of this package. */
+export const cloudflare = process.env.KYBISIS_SERVICE === "cloudflare" && {
+  ...((await import(new URL("../../cloudflare/tools/local.ts", import.meta.url).href)) as {
+    start(options: object): Promise<Local>;
+  }),
+  ...((await import(new URL("../../cloudflare/tools/operator.ts", import.meta.url).href)) as {
+    command(access: { origin: string; key: string }, words: string[]): Promise<string>;
+  }),
+};
 
 /** Whether the tests run with the storage of a userscript manager. */
 export const inUserscript = process.env.KYBISIS_STORE === "userscript";
@@ -52,10 +70,25 @@ export class Server {
   readonly dir: string;
   readonly origin: string;
   private child: ChildProcess | undefined;
+  private local: Local | undefined;
+  private readonly settings: object;
+  /** Whether it is the service in `cloudflare`. */
+  private readonly isLocal: boolean;
 
-  private constructor(port: number, top: string, storage: string, pages: string[], origin?: string) {
+  private constructor(port: number, top: string, storage: string, pages: string[], origin?: string, isOwn = false) {
+    this.isLocal = cloudflare !== false && !isOwn;
     this.dir = mkdtempSync(join(tmpdir(), "kybisis-"));
     this.origin = origin ?? `http://127.0.0.1:${port}`;
+    this.settings = {
+      port,
+      dir: join(this.dir, "data"),
+      vars: {
+        CREATE: /create = "(\w+)"/.exec(top)?.[1] ?? "key",
+        OPEN_VAULTS: /open_vaults = (\d+)/.exec(storage)?.[1] ?? 100,
+        BROWSER_ORIGINS: pages.join(" "),
+        ORIGIN: this.origin,
+      },
+    };
     writeFileSync(
       join(this.dir, "kybisis.toml"),
       `origin = "${this.origin}"\nlisten = "127.0.0.1:${port}"\ndata_dir = "data"\n${top}\n` +
@@ -63,18 +96,22 @@ export class Server {
     );
   }
 
-  /** `pages`: the web pages that may use it. `origin`: a way to it that hears the port first. */
+  /**
+   * `pages`: the web pages that may use it. `origin`: a way to it that hears the port first. `isOwn`: never the
+   * one in `cloudflare`.
+   */
   static async start(
-    top = 'create = "key"', storage = "", pages = ["*"], origin?: string, hear?: (port: number) => void,
+    top = 'create = "key"', storage = "", pages = ["*"], origin?: string, hear?: (port: number) => void, isOwn = false,
   ): Promise<Server> {
     const port = await freePort();
     hear?.(port);
-    const server = new Server(port, top, storage, pages, origin);
+    const server = new Server(port, top, storage, pages, origin, isOwn);
     await server.resume();
     return server;
   }
 
   async resume(): Promise<void> {
+    if (cloudflare && this.isLocal) return void (this.local = await cloudflare.start(this.settings));
     const child = spawn(join(bin, `kybisis${exe}`), ["serve", "--config", join(this.dir, "kybisis.toml")], {
       stdio: ["ignore", "ignore", "inherit"],
     });
@@ -88,6 +125,8 @@ export class Server {
   }
 
   async pause(): Promise<void> {
+    await this.local?.stop();
+    this.local = undefined;
     const child = this.child;
     this.child = undefined;
     if (!child || child.exitCode !== null) return;
@@ -103,6 +142,17 @@ export class Server {
 
   /** An operator's command. */
   async command(...args: string[]): Promise<string> {
+    if (cloudflare && this.isLocal) {
+      // The other one restores while it is stopped.
+      const isPaused = !this.local;
+      if (isPaused) await this.resume();
+      const { key } = this.local!;
+      const origin = `http://127.0.0.1:${(this.settings as { port: number }).port}`;
+      const words = args.map((word) => word.replace(/^--(vault|mib)=/, "")).filter((word) => word !== "--from");
+      const said = await cloudflare.command({ origin, key }, words);
+      if (isPaused) await this.pause();
+      return said;
+    }
     const { stdout } = await run(join(bin, `kybisis${exe}`), [...args, "--config", join(this.dir, "kybisis.toml")]);
     return stdout;
   }

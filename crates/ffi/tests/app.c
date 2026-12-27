@@ -176,6 +176,7 @@ static KybApp *open_app(const char *origin, const char *folder, const char *name
   options.device_name = text(name);
   options.relay = text(origin);
   options.is_shared = true;
+  options.is_live = true;
   options.changed = changed;
   options.changed_context = rang;
   CHECK(kyb_open(&options, &app) == KYB_OK);

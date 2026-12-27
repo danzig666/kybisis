@@ -6,7 +6,7 @@ const query = new URLSearchParams(location.search);
 const list = document.querySelector("ul")!;
 
 const start = async () => {
-  const sync = await Kybisis.open({ app: "test", relay: query.get("relay")!, deviceName: query.get("name")! });
+  const sync = await Kybisis.open({ app: "test", relay: query.get("relay")!, deviceName: query.get("name")!, isLive: true });
   const films = sync.collection<{ title: string }>("films");
   films.subscribe((items) => {
     list.textContent = "";

@@ -12,7 +12,7 @@ env:
   RUST: 1.100.0
 
 jobs:
-  # Everything is built on two machines, and the files must be the same.
+  # Programs for Linux, the web files and the extension are built on two machines, and the files must be the same.
   build:
     strategy:
       matrix:
@@ -59,17 +59,75 @@ jobs:
           node-version: "26"
       - run: npm ci
       - run: npm run build -w js
+      - run: npm run build -w extension
       - run: |
           mkdir dist
           tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --exclude=./test -cf - -C js/dist . | gzip -n > dist/kybisis-web.tar.gz
           node tools/parts.mjs npm js > dist/parts-web.cdx.json
+          for browser in chrome firefox; do
+            cd "extension/dist/$browser"
+            find . -exec touch -d 2020-01-01T00:00Z {} +
+            find . -type f | LC_ALL=C sort | TZ=UTC zip -q -X -@ "../../../dist/kybisis-list-$browser.zip"
+            cd ../../..
+          done
+          node tools/parts.mjs npm extension > dist/parts-list.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.copy }}-web
           path: dist/
 
+  # The compilers for these do not always make the same file.
+  windows:
+    runs-on: windows-latest
+    env:
+      # Without a runtime that would have to be installed.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install ${{ env.RUST }} --profile minimal
+      - run: rustup default ${{ env.RUST }}
+      - run: cargo build --release --locked -p kybisis-server
+      - run: cargo build --release --locked -p kybisis-client
+      - shell: bash
+        run: |
+          target=x86_64-pc-windows-msvc
+          mkdir dist
+          cp target/release/kybisis.exe "dist/kybisis-$target.exe"
+          cp target/release/kybisis-client.exe "dist/kybisis-client-$target.exe"
+          for name in server client; do
+            node tools/parts.mjs cargo kybisis-$name $target > dist/parts-$name-$target.cdx.json
+          done
+          "dist/kybisis-client-$target.exe" --help > /dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: single-windows
+          path: dist/
+
+  # The sample app, with a key for tests that every run makes anew.
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install ${{ env.RUST }} --profile minimal \
+            --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android
+          rustup default ${{ env.RUST }}
+      - run: sh android/native.sh
+      - run: gradle -p android --no-daemon :sample:assembleRelease
+      - run: |
+          mkdir dist
+          cp android/sample/build/outputs/apk/release/*.apk dist/kybisis-sample.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: single-android
+          path: dist/
+
   sign:
-    needs: [build, web]
+    needs: [build, web, windows, android]
     runs-on: ubuntu-24.04
     # Only this job can sign, and it runs no code from dependencies.
     permissions:
@@ -87,9 +145,15 @@ jobs:
           pattern: second-*
           path: second
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: single-*
+          path: single
+          merge-multiple: true
       - name: Both builds are the same
         run: |
           diff -r first second
+          cp single/* first/
           (cd first && sha256sum * | tee SHA256SUMS)
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:

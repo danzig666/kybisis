@@ -122,6 +122,10 @@ typedef struct KybOptions {
   KybText relay;
   /* Whether anyone in the room can use this device, such as a television. */
   bool is_shared;
+  /* Whether changes from other devices arrive within a second while the app is visible. A request
+   * then stays open all the time. Otherwise the app looks when it opens, becomes visible or changes
+   * something, and about once an hour. */
+  bool is_live;
   /* Called when there is something new to see, from any thread and also during calls to this
    * library. It should only wake up whoever draws, and must not close the app. Can be NULL. */
   void (*changed)(void *context);

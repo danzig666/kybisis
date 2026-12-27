@@ -257,6 +257,11 @@ pub struct Options {
     pub relay: Option<String>,
     /// Whether anyone in the room can use this device, such as a television.
     pub is_shared: bool,
+    /// Whether changes from other devices arrive within a second while the app is visible. A request
+    /// then stays open all the time. Otherwise the app looks when it opens, becomes visible or
+    /// changes something, and about once an hour.
+    #[uniffi(default = false)]
+    pub is_live: bool,
 }
 
 // What there is to see ----------------------------------------------------------------------------
@@ -534,6 +539,7 @@ impl Kybisis {
         to.device_name = options.device_name;
         to.relay = options.relay;
         to.is_shared = options.is_shared;
+        to.is_live = options.is_live;
         to.transport = Some(Arc::new(Host(network)));
         let app = client::App::open(to, move || listener.changed())?;
         Ok(Arc::new(Kybisis(app)))
@@ -1036,6 +1042,7 @@ mod tests {
             device_name: "Phone".to_owned(),
             relay: None,
             is_shared: false,
+            is_live: true,
         };
         Kybisis::open(options, Arc::new(Nothing), Arc::new(Nothing))
     }

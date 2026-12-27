@@ -39,7 +39,7 @@ interface Film {
 
 const opened: Kybisis[] = [];
 async function open(options: Partial<Options> = {}): Promise<Kybisis> {
-  const sync = await Kybisis.open({ app: "test", store: storage()(), surroundings: new Around(), ...options });
+  const sync = await Kybisis.open({ app: "test", store: storage()(), surroundings: new Around(), isLive: true, ...options });
   opened.push(sync);
   return sync;
 }
@@ -361,6 +361,29 @@ test("the status says what is wrong, and it resolves by itself", async () => {
   } finally {
     await own.stop();
   }
+});
+
+test("an app that is not live asks when it opens, comes back or changes something", async () => {
+  const around = new Around();
+  const host = new Flaky();
+  const [a, b] = await pair({ host, surroundings: around, isLive: false });
+  await until("it rests", () => a.status.state === "current" && a.status.pending === 0);
+  await new Promise((r) => setTimeout(r, 300));
+  const before = host.log.length;
+  await films(b).put("1", { title: "one" });
+  await new Promise((r) => setTimeout(r, 500));
+  around.set({ visible: false });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(host.log.length, before);
+  assert.deepEqual(titles(a), []);
+  around.set({ visible: true });
+  await until("it came back", () => titles(a).length === 1);
+  await films(b).put("2", { title: "two" });
+  await until("it is sent", () => b.status.pending === 0);
+  await films(a).put("3", { title: "three" });
+  await until("it changed something", () => titles(a).length === 3 && titles(b).length === 3);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(host.log.length - before <= 4, `${host.log.length - before} requests`);
 });
 
 test("nobody waits for news in a page that is hidden, but edits are sent", async () => {

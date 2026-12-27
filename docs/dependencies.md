@@ -17,6 +17,7 @@ independent review yet.
 | Exported files, only in apps that offer them | `age` 0.13 | `age-encryption` 0.3 |
 | QR codes, drawing and reading | None | `qr` 0.7 |
 | Tests and tools only | `serde_json`, `getrandom` | `typescript`, `esbuild`, `playwright-core` |
+| Installing the service at Cloudflare, and running it without | | `wrangler` 4, `miniflare` 5 |
 
 CBOR is written here because the protocol compares encoded bytes, and so has to reject every form
 but one. General libraries accept more. Both codecs are small and checked against the same fixtures.

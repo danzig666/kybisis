@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const all = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split("\n");
-const files = all.filter((file) => /^(crates|sim|js|extension|android)\/.*\.(rs|ts|kt)$/.test(file));
+const files = all.filter((file) => /^(crates|sim|js|extension|android|cloudflare)\/.*\.(rs|ts|kt)$/.test(file));
 const tests = new Set();
 for (const file of files) {
   const text = readFileSync(file, "utf8");

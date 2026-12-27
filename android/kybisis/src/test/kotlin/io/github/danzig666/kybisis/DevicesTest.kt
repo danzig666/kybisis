@@ -22,7 +22,7 @@ class DevicesTest {
     }
 
     private fun open(name: String): Kybisis {
-        val options = Options(File(server.dir, "$name.db").path, "org.example.test", name, server.origin, false)
+        val options = Options(File(server.dir, "$name.db").path, "org.example.test", name, server.origin, isShared = false, isLive = true)
         val listener = object : Listener {
             override fun changed() {}
         }

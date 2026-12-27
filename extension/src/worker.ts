@@ -9,7 +9,7 @@ import { api } from "./api.ts";
 import { options, WAKE } from "./shared.ts";
 import { share } from "./sharing.ts";
 
-/** Every few minutes, for what others changed. */
+/** About once an hour, for what others changed. */
 const LOOK = "look";
 /** Goes off if this program ended before it was done. */
 const RETRY = "retry";

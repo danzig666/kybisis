@@ -49,7 +49,7 @@ class Screen {
 }
 
 async function open(deviceName: string, options: Partial<Options> = {}): Promise<Screen> {
-  const sync = await Kybisis.open({ app: "test", relay: server.origin, deviceName, store: storage()(), ...options });
+  const sync = await Kybisis.open({ app: "test", relay: server.origin, deviceName, store: storage()(), isLive: true, ...options });
   opened.push(sync);
   return new Screen(sync);
 }
