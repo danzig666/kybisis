@@ -13,6 +13,7 @@ const en = {
   close: "Done",
   connect: "Connect a device",
   connectThis: "Connect to another device",
+  begin: "Start syncing",
 
   state: {
     local: "Saved here. Not connected to other devices.",
@@ -48,6 +49,9 @@ const en = {
   noCamera: "The camera can't be used. Type the digits instead.",
   asAdmin: "The new device may add and remove devices",
   renewed: "The code has expired. This is a new one.",
+  another: "Do you use this app on another device that is connected already, or have a recovery code?",
+  anotherYes: "Yes, connect to it",
+  anotherNo: "No, this is the first one",
   created: "Ready. Now connect your other devices.",
   opening: "One moment…",
   checking: "Looking for the other device…",
@@ -83,6 +87,7 @@ const en = {
     offline: "The service can't be reached. Check the connection.",
     "not admin": "This device can't add others. Use a device that can.",
     "no vault": "Neither device is connected yet. Enter a setup link from your sync server on one of them first.",
+    "needs link": "This sync server needs a setup link for a first device. Whoever runs it can make one. Enter it here.",
     "two vaults": "Both devices are connected already, but not to each other. One of them can bring everything it has to the other one.",
     "same vault": "These devices are connected already.",
     "setup refused": "This setup link was used already or has expired. Ask for a new one.",
@@ -164,6 +169,7 @@ const hu: Messages = {
   close: "Kész",
   connect: "Eszköz csatlakoztatása",
   connectThis: "Csatlakozás másik eszközhöz",
+  begin: "Szinkronizálás bekapcsolása",
 
   state: {
     local: "Itt elmentve. Nincs összekötve más eszközzel.",
@@ -199,6 +205,9 @@ const hu: Messages = {
   noCamera: "A kamera nem használható. Írd be inkább a számjegyeket.",
   asAdmin: "Az új eszköz hozzáadhat és eltávolíthat eszközöket",
   renewed: "A kód lejárt. Ez egy új.",
+  another: "Használod már ezt az alkalmazást egy másik, csatlakoztatott eszközön, vagy van helyreállítási kódod?",
+  anotherYes: "Igen, csatlakozás hozzá",
+  anotherNo: "Nem, ez az első",
   created: "Kész. Most csatlakoztasd a többi eszközt.",
   opening: "Egy pillanat…",
   checking: "A másik eszköz keresése…",
@@ -234,6 +243,7 @@ const hu: Messages = {
     offline: "A szolgáltatás nem érhető el. Ellenőrizd a kapcsolatot.",
     "not admin": "Ez az eszköz nem adhat hozzá másikat. Használj olyat, amelyik igen.",
     "no vault": "Még egyik eszköz sincs csatlakoztatva. Először az egyiken add meg a szinkronizáló kiszolgáló beállító hivatkozását.",
+    "needs link": "Ez a szerver az első eszközhöz beállító hivatkozást kér. Az tud készíteni, aki üzemelteti. Írd be ide.",
     "two vaults": "Mindkét eszköz csatlakoztatva van már, de nem egymáshoz. Az egyik mindenét átviheti a másikhoz.",
     "same vault": "Ezek az eszközök már össze vannak kötve.",
     "setup refused": "Ezt a beállító hivatkozást már használták, vagy lejárt. Kérj újat.",

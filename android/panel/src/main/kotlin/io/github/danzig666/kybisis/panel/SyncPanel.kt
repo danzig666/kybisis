@@ -97,6 +97,7 @@ fun SyncPanel(sync: Sync, modifier: Modifier = Modifier, describe: Describe = ::
         ) {
             when (val screen = model.screen) {
                 Screen.Home -> Home(model, remote)
+                Screen.Another -> Another(model, remote)
                 Screen.Connect -> Connect(model, remote)
                 Screen.Scan -> Scan(model)
                 Screen.Recovery -> Recovery(model, remote)
@@ -253,6 +254,7 @@ private fun textOf(trouble: Trouble) = when (trouble) {
     Trouble.OFFLINE -> R.string.kybisis_trouble_offline
     Trouble.NOT_ADMIN -> R.string.kybisis_trouble_not_admin
     Trouble.NO_VAULT -> R.string.kybisis_trouble_no_vault
+    Trouble.NEEDS_LINK -> R.string.kybisis_trouble_needs_link
     Trouble.TWO_VAULTS -> R.string.kybisis_trouble_two_vaults
     Trouble.SAME_VAULT -> R.string.kybisis_trouble_same_vault
     Trouble.SETUP_REFUSED -> R.string.kybisis_trouble_setup_refused
@@ -282,8 +284,8 @@ private fun Home(model: PanelModel, remote: Boolean) {
     val canConnect = !model.lets || status.isAdmin
     Buttons {
         if (canConnect) {
-            val text = if (model.lets) R.string.kybisis_connect else R.string.kybisis_connect_this
-            Main(model, stringResource(text), Modifier.first(remote)) { model.connect() }
+            val text = if (model.lets) R.string.kybisis_connect else R.string.kybisis_begin
+            Main(model, stringResource(text), Modifier.first(remote)) { model.begin() }
         }
         if (status.state in RETRY) Other(model, stringResource(R.string.kybisis_retry)) { model.retry() }
         if (status.state == State.RESTORED && status.isAdmin) {
@@ -367,6 +369,17 @@ private fun Sure(model: PanelModel, question: Question, remote: Boolean) {
 }
 
 @Composable
+private fun Another(model: PanelModel, remote: Boolean) {
+    Title(stringResource(R.string.kybisis_begin))
+    Text(stringResource(R.string.kybisis_another))
+    Buttons {
+        Main(model, stringResource(R.string.kybisis_another_yes), Modifier.first(remote)) { model.connect() }
+        Other(model, stringResource(R.string.kybisis_another_no)) { model.connect(first = true) }
+        Back(model)
+    }
+}
+
+@Composable
 private fun Connect(model: PanelModel, remote: Boolean) {
     val step = model.step
     val unnamed = stringResource(R.string.kybisis_unnamed)
@@ -415,8 +428,13 @@ private fun Connect(model: PanelModel, remote: Boolean) {
             model.status.progress?.let { Downloaded(it) }
         }
         is Step.Done -> {
-            val isAll = step.state == State.CURRENT
-            News(if (isAll) items(R.plurals.kybisis_done, step.count.toInt()) else stringResource(R.string.kybisis_done_later))
+            News(
+                when {
+                    step.state != State.CURRENT -> stringResource(R.string.kybisis_done_later)
+                    model.isFirst -> stringResource(R.string.kybisis_created)
+                    else -> items(R.plurals.kybisis_done, step.count.toInt())
+                },
+            )
             Main(model, stringResource(R.string.kybisis_close), Modifier.first(remote)) { model.go(Screen.Home) }
         }
         Step.Restored -> {
@@ -430,7 +448,7 @@ private fun Connect(model: PanelModel, remote: Boolean) {
             News(stringResource(textOf(step.trouble)), isBad = true)
             if (step.trouble == Trouble.FAILED) step.error?.let { Dim(it) }
             Buttons {
-                Main(model, stringResource(R.string.kybisis_retry), Modifier.first(remote)) { model.connect() }
+                Main(model, stringResource(R.string.kybisis_retry), Modifier.first(remote)) { model.connect(model.isFirst) }
                 if (step.trouble == Trouble.TWO_VAULTS) {
                     Other(model, stringResource(R.string.kybisis_combine)) { model.sure(Question.Combine) }
                 }

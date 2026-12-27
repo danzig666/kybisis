@@ -31,7 +31,8 @@ const list = (page: Page, expected: string) =>
   );
 
 async function setUp(page: Page) {
-  await button(page, "Connect to another device").click();
+  await button(page, "Start syncing").click();
+  await button(page, "Yes, connect to it").click();
   await page.getByRole("textbox").fill(await server.link());
   await button(page, "Continue").click();
   await on(page).getByText("Now connect your other devices").waitFor();
@@ -40,7 +41,8 @@ async function setUp(page: Page) {
 }
 
 async function join(page: Page, digits: string, other: Page) {
-  await button(page, "Connect to another device").click();
+  await button(page, "Start syncing").click();
+  await button(page, "Yes, connect to it").click();
   await page.getByRole("textbox").fill(digits);
   await button(page, "Continue").click();
   await button(page, "Yes").click();
@@ -180,7 +182,7 @@ test("a userscript syncs on sites that forbid every connection", async () => {
   ];
   const other = await site.page(b, {}, `http://localhost:${port}/foreign`);
   // The page's own style hides every button. The panel's are not the page's.
-  await button(shop, "Connect to another device").waitFor();
+  await button(shop, "Start syncing").waitFor();
   assert.equal(await shop.locator("main > button").isVisible(), false);
   await put(shop, "1", "Ran");
   await list(news, "Ran");

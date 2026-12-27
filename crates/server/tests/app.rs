@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use common::{Server, dial, field, free_port, text};
 use kybisis_client::{
-    App, Batch, Connecting, Error, Moved, Options, Reason, RecordKey, State, Status, Step,
+    App, Batch, Connecting, Error, Moved, Options, Reason, RecordKey, Session, State, Status, Step,
     Transport, Trouble, Value, Why, default_transport, read, read_archive,
 };
 use ureq::http::{Request, Response};
@@ -691,6 +691,67 @@ fn what_is_here_survives_a_vault_that_is_refused() {
         d.app.status().state == State::Current && d.app.status().pending == 0
     });
     assert_eq!(as_seen_by_another(&server, &device, "c"), ["mine"]);
+}
+
+#[test]
+fn the_first_device_needs_only_the_address_where_anyone_can_make_a_vault() {
+    let server = open_server();
+    let one = Device::new(&server, "one");
+    one.put("1", "mine");
+    let connecting = one.app.connect();
+    // An answer that gets lost makes no second vault.
+    *one.wire.lose.lock().unwrap() = Some(("POST", ""));
+    connecting.create();
+    one.step(&connecting, |s| {
+        is_done(s) || matches!(s, Step::Failed { .. })
+    });
+    connecting.create();
+    one.step(&connecting, is_done);
+    one.until_idle();
+    let status = server.command(&["status"]).unwrap();
+    let vaults = |l: &str| l.split_whitespace().eq(["vaults", "1"]);
+    assert!(status.lines().any(vaults), "{status}");
+    assert!(one.app.status().is_admin);
+    assert_eq!(as_seen_by_another(&server, &one, "two"), ["mine"]);
+    // On the command line, too.
+    let made = Session::create(
+        &dial(),
+        &server.path("three.db"),
+        &server.origin,
+        "test",
+        "3",
+    );
+    made.unwrap();
+
+    // Elsewhere, there is a place to enter the link.
+    let server = Server::new();
+    let one = Device::new(&server, "one");
+    one.put("1", "mine");
+    let connecting = one.app.connect();
+    connecting.create();
+    one.step(&connecting, |s| {
+        matches!(
+            s,
+            Step::Code {
+                trouble: Some(Trouble::NeedsLink),
+                code: Some(_),
+                ..
+            }
+        )
+    });
+    assert_eq!(one.app.status().state, State::Local);
+    connecting.enter(&setup_link(&server));
+    one.step(&connecting, |s| {
+        matches!(
+            s,
+            Step::Code {
+                is_created: true,
+                ..
+            }
+        )
+    });
+    one.until_idle();
+    assert_eq!(as_seen_by_another(&server, &one, "two"), ["mine"]);
 }
 
 #[test]

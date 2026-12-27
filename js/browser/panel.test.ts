@@ -48,14 +48,16 @@ test("two browsers connect with digits and stay in sync", async () => {
   await put(computer, "1", "Ran");
   await put(phone, "2", "Heat");
   await picture(computer, "home-local");
-  await button(computer, "Connect to another device").click();
+  await button(computer, "Start syncing").click();
+  await button(computer, "Yes, connect to it").click();
   await computer.getByRole("textbox").fill(await server.link());
   await computer.getByRole("textbox").press("Enter");
   await on(computer).getByText("Now connect your other devices").waitFor();
   const digits = await on(computer).getByText(/^(Digits: )?\d{3}-\d{3}-\d{3}$/).textContent();
   await picture(computer, "code");
 
-  await button(phone, "Connect to another device").click();
+  await button(phone, "Start syncing").click();
+  await button(phone, "Yes, connect to it").click();
   await button(phone, "Copy link").waitFor();
   await phone.getByRole("textbox").fill(digits!.replace("Digits: ", ""));
   await picture(phone, "code-phone");
@@ -128,7 +130,8 @@ test("two browsers connect with digits and stay in sync", async () => {
 test("two browsers that are connected elsewhere combine what they have", async () => {
   const [computer, phone] = [await open(await site.device(), "Computer"), await open(await site.device(), "Phone")];
   for (const page of [computer, phone]) {
-    await button(page, "Connect to another device").click();
+    await button(page, "Start syncing").click();
+    await button(page, "Yes, connect to it").click();
     await page.getByRole("textbox").fill(await server.link());
     await page.getByRole("textbox").press("Enter");
     await on(page).getByText("Now connect your other devices").waitFor();
@@ -164,7 +167,8 @@ test("a remote control is enough", async () => {
   const phone = await open(a, "Telefon", { language: "hu-HU" });
   const tv = await open(b, "Television", { remote: "" });
   await put(phone, "1", "Stalker");
-  await button(phone, "Csatlakozás másik eszközhöz").click();
+  await button(phone, "Szinkronizálás bekapcsolása").click();
+  await button(phone, "Igen, csatlakozás hozzá").click();
   await phone.getByRole("textbox").fill(await server.link());
   await button(phone, "Tovább").click();
   await on(phone).getByText("Most csatlakoztasd a többi eszközt").waitFor();
@@ -177,6 +181,8 @@ test("a remote control is enough", async () => {
   // As an app does when the user moves to the panel.
   await tv.evaluate(() => document.querySelector<HTMLElement>("main > div")!.focus());
   assert.equal(await focused(), "connect");
+  await tv.keyboard.press("Enter");
+  assert.equal(await focused(), "existing");
   await tv.keyboard.press("Enter");
   await tv.locator(".qr").waitFor();
   await picture(tv, "code-tv");
@@ -256,7 +262,10 @@ test("two new devices need nothing but each other", async () => {
       other.page(await other.device(), { name, relay: own.origin, ...(name === "Television" && { remote: "" }) });
     const [tv, laptop] = [await page("Television"), await page("Laptop")];
     await put(laptop, "1", "Ran");
-    for (const p of [tv, laptop]) await button(p, "Connect to another device").click();
+    for (const p of [tv, laptop]) {
+      await button(p, "Start syncing").click();
+      await button(p, "Yes, connect to it").click();
+    }
     const digits = await tv.locator(".value").first().textContent();
     await laptop.getByRole("textbox").fill(digits!.replace("Digits: ", ""));
     await laptop.getByRole("textbox").press("Enter");
@@ -358,4 +367,34 @@ test("the store in IndexedDB keeps its promises", async () => {
     return [revision, await store.commit(0, new Map([["x", new Uint8Array(1)]]))];
   });
   assert.deepEqual(again, [0, true]);
+});
+
+test("a first device needs nothing but the address of an open server", async () => {
+  const anyone = await Server.start('create = "open"');
+  const other = await Site.open(anyone.origin);
+  try {
+    const page = await other.page(await other.device(), { name: "Computer", relay: anyone.origin });
+    await put(page, "1", "Ran");
+    await button(page, "Start syncing").click();
+    await picture(page, "another");
+    await button(page, "No, this is the first one").click();
+    await on(page).getByText("Ready. Now connect your other devices.").waitFor();
+    await button(page, "Done").click();
+    await on(page).getByText("Everything is synced.").waitFor();
+    // The next one connects to it.
+    await button(page, "Connect a device").click();
+    await button(page, "Copy link").waitFor();
+  } finally {
+    await other.close();
+    await anyone.stop();
+  }
+
+  // Elsewhere it takes a link, and there is a place to enter it.
+  const page = await open(await site.device(), "Computer");
+  await button(page, "Start syncing").click();
+  await button(page, "No, this is the first one").click();
+  await on(page).getByText("needs a setup link").waitFor();
+  await page.getByRole("textbox").fill(await server.link());
+  await page.getByRole("textbox").press("Enter");
+  await on(page).getByText("Now connect your other devices").waitFor();
 });

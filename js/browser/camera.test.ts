@@ -43,7 +43,8 @@ test("the camera reads a code, and is off afterwards", async () => {
     await refused.evaluate(() => {
       navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("no", "NotAllowedError"));
     });
-    await refused.getByRole("button", { name: "Connect to another device" }).click();
+    await refused.getByRole("button", { name: "Start syncing" }).click();
+    await refused.getByRole("button", { name: "Yes, connect to it" }).click();
     await refused.getByRole("button", { name: "Scan with the camera" }).click();
     await refused.locator("section").getByText("The camera can't be used.").waitFor();
     await refused.close();
@@ -55,7 +56,8 @@ test("the camera reads a code, and is off afterwards", async () => {
       const ask = mediaDevices.getUserMedia.bind(mediaDevices);
       mediaDevices.getUserMedia = async (what) => ((window as any).stream = await ask(what));
     });
-    await page.getByRole("button", { name: "Connect to another device" }).click();
+    await page.getByRole("button", { name: "Start syncing" }).click();
+    await page.getByRole("button", { name: "Yes, connect to it" }).click();
     await page.getByRole("button", { name: "Scan with the camera" }).click();
     await page.locator("section").getByText("Now connect your other devices").waitFor();
     const states = await page.evaluate(() => (window as any).stream.getTracks().map((t: MediaStreamTrack) => t.readyState));

@@ -32,6 +32,9 @@ import kotlinx.coroutines.withContext
 internal sealed interface Screen {
     data object Home : Screen
 
+    /** Whether there is another device to connect to. Only the user knows. */
+    data object Another : Screen
+
     data object Connect : Screen
 
     data object Scan : Screen
@@ -121,6 +124,9 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
     var phrase by mutableStateOf("")
 
     /** Whether this device can let others in. Otherwise it looks for one that does. */
+    /** This device makes a vault, and does not look for another one. */
+    var isFirst by mutableStateOf(false)
+        private set
     val lets get() = status.isConnected && status.state != State.REMOVED
 
     /** Whether the devices that this one is connected to could not add or remove any without it. */
@@ -138,6 +144,7 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
         val next = connecting?.step() ?: return
         // Another code on the same screen must not take what was typed, unless that was wrong.
         if (next is Step.ShowCode && next.trouble == null && step !is Step.ShowCode) typed = ""
+        if (next is Step.ShowCode) isFirst = false
         step = next
     }
 
@@ -198,12 +205,16 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
 
     // Connecting
 
-    fun connect() {
+    fun begin() = if (lets) connect() else go(Screen.Another)
+
+    /** [first]: makes a vault. */
+    fun connect(first: Boolean = false) {
         end()
         typed = ""
-        step = Step.Opening
+        isFirst = first
+        step = if (first) Step.Checking else Step.Opening
         go(Screen.Connect)
-        connecting = kybisis.connect().also { it.start(asAdmin) }
+        connecting = kybisis.connect().also { if (first) it.create() else it.start(asAdmin) }
     }
 
     fun letManage(manage: Boolean) {

@@ -98,7 +98,8 @@ class SyncPanelTest {
 
         show(phone)
         see("Not connected to other devices")
-        press("Connect to another device")
+        press("Start syncing")
+        press("Yes, connect to it")
         see("Enter the code from the other device")
         screen.onNodeWithText("Enter the code from the other device").performTextInput(code.digits!!)
         press("Continue")
@@ -120,6 +121,32 @@ class SyncPanelTest {
         press("Restore 1 item")
         see("1 item restored.")
         assertEquals(listOf("Ran"), phone.kybisis.list("films").map { it.id })
+    }
+
+    @Test
+    fun `a first phone needs only the address of an open server`() {
+        server.start(create = "open")
+        val phone = open("Phone")
+        phone.kybisis.edit(film("Ran"))
+        show(phone)
+        press("Start syncing")
+        press("No, this is the first one")
+        see("Ready. Now connect your other devices.")
+        press("Done")
+        see("Everything is synced.")
+    }
+
+    @Test
+    fun `a first phone is asked for a link where it needs one`() {
+        server.start()
+        val phone = open("Phone")
+        show(phone)
+        press("Start syncing")
+        press("No, this is the first one")
+        see("needs a setup link")
+        screen.onNodeWithText("Enter the code from the other device").performTextInput(server.setupLink())
+        press("Continue")
+        see("Ready. Now connect your other devices.")
     }
 
     @Test
@@ -240,11 +267,13 @@ class SyncPanelTest {
     @Test
     fun `it says why a code does not work`() {
         show(open("Phone"))
-        press("Connect to another device")
+        press("Start syncing")
+        press("Yes, connect to it")
         see("The service can't be reached.")
         press("Back")
         server.start()
-        press("Connect to another device")
+        press("Start syncing")
+        press("Yes, connect to it")
         see("Enter the code from the other device")
         screen.onNodeWithText("Enter the code from the other device").performTextInput("https://example.org/")
         press("Continue")
@@ -259,9 +288,10 @@ class SyncPanelTest {
             .setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN, false)
         server.start()
         show(open("Living room"))
-        see("Connect to another device")
-        screen.onNodeWithText("Connect to another device").assertIsFocused()
-        press("Connect to another device")
+        see("Start syncing")
+        screen.onNodeWithText("Start syncing").assertIsFocused()
+        press("Start syncing")
+        press("Yes, connect to it")
         // The pad for digits.
         see("Enter the code from the other device")
         see("7")

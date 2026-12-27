@@ -389,6 +389,10 @@ void kyb_connecting_free(KybConnecting *connecting);
 /* Shows a code. `as_admin`: a device that uses it will manage devices too, if this one has a vault
  * already. */
 void kyb_connecting_start(const KybConnecting *connecting, bool as_admin);
+/* Makes a vault at the service that the options name, for the first device. Ask the user before whether
+ * there is another one: two vaults do not become one by themselves. Ends with KYB_STEP_DONE, or with
+ * KYB_STEP_CODE and KYB_TROUBLE_NEEDS_LINK. */
+void kyb_connecting_create(const KybConnecting *connecting);
 /* Something the user typed, pasted or scanned: digits, or any link that Kybisis makes. */
 void kyb_connecting_enter(const KybConnecting *connecting, KybText text);
 /* The user has compared the values. If this device is let in, `merge` tells whether its records are
@@ -438,7 +442,9 @@ typedef enum KybTrouble {
   KYB_TROUBLE_SETUP_REFUSED = 14,
   /* The service lets this address make no more vaults for now. */
   KYB_TROUBLE_TOO_MANY = 15,
-  KYB_TROUBLE_FAILED = 16
+  KYB_TROUBLE_FAILED = 16,
+  /* The service makes a vault only for whoever has a setup link. It can be entered now. */
+  KYB_TROUBLE_NEEDS_LINK = 17
 } KybTrouble;
 
 /* What is not about the present step is 0, false or empty. */

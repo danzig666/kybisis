@@ -556,6 +556,15 @@ int main(int argc, char **argv) {
   CHECK(kyb_disconnect(one) == KYB_OK && kyb_disconnect(two) == KYB_OK);
   CHECK(status_of(one).state == KYB_STATE_LOCAL && count(one) == 2);
 
+  /* Anyone can make a vault here, so a first device needs only the address. */
+  shows = kyb_connect(one);
+  kyb_connecting_create(shows);
+  step = until(one, shows, KYB_STEP_DONE);
+  CHECK(step->trouble == KYB_TROUBLE_NONE && step->count == 2);
+  kyb_step_free(step);
+  kyb_connecting_free(shows);
+  CHECK(status_of(one).is_connected && status_of(one).is_admin);
+
   /* Nothing rings after closing, and what is left over can still be used and freed. */
   kyb_app_free(one);
   kyb_app_free(two);

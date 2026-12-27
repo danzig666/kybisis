@@ -808,6 +808,8 @@ pub enum Trouble {
     Offline,
     NotAdmin,
     NoVault,
+    /// The service makes a vault only for whoever has a setup link. It can be entered now.
+    NeedsLink,
     TwoVaults,
     SameVault,
     SetupRefused,
@@ -832,6 +834,7 @@ impl From<client::Trouble> for Trouble {
             client::Trouble::Offline => Trouble::Offline,
             client::Trouble::NotAdmin => Trouble::NotAdmin,
             client::Trouble::NoVault => Trouble::NoVault,
+            client::Trouble::NeedsLink => Trouble::NeedsLink,
             client::Trouble::TwoVaults => Trouble::TwoVaults,
             client::Trouble::SameVault => Trouble::SameVault,
             client::Trouble::SetupRefused => Trouble::SetupRefused,
@@ -976,6 +979,12 @@ impl Connecting {
     /// Shows a code. `as_admin`: a device that uses it will manage devices too.
     pub fn start(&self, as_admin: bool) {
         self.0.start(as_admin);
+    }
+
+    /// Makes a vault at the server that the options name, for the first device. Ask the user before
+    /// whether there is another one: two vaults do not become one by themselves.
+    pub fn create(&self) {
+        self.0.create();
     }
 
     /// Something the user typed, pasted or scanned.

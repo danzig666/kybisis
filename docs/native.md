@@ -148,8 +148,14 @@ other vault stays deleted there.
 An app on a television needs no keyboard: it shows the code, and the phone or computer enters it. Between two
 televisions, one shows digits and the other one enters them with the remote control.
 
-On a server without [`create = "open"`](server.md), one device first needs a setup link. It can be entered like
-any other code.
+Before the first step, ask whether another device is connected already. Only the user knows that:
+
+- If so, call `start`, which shows the code.
+- If not, call `create`. It makes a vault at the server from the options, and ends with Done. The app then says
+  that other devices can connect now.
+
+A server without [`create = "open"`](server.md) wants a setup link from the first device. `create` then shows the
+code step with the trouble `NeedsLink`, and the link can be entered there like any other code.
 
 ## Recently changed
 

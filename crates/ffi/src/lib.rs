@@ -1072,6 +1072,15 @@ pub unsafe extern "C" fn kyb_connecting_start(connecting: *const KybConnecting, 
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_connecting_create(connecting: *const KybConnecting) {
+    or((), || {
+        // SAFETY: The rules of the header.
+        unsafe { see(connecting).ok()?.0.create() };
+        Some(())
+    });
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn kyb_connecting_enter(connecting: *const KybConnecting, given: KybText) {
     or((), || {
         // SAFETY: The rules of the header. What is not text is not a code either.
@@ -1257,6 +1266,7 @@ fn trouble(trouble: Trouble) -> i32 {
         Trouble::SetupRefused => 14,
         Trouble::TooMany => 15,
         Trouble::Failed => 16,
+        Trouble::NeedsLink => 17,
     }
 }
 
