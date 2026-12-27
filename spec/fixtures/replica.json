@@ -8971,5 +8971,133 @@
         "state": "4352c7abf672"
       }
     ]
+  },
+  {
+    "seed": "corrected clock",
+    "devices": [
+      "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+    ],
+    "steps": [
+      {
+        "do": "put",
+        "key": [
+          "a",
+          "bc"
+        ],
+        "fields": "a1616100",
+        "field": "a",
+        "op": "01010101010101010101010101010101",
+        "time": [
+          1767226600000,
+          null
+        ],
+        "result": "done",
+        "device": 0,
+        "state": "4f552d61a7e4"
+      },
+      {
+        "do": "join",
+        "device": 0,
+        "state": "4f552d61a7e4"
+      },
+      {
+        "do": "put",
+        "key": [
+          "a",
+          "bc"
+        ],
+        "fields": "a162626201",
+        "field": "bb",
+        "op": "02020202020202020202020202020202",
+        "time": [
+          1767313001000,
+          null
+        ],
+        "result": "done",
+        "device": 0,
+        "state": "d67a332788d3"
+      },
+      {
+        "do": "join",
+        "device": 0,
+        "state": "26443a8e0de1"
+      },
+      {
+        "do": "put",
+        "key": [
+          "a",
+          "bc"
+        ],
+        "fields": "a1617a02",
+        "field": "z",
+        "op": "03030303030303030303030303030303",
+        "time": [
+          1767313002000,
+          null
+        ],
+        "result": "done",
+        "device": 0,
+        "state": "5da8f12020f4"
+      },
+      {
+        "do": "join",
+        "device": 0,
+        "state": "9ab470ef37ba"
+      },
+      {
+        "do": "settle",
+        "time": [
+          1767226620000,
+          0
+        ],
+        "result": true,
+        "device": 0,
+        "state": "4aefe2fd8693"
+      },
+      {
+        "do": "put",
+        "key": [
+          "a",
+          "bc"
+        ],
+        "fields": "a1616103",
+        "field": "a",
+        "op": "04040404040404040404040404040404",
+        "time": [
+          1767226603000,
+          null
+        ],
+        "result": "done",
+        "device": 0,
+        "state": "aa6d7c6a09a3"
+      },
+      {
+        "do": "join",
+        "device": 0,
+        "state": "f768b4f8bb14"
+      },
+      {
+        "do": "put",
+        "key": [
+          "a",
+          "bc"
+        ],
+        "fields": "a1617a04",
+        "field": "z",
+        "op": "05050505050505050505050505050505",
+        "time": [
+          1767226604000,
+          null
+        ],
+        "result": "done",
+        "device": 0,
+        "state": "6bb0aff9b40d"
+      },
+      {
+        "do": "join",
+        "device": 0,
+        "state": "845238cd127a"
+      }
+    ]
   }
 ]

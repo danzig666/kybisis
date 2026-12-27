@@ -65,6 +65,26 @@ struct Device {
     vault_unknown: bool,
 }
 
+impl Device {
+    /// What was joined to another edit has to arrive with that one.
+    fn join_drafts(&mut self) {
+        let ops = |device: &Device| -> BTreeSet<OpId> {
+            let outbox = device.client.replica.outbox().iter();
+            outbox.map(|p| p.op_id).collect()
+        };
+        let before = ops(self);
+        self.client.replica.join_drafts();
+        for gone in before.difference(&ops(self)) {
+            self.authored.remove(gone);
+        }
+        for pending in self.client.replica.outbox() {
+            if let Some(authored) = self.authored.get_mut(&pending.op_id) {
+                authored.change = pending.change.clone();
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Authored {
     device: usize,
@@ -383,6 +403,10 @@ impl World {
         let op = OpId(self.ids.id());
         let device = &mut self.devices[i];
         let time = device.time(self.now);
+        // The apps' client always does this. Not doing it must not make a difference.
+        if self.ids.0.is_multiple_of(2) {
+            device.join_drafts();
+        }
         if !apply(&mut device.client.replica, op, time) {
             return Ok(());
         }

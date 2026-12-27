@@ -10,7 +10,7 @@ import type { HistoryEntry, Values } from "./history.ts";
 import { IndexedDbStore } from "./indexeddb.ts";
 import { confirm, newRecovery, remove, removeRecovery, type NewSheet } from "./members.ts";
 import { deviceKey } from "./place.ts";
-import { becomeLike, differences, hasRoom } from "./points.ts";
+import { becomeLike, differences, hasRoom, putAll } from "./points.ts";
 import { valuesOf } from "./record.ts";
 import { EditError, keyOf, type Change, type Replica } from "./replica.ts";
 import { invalid, SyncError, type Host } from "./service.ts";
@@ -117,6 +117,7 @@ export interface Recent {
   atMs: number;
   /** `replaced`: an edit made here lost against one from another device. */
   why: "edited" | "replaced";
+  /** Empty if they were too large to keep. Then Undo cannot take them back, but a restore point can. */
   changes: {
     collection: string;
     id: string;
@@ -169,7 +170,8 @@ function toStored(value: AppValue): Value {
     }
     return value;
   }
-  if (value instanceof Uint8Array) return value;
+  // The app may go on using its own.
+  if (value instanceof Uint8Array) return new Uint8Array(value);
   if (Array.isArray(value)) return value.map(toStored);
   const proto = Object.getPrototypeOf(value);
   // Dates and maps, for example, would silently turn into empty objects.
@@ -184,7 +186,9 @@ function fieldsToStored(fields: object): Map<string, Value> {
 }
 
 function toApp(value: Value): AppValue {
-  if (value === null || typeof value !== "object" || value instanceof Uint8Array) return value;
+  if (value === null || typeof value !== "object") return value;
+  // Whatever the app does with it, what is stored stays as it is.
+  if (value instanceof Uint8Array) return new Uint8Array(value);
   if (Array.isArray(value)) return value.map(toApp);
   return fieldsToApp(value);
 }
@@ -202,6 +206,8 @@ function fieldsToApp(values: Values): Fields {
 export class Batch {
   /** @internal */
   readonly edits: Edit[] = [];
+  /** @internal */
+  isOver = false;
 
   /** Creates a record, changes the named fields, or brings a deleted record back. */
   put(collection: string, id: string, fields: object): this {
@@ -229,6 +235,7 @@ export class Batch {
   }
 
   private add(edit: Edit): this {
+    if (this.isOver) throw new Error("this batch is over");
     this.edits.push(edit);
     return this;
   }
@@ -374,11 +381,15 @@ export class Kybisis {
 
   /**
    * Several edits as one step: all are stored or none, and Undo takes all of them back. `write` is
-   * called once. What it reads from a collection does not have the edits of the batch yet.
+   * called once, and may take its time: nothing is stored before the promise it returns resolves, and
+   * nothing at all if that rejects. What it reads from a collection does not have the edits of the batch yet.
    */
   async batch(write: (batch: Batch) => unknown): Promise<void> {
     const batch = new Batch();
-    write(batch);
+    const result = write(batch) as PromiseLike<unknown> | undefined;
+    // Without a promise the edits are on their way when this returns.
+    if (typeof result?.then === "function") await result;
+    batch.isOver = true;
     await this.apply(batch.edits);
   }
 
@@ -521,6 +532,7 @@ export class Kybisis {
     const entry =
       id === undefined ? [...history].reverse().find((e) => e.why === "edited") : history.find((e) => toHex(e.id) === id);
     if (!entry) throw invalid("there is nothing to undo");
+    if (entry.changes.length === 0) throw invalid("this step was too large to keep. A restore point has what was before");
     await this.session.edit((replica, time, opId) => takeBack(replica, entry, time, opId));
     this.background.nudge();
   }
@@ -787,13 +799,11 @@ function takeBack(replica: Replica, entry: HistoryEntry, time: Parameters<Replic
     const isLive = state?.fields !== undefined;
     if (!before) {
       if (isLive) replica.delete(collection, id, opId());
-    } else if (!after) {
-      replica.put(collection, id, new Map(before), opId(), time);
     } else {
-      if (before.size > 0) replica.patch(collection, id, new Map(before), opId(), time);
-      for (const name of after.keys()) {
-        if (!before.has(name) && isLive) replica.clearField(collection, id, name, opId(), time);
-      }
+      // Only some of its fields are known.
+      if (after && !isLive) throw new EditError("not live");
+      for (const name of after?.keys() ?? []) if (!before.has(name)) replica.clearField(collection, id, name, opId(), time);
+      if (!after || before.size > 0) putAll(replica, { collection, id }, before, time, opId);
     }
   }
 }

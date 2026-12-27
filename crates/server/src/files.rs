@@ -28,6 +28,16 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     fs::rename(&temporary, path)
 }
 
+/// Makes sure that what was renamed in this directory stays so after a power failure. Windows has no way
+/// to ask for that.
+pub fn sync_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    File::open(path)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 /// Gives `path` the owner of `like`, for files the administrator creates for the service.
 pub fn same_owner(path: &Path, like: &Path) -> io::Result<()> {
     #[cfg(unix)]
@@ -63,31 +73,26 @@ pub fn lock(data_dir: &Path) -> Result<Lock, String> {
     }
 }
 
+fn is_leap(year: u64) -> bool {
+    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+}
+
+fn months(year: u64) -> [u64; 12] {
+    let february = 28 + u64::from(is_leap(year));
+    [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+}
+
 /// `20261231T235959Z`
 pub fn stamp(ms: u64) -> String {
     let seconds = ms / 1000;
     let (mut days, rest) = (seconds / 86_400, seconds % 86_400);
-    let leap = |y: u64| (y.is_multiple_of(4) && !y.is_multiple_of(100)) || y.is_multiple_of(400);
     let mut year = 1970;
-    while days >= 365 + u64::from(leap(year)) {
-        days -= 365 + u64::from(leap(year));
+    while days >= 365 + u64::from(is_leap(year)) {
+        days -= 365 + u64::from(is_leap(year));
         year += 1;
     }
     let mut month = 1;
-    for length in [
-        31,
-        28 + u64::from(leap(year)),
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ] {
+    for length in months(year) {
         if days < length {
             break;
         }
@@ -101,6 +106,27 @@ pub fn stamp(ms: u64) -> String {
     )
 }
 
+/// Whether [`stamp`] can have made this.
+pub fn is_stamp(text: &str) -> bool {
+    let is_shaped = text.len() == 16
+        && text.bytes().enumerate().all(|(n, b)| match n {
+            8 => b == b'T',
+            15 => b == b'Z',
+            _ => b.is_ascii_digit(),
+        });
+    if !is_shaped {
+        return false;
+    }
+    let number = |from: usize, to: usize| text[from..to].parse::<u64>().unwrap_or(u64::MAX);
+    let (year, month, day) = (number(0, 4), number(4, 6), number(6, 8));
+    year >= 1970
+        && (1..=12).contains(&month)
+        && (1..=months(year)[month as usize - 1]).contains(&day)
+        && number(9, 11) < 24
+        && number(11, 13) < 60
+        && number(13, 15) < 60
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,6 +138,32 @@ mod tests {
         assert_eq!(stamp(1_798_761_599_999), "20261231T235959Z");
         assert_eq!(stamp(1_798_761_600_000), "20270101T000000Z");
         assert_eq!(stamp(4_107_542_400_000), "21000301T000000Z");
+    }
+
+    #[test]
+    fn only_a_real_date_is_a_stamp() {
+        for day in 0..60_000 {
+            assert!(is_stamp(&stamp(day * 86_400_000 + day * 1000)));
+        }
+        for wrong in [
+            "",
+            "20270229T000000Z",
+            "20271301T000000Z",
+            "20270001T000000Z",
+            "20270431T000000Z",
+            "20270101T240000Z",
+            "20270101T006000Z",
+            "20270101T000060Z",
+            "20270101T000000",
+            "20270101T000000Zx",
+            "20270101t000000z",
+            "2027010 T000000Z",
+            "+0270101T000000Z",
+            "kept",
+        ] {
+            assert!(!is_stamp(wrong), "{wrong}");
+        }
+        assert!(is_stamp("20280229T235959Z"));
     }
 
     #[test]

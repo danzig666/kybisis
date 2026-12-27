@@ -221,7 +221,7 @@ async function attempt(session: Session, decision: Decision, head: Bytes | undef
   const { replica } = client;
   const confirmed = client.needsSuccessor ? replica.confirmedAfterDeletions() : replica.state.confirmed;
   const content = confirmed.changes();
-  const pages = paginate(confirmed, PAGE);
+  const pages = paginate(confirmed.changes(), PAGE);
 
   const { source, place: next, create } = decision;
   const proof = successorProof(next.adminSeed, source, next.vault, create);

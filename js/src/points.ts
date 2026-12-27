@@ -151,12 +151,22 @@ export function becomeLike(
     changed = new Map([...fields].filter(([name, value]) => !same(value, now.get(name))));
     if (changed.size === 0) return;
   }
+  putAll(replica, { collection, id }, changed, time, opId);
+}
+
+/** Like `put`, for fields that may come from several edits. A record can be larger than one edit may be. */
+export function putAll(
+  replica: Replica,
+  { collection, id }: { collection: string; id: string },
+  fields: Values,
+  time: Parameters<Replica["put"]>[4],
+  opId: () => Bytes,
+): void {
   try {
-    replica.put(collection, id, changed, opId(), time);
+    replica.put(collection, id, new Map(fields), opId(), time);
   } catch (error) {
-    if (!(error instanceof EditError && error.problem === "too large" && changed.size > 1)) throw error;
-    // A record can be larger than one edit may be.
-    for (const field of changed) replica.put(collection, id, new Map([field]), opId(), time);
+    if (!(error instanceof EditError && error.problem === "too large" && fields.size > 1)) throw error;
+    for (const field of fields) replica.put(collection, id, new Map([field]), opId(), time);
   }
 }
 

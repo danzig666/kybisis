@@ -906,6 +906,13 @@ fn restored(by_sheet: bool) {
     two.until_idle();
     server.kill();
     server.command(&["restore", "--from", made.trim()]).unwrap();
+    if by_sheet {
+        // As if the machine had stopped between the last two steps of the restore. A start without a
+        // database must not begin an empty service.
+        let data = server.path("data");
+        let ready = data.join("cell-0.ready-20270101T000000Z");
+        std::fs::rename(data.join("cell-0.db"), ready).unwrap();
+    }
     server.start();
 
     one.until_state(State::Restored);

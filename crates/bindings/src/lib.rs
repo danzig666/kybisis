@@ -489,6 +489,7 @@ pub struct Recent {
     pub at_ms: u64,
     /// Edits from here were replaced by those of another device. Otherwise they were made here.
     pub is_replaced: bool,
+    /// Empty if they were too large to keep. Then undo cannot take them back, but a restore point can.
     pub changes: Vec<Changed>,
 }
 

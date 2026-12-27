@@ -60,6 +60,12 @@ impl Service {
         private_dir(&config.data_dir).map_err(|e| format!("{}: {e}", config.data_dir.display()))?;
         let held = lock(&config.data_dir)?;
         let path = config.database();
+        if let Some(old) = backup::finish_restore(&path)? {
+            eprintln!(
+                "finished a restore that was interrupted. What was there before is in {}",
+                old.display()
+            );
+        }
         let new = Identity {
             cell: 0,
             service: random(),
@@ -235,16 +241,7 @@ impl Service {
         let dir = config.data_dir.join("backups");
         let mut stopped = self.app.stop.clone();
         loop {
-            // Names sort by time, so comparing them tells whether the last one is a day old.
-            let yesterday = format!(
-                "kybisis-{}",
-                crate::files::stamp(now_ms().saturating_sub(24 * 3600 * 1000))
-            );
-            let newest = backup::list(&dir).pop();
-            let recent = newest
-                .and_then(|p| Some(p.file_name()?.to_str()? > yesterday.as_str()))
-                .unwrap_or(false);
-            if !recent {
+            if !backup::is_recent(&dir, now_ms()) {
                 let (database, file, dir) =
                     (config.database(), self.config_path.clone(), dir.clone());
                 let keep = config.backup.keep as usize;
@@ -423,14 +420,6 @@ impl Service {
         };
         let backup = backup::list(&config.data_dir.join("backups"))
             .pop()
-            .and_then(|p| {
-                Some(
-                    p.file_name()?
-                        .to_str()?
-                        .trim_start_matches("kybisis-")
-                        .to_owned(),
-                )
-            })
             .unwrap_or_else(|| "none".to_owned());
         let counters = &self.app.counters;
         let lines = [

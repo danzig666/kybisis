@@ -282,7 +282,8 @@ typedef struct KybChange {
   uint64_t at_ms;
   /* Edits from here were replaced by those of another device. Otherwise they were made here. */
   bool is_replaced;
-  /* How many records it changed. */
+  /* How many records it changed. 0 if that was too large to keep. Then it cannot be undone, but a restore
+   * point has what was before. */
   size_t records;
 } KybChange;
 

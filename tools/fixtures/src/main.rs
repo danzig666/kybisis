@@ -1081,6 +1081,7 @@ fn export_fixtures() -> Json {
 fn replica_fixtures() -> Json {
     (0..12)
         .map(|seed| histories::history(seed, 60, false).0)
+        .chain([histories::corrected_clock()])
         .collect()
 }
 

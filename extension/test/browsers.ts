@@ -43,20 +43,31 @@ class Chrome implements Browser {
     this.profile = profile;
   }
 
-  static async start(): Promise<Browser> {
+  static async start(extension = packageOf("chrome")): Promise<Browser> {
     const profile = mkdtempSync(join(tmpdir(), "kybisis-chrome-"));
+    const forget = () => rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
     const executablePath = process.env.KYBISIS_BROWSER;
     const context = await chromium.launchPersistentContext(profile, {
       ...(executablePath ? { executablePath } : { channel: "chrome" }),
       // Chrome itself no longer takes extensions from the command line.
       args: ["--enable-unsafe-extension-debugging"],
       ignoreDefaultArgs: ["--disable-extensions"],
+    }).catch((error: unknown) => {
+      forget();
+      throw error;
     });
-    const control = await context.browser()!.newBrowserCDPSession();
-    // Newer than the types of the library.
-    const send = control.send.bind(control) as unknown as (method: string, more: object) => Promise<{ id: string }>;
-    const { id } = await send("Extensions.loadUnpacked", { path: packageOf("chrome") });
-    return new Chrome(context, control, id, profile);
+    try {
+      const control = await context.browser()!.newBrowserCDPSession();
+      // Newer than the types of the library.
+      const send = control.send.bind(control) as unknown as (method: string, more: object) => Promise<{ id: string }>;
+      const { id } = await send("Extensions.loadUnpacked", { path: extension });
+      return new Chrome(context, control, id, profile);
+    } catch (error) {
+      // Nobody else could close it, and the tests would never end.
+      await context.close();
+      forget();
+      throw error;
+    }
   }
 
   async open(path: string): Promise<Tab> {
@@ -121,7 +132,10 @@ class Firefox implements Browser {
         try {
           const { sessionId } = await Firefox.ask<{ sessionId: string }>("POST", base, { capabilities });
           const firefox = new Firefox(driver, `${base}/${sessionId}`);
-          await firefox.install();
+          await firefox.install().catch(async (error: unknown) => {
+            await firefox.close();
+            throw error;
+          });
           return firefox;
         } catch (error) {
           // Until it listens.
@@ -222,7 +236,7 @@ class Firefox implements Browser {
 }
 
 /** Those that KYBISIS_BROWSERS names, or else those that are there. */
-export const browsers: { name: string; start: () => Promise<Browser> }[] = [
+export const browsers: { name: string; start: (extension?: string) => Promise<Browser> }[] = [
   { name: "chrome", start: Chrome.start },
   { name: "firefox", start: Firefox.start },
 ].filter(({ name }) => {

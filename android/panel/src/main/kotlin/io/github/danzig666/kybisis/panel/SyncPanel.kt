@@ -602,15 +602,17 @@ private fun Recently(model: PanelModel, remote: Boolean, describe: Describe) {
                 Text(text)
                 Dim(time(context, step.atMs))
             }
-            val undo = stringResource(if (step.isReplaced) R.string.kybisis_bring_back else R.string.kybisis_undo)
-            Other(model, undo, Modifier.semantics { contentDescription = "$undo: $text" }) { model.undo(step) }
+            if (step.changes.isNotEmpty()) {
+                val undo = stringResource(if (step.isReplaced) R.string.kybisis_bring_back else R.string.kybisis_undo)
+                Other(model, undo, Modifier.semantics { contentDescription = "$undo: $text" }) { model.undo(step) }
+            }
         }
     }
 }
 
 @Composable
 private fun textOf(model: PanelModel, step: Recent, describe: Describe): String {
-    val (record, before, after) = step.changes.first()
+    val (record, before, after) = step.changes.firstOrNull() ?: return stringResource(R.string.kybisis_too_much)
     val what = when {
         step.isReplaced -> R.string.kybisis_replaced
         before == null -> R.string.kybisis_added
