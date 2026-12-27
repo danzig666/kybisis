@@ -21,6 +21,7 @@ import io.github.danzig666.kybisis.State
 import io.github.danzig666.kybisis.Status
 import io.github.danzig666.kybisis.Step
 import io.github.danzig666.kybisis.Sync
+import io.github.danzig666.kybisis.Trouble
 import io.github.danzig666.kybisis.Usage
 import java.io.File
 import java.io.IOException
@@ -66,6 +67,9 @@ internal sealed interface Question {
     /** Connect, and drop the [count] records that are here. */
     data class Replace(val count: Int) : Question
 }
+
+/** Whether the first device is asked for a password or a link. */
+internal val Step.ShowCode.asks get() = trouble == Trouble.NEEDS_LINK || trouble == Trouble.WRONG_PASSWORD
 
 /** What the panel shows. It stays while the phone is turned, and so does a connection in progress. */
 internal class PanelModel(private val sync: Sync) : ViewModel() {
@@ -123,10 +127,11 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
         private set
     var phrase by mutableStateOf("")
 
-    /** Whether this device can let others in. Otherwise it looks for one that does. */
     /** This device makes a vault, and does not look for another one. */
     var isFirst by mutableStateOf(false)
         private set
+
+    /** Whether this device can let others in. Otherwise it looks for one that does. */
     val lets get() = status.isConnected && status.state != State.REMOVED
 
     /** Whether the devices that this one is connected to could not add or remove any without it. */
@@ -144,7 +149,7 @@ internal class PanelModel(private val sync: Sync) : ViewModel() {
         val next = connecting?.step() ?: return
         // Another code on the same screen must not take what was typed, unless that was wrong.
         if (next is Step.ShowCode && next.trouble == null && step !is Step.ShowCode) typed = ""
-        if (next is Step.ShowCode) isFirst = false
+        if (next is Step.ShowCode && !next.asks) isFirst = false
         step = next
     }
 

@@ -689,7 +689,7 @@ impl App {
                 self.write(id, move |cell| {
                     // Repeating a request that had arrived costs nothing. So whoever is told to
                     // come back later knows that there is no vault.
-                    if create.authorization.is_none() && !store::exists(cell.db, id)? {
+                    if !store::exists(cell.db, id)? && !store::has_link(cell.db, &create, now)? {
                         app.new_vaults.spend(from, Instant::now())?;
                     }
                     cell.reserve(create.manifest.len() as u64, false)?;

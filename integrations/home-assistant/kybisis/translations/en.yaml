@@ -7,8 +7,13 @@ configuration:
   create:
     name: New vaults
     description: >-
-      key: each needs a link from this app's page. open: anyone who reaches the address can make one.
-      closed: no new ones.
+      key: each needs the password or a link from this app's page. open: as long as there is no password,
+      anyone who reaches the address can make one. closed: no new ones.
+  password:
+    name: Password
+    description: >-
+      What the first device of an app asks for, at least 8 letters or digits. All others connect to that one
+      without it. Leave it empty to allow links only.
   relay:
     name: Let devices meet here
     description: Needed to connect devices by digits.

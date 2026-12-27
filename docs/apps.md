@@ -113,6 +113,22 @@ as it is for its other devices. The panel offers this. If both have a record wit
 later value. Deletions do not come along, except when a device comes back to the vault it left. A record that was
 deleted in the other vault stays deleted there.
 
+## The password
+
+The server has a password, so that strangers cannot fill it. Only the first device of an app needs it. The panel asks
+for it, or the app knows it already:
+
+```js
+const sync = await Kybisis.open({ app: "org.example.films", relay: "https://sync.example.org", password: "..." });
+```
+
+- The user of the first device then only says that it is the first one.
+- Whoever has the app can find the password in it, and on a web page everyone can. It makes new vaults, ten at once
+  from one address and then one every ten minutes. It never opens a vault that exists. If somebody misuses it,
+  change it on the server: connected devices go on.
+- Keep it out of public source code. Put it in while building.
+- Another server gets nothing that it could use here, also if the user enters its address.
+
 ## The panel
 
 `panel(sync, { language, remote, describe })` returns an element. It speaks English and Hungarian, works

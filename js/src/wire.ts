@@ -1,11 +1,23 @@
 // What requests and answers contain, spec/PROTOCOL.md sections 5, 8 and 12. The service refuses
 // unknown fields. This side ignores them.
 
+import { sha256 } from "@noble/hashes/sha2.js";
+
 import type { Bytes } from "./bytes.ts";
 import { decode, encode, type Value } from "./cbor.ts";
 import { fromValue, toValue, type Change } from "./replica.ts";
 
 export const VERSION = 1;
+
+/**
+ * The `authorization` of a creation with the password of the service at `origin`. No other service can use it.
+ * Undefined if it cannot be a password, which has 8 to 200 characters that every keyboard has.
+ */
+export function passwordKey(origin: string, password: string): Bytes | undefined {
+  const typed = password.trim();
+  if (!/^[ -~]{8,200}$/.test(typed)) return undefined;
+  return sha256(new TextEncoder().encode(`kybisis/password/v1\0${origin}\0${typed}`)).subarray(0, 16);
+}
 
 /** An answer that breaks the protocol. */
 const malformed = (what: string) => new Error(`the service gave a malformed answer: ${what}`);

@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use kybisis_core::quota::{MIB, allowance_from_mib};
+use kybisis_core::wire::password_key;
 use serde::Deserialize;
 
 use crate::store::Limits;
@@ -86,7 +87,7 @@ impl Default for Storage {
             max_tail_entries: 1024,
             staging_pool_mib: 512,
             disk_reserve_mib: 1024,
-            open_vaults: 100,
+            open_vaults: 20,
         }
     }
 }
@@ -114,6 +115,8 @@ pub struct Config {
     pub tls: Tls,
     #[serde(default)]
     pub create: Creation,
+    /// Creates vaults like a link does, but any number of them.
+    pub password: Option<String>,
     #[serde(default)]
     pub browser_origins: Vec<String>,
     #[serde(default = "max_connections")]
@@ -228,6 +231,10 @@ impl Config {
                 return Err(format!("browser_origins: {origin} is not an origin"));
             }
         }
+        if self.password.is_some() && self.password_key().is_none() {
+            let form = "password must have 8 to 200 letters, digits or signs, without accents";
+            return Err(form.to_owned());
+        }
         let storage = &self.storage;
         allowance_from_mib(storage.default_vault_mib)
             .map_err(|e| format!("storage.default_vault_mib: {e}"))?;
@@ -261,16 +268,32 @@ impl Config {
                 read_bytes: kib(storage.read_page_kib),
                 tail_entries: u64::from(storage.max_tail_entries),
                 staging_pool: u64::from(storage.staging_pool_mib) * MIB,
+                // A password that nobody needs would only look like protection.
                 open_vaults: match self.create {
-                    Creation::Open => u64::from(storage.open_vaults),
-                    Creation::Key | Creation::Closed => 0,
+                    Creation::Open if self.password.is_none() => u64::from(storage.open_vaults),
+                    _ => 0,
                 },
+                password: self.password_key(),
             },
             disk_reserve: u64::from(storage.disk_reserve_mib) * MIB,
             create: self.create,
             browser_origins: self.browser_origins.clone(),
             log_requests: self.log_requests,
             relay: self.relay,
+        }
+    }
+
+    fn password_key(&self) -> Option<[u8; 16]> {
+        password_key(&self.origin, self.password.as_deref()?)
+    }
+
+    /// Who can create vaults, for the operator.
+    pub fn creators(&self) -> &'static str {
+        match (self.create, &self.password) {
+            (Creation::Closed, _) => "nobody",
+            (_, Some(_)) => "with the password or a link",
+            (Creation::Key, None) => "with a link",
+            (Creation::Open, None) => "anyone who has the address",
         }
     }
 

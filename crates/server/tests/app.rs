@@ -12,6 +12,7 @@ use kybisis_client::{
     App, Batch, Connecting, Error, Moved, Options, Reason, RecordKey, Session, State, Status, Step,
     Transport, Trouble, Value, Why, default_transport, read, read_archive,
 };
+use kybisis_core::wire::Code;
 use ureq::http::{Request, Response};
 
 /// The real network, which a test can cut or slow down.
@@ -93,6 +94,10 @@ struct Device {
 
 impl Device {
     fn new(server: &Server, name: &str) -> Device {
+        Device::with(server, name, |_| ())
+    }
+
+    fn with(server: &Server, name: &str, change: impl FnOnce(&mut Options)) -> Device {
         let wire = Wire::new();
         let mut options = Options::new(server.path(name), "test");
         options.device_name = name.to_owned();
@@ -100,6 +105,7 @@ impl Device {
         options.is_shared = name.starts_with("TV");
         options.is_live = true;
         options.transport = Some(wire.clone());
+        change(&mut options);
         let app = App::open(options.clone(), || {}).unwrap();
         Device { app, wire, options }
     }
@@ -718,40 +724,89 @@ fn the_first_device_needs_only_the_address_where_anyone_can_make_a_vault() {
         &dial(),
         &server.path("three.db"),
         &server.origin,
+        None,
         "test",
         "3",
     );
     made.unwrap();
+}
 
-    // Elsewhere, there is a place to enter the link.
+fn asks(trouble: Trouble) -> impl Fn(&Step) -> bool {
+    move |s| matches!(s, Step::Code { trouble: Some(t), code: None, .. } if *t == trouble)
+}
+
+#[test]
+fn elsewhere_the_first_device_needs_a_link_or_the_password() {
     let server = Server::new();
     let one = Device::new(&server, "one");
     one.put("1", "mine");
     let connecting = one.app.connect();
     connecting.create();
-    one.step(&connecting, |s| {
-        matches!(
-            s,
-            Step::Code {
-                trouble: Some(Trouble::NeedsLink),
-                code: Some(_),
-                ..
-            }
-        )
-    });
+    one.step(&connecting, asks(Trouble::NeedsLink));
+    // There is no password that could be right.
+    connecting.enter("correct horse");
+    one.step(&connecting, asks(Trouble::WrongPassword));
     assert_eq!(one.app.status().state, State::Local);
     connecting.enter(&setup_link(&server));
-    one.step(&connecting, |s| {
-        matches!(
-            s,
-            Step::Code {
-                is_created: true,
-                ..
-            }
-        )
-    });
+    one.step(&connecting, is_done);
     one.until_idle();
     assert_eq!(as_seen_by_another(&server, &one, "two"), ["mine"]);
+
+    let port = free_port();
+    let origin = format!("http://127.0.0.1:{port}");
+    // Being open does not make the password useless.
+    let top = "create = \"open\"\npassword = \"correct horse\"";
+    let server = Server::with(port, origin.clone(), top);
+    let status = server.command(&["status"]).unwrap();
+    assert!(status.contains("with the password or a link"), "{status}");
+    let one = Device::new(&server, "one");
+    one.put("1", "mine");
+    let connecting = one.app.connect();
+    connecting.create();
+    one.step(&connecting, asks(Trouble::NeedsLink));
+    for wrong in ["Correct horse", "short", "corr\u{e9}ct horse"] {
+        connecting.enter(wrong);
+        one.step(&connecting, asks(Trouble::WrongPassword));
+    }
+    assert_eq!(one.app.status().state, State::Local);
+    connecting.enter(" correct horse\n");
+    one.step(&connecting, is_done);
+    one.until_idle();
+    assert_eq!(as_seen_by_another(&server, &one, "two"), ["mine"]);
+
+    // An app that knows it does not ask, and it works more than once.
+    let three = Device::with(&server, "three", |o| {
+        o.password = Some("correct horse".to_owned())
+    });
+    let connecting = three.app.connect();
+    connecting.create();
+    three.step(&connecting, is_done);
+
+    // Guessing ends soon. Three of the ten attempts were used above.
+    for n in 0.. {
+        let path = server.path(&format!("guess {n}"));
+        let made = Session::create(&dial(), &path, &origin, Some("wrong password"), "test", "g");
+        match made.unwrap_err() {
+            Error::Refused(f) if f.code == Code::NotAllowed => {}
+            Error::Refused(f) if f.code == Code::RateLimited => {
+                assert_eq!(n, 7);
+                break;
+            }
+            other => panic!("{other}"),
+        }
+    }
+    let late = Session::create(
+        &dial(),
+        &server.path("x"),
+        &origin,
+        Some("correct horse"),
+        "test",
+        "x",
+    );
+    assert!(matches!(late, Err(Error::Refused(f)) if f.code == Code::RateLimited));
+    // Whoever has a link is not held up by that.
+    let link = setup_link(&server);
+    Session::create(&dial(), &server.path("y"), &link, None, "test", "y").unwrap();
 }
 
 #[test]

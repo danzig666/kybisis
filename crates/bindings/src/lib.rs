@@ -262,6 +262,10 @@ pub struct Options {
     /// changes something, and about once an hour.
     #[uniffi(default = false)]
     pub is_live: bool,
+    /// The password of the service, if the app knows it. Then the user of the first device is not
+    /// asked. Whoever has the app can find it there, so it only keeps out those who do not.
+    #[uniffi(default = None)]
+    pub password: Option<String>,
 }
 
 // What there is to see ----------------------------------------------------------------------------
@@ -542,6 +546,7 @@ impl Kybisis {
         to.relay = options.relay;
         to.is_shared = options.is_shared;
         to.is_live = options.is_live;
+        to.password = options.password;
         to.transport = Some(Arc::new(Host(network)));
         let app = client::App::open(to, move || listener.changed())?;
         Ok(Arc::new(Kybisis(app)))
@@ -808,8 +813,11 @@ pub enum Trouble {
     Offline,
     NotAdmin,
     NoVault,
-    /// The service makes a vault only for whoever has a setup link. It can be entered now.
+    /// The service makes a vault only for whoever has its password or a setup link. Either can be
+    /// entered now.
     NeedsLink,
+    /// The right password can be entered now.
+    WrongPassword,
     TwoVaults,
     SameVault,
     SetupRefused,
@@ -835,6 +843,7 @@ impl From<client::Trouble> for Trouble {
             client::Trouble::NotAdmin => Trouble::NotAdmin,
             client::Trouble::NoVault => Trouble::NoVault,
             client::Trouble::NeedsLink => Trouble::NeedsLink,
+            client::Trouble::WrongPassword => Trouble::WrongPassword,
             client::Trouble::TwoVaults => Trouble::TwoVaults,
             client::Trouble::SameVault => Trouble::SameVault,
             client::Trouble::SetupRefused => Trouble::SetupRefused,
@@ -1054,6 +1063,7 @@ mod tests {
             relay: None,
             is_shared: false,
             is_live: true,
+            password: None,
         };
         Kybisis::open(options, Arc::new(Nothing), Arc::new(Nothing))
     }

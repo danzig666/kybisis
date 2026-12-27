@@ -119,6 +119,8 @@ pub struct Limits {
     pub staging_pool: u64,
     /// Nobody needs a link to create a vault while there are fewer than this.
     pub open_vaults: u64,
+    /// What the operator's password allows with, any number of times.
+    pub password: Option<[u8; 16]>,
 }
 
 pub fn cursor(seq: u64, tag: [u8; 8]) -> Cursor {
@@ -442,6 +444,8 @@ pub fn create(
 /// Uses up the permission in the request, if a permission is needed.
 fn permit(db: &Connection, limits: &Limits, request: &Create, now: u64) -> Result<()> {
     let allowed = match request.authorization {
+        // Comparing digests takes a time that tells nothing about the password.
+        Some(token) if limits.password.map(token_digest) == Some(token_digest(token)) => true,
         Some(token) => {
             let used = db.execute(
                 "DELETE FROM authorizations WHERE token_digest = ? AND expires_at > ?",
@@ -457,7 +461,17 @@ fn permit(db: &Connection, limits: &Limits, request: &Create, now: u64) -> Resul
     Ok(())
 }
 
-/// Whether a vault can be created without a link.
+/// Whether the request has an unused setup link. Anything else can be a guess.
+pub fn has_link(db: &Connection, request: &Create, now: u64) -> Result<bool> {
+    let Some(token) = request.authorization else {
+        return Ok(false);
+    };
+    let sql =
+        "SELECT EXISTS (SELECT 1 FROM authorizations WHERE token_digest = ? AND expires_at > ?)";
+    Ok(db.query_row(sql, params![token_digest(token), now], |r| r.get(0))?)
+}
+
+/// Whether a vault can be created without a link or a password.
 pub fn has_room(db: &Connection, limits: &Limits) -> Result<bool> {
     if limits.open_vaults == 0 {
         return Ok(false);

@@ -13,9 +13,11 @@ answer. It also has to set `X-Forwarded-For` to the address of the visitor.
 
 ## Set up
 
-1. Enter the address under **Configuration** and start the app.
-2. Open its page and press **Make a link**.
-3. Enter the link in the sync settings of an app that uses Kybisis. All other devices then connect to that one.
+1. Enter the address and a password of your choice under **Configuration**, and start the app.
+2. Enter the address in the sync settings of an app that uses Kybisis. The first device asks for the password. All
+   others then connect to that one.
+
+Without a password, open this app's page and press **Make a link**. It replaces the password once.
 
 ## Backups
 

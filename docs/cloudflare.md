@@ -20,19 +20,18 @@ npm ci
 cd cloudflare
 npx wrangler login                                                # opens the browser
 npx wrangler deploy                                               # prints the address
-node tools/operator.ts setup https://kybisis.<name>.workers.dev   # makes the operator's key
-node tools/operator.ts link                                       # a link that creates one vault
+node tools/operator.ts setup https://kybisis.<name>.workers.dev   # makes a password, and shows it
 ```
 
-Open the link with an app, or paste it there.
+Enter the address in your apps. The first device of each app asks for the password. All others connect to that one
+and do not need it.
 
-**Without links:** run `npx wrangler deploy --var CREATE:open` instead, also for every later version. Then apps need
-only the address, and make their vaults themselves. So can anyone else who finds the address, until there are 100
-vaults. They cannot see or change your data, but use up the free plan's limits, and vaults cannot be deleted yet.
-After that many, a new one needs a link again.
+The password keeps strangers from filling your service: without it or a link, nobody can make a vault. An address has
+ten attempts, and then one every ten minutes. Strangers can still send requests that are refused, and those count
+towards the free plan's 100,000 a day.
 
 To install a newer version later, run `git pull`, `npm ci` and
-`npx wrangler deploy`, with `--var` if you used it. The data stays.
+`npx wrangler deploy`. Data, key and password stay.
 
 **Use a domain of your own if you have one,** under "Domains & Routes" of the Worker, and run `setup` again with
 that address. Apps remember the address of their server. With your own domain, you can bring everything to another
@@ -46,6 +45,7 @@ In the folder `cloudflare`:
 
 | Command | What it does |
 |---|---|
+| `node tools/operator.ts password` | Another password. With a word after it, that one. Connected devices do not notice. |
 | `node tools/operator.ts link` | A link that creates one vault. It works once, for 15 minutes. |
 | `node tools/operator.ts status` | What each vault uses |
 | `node tools/operator.ts quota set <vault> <MiB>` | A larger or smaller allowance. `quota clear <vault>` goes back to the default. |

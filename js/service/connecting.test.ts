@@ -9,6 +9,7 @@ import { newRecovery } from "../src/members.ts";
 import type { Host } from "../src/service.ts";
 import { Session } from "../src/session.ts";
 import { webHost } from "../src/web.ts";
+import { passwordKey } from "../src/wire.ts";
 import { Server, storage } from "./server.ts";
 
 // The relay limits how many codes one address may use, so every test has its own.
@@ -275,18 +276,62 @@ test("the first device needs only the address where anyone can make a vault", as
   assert.equal(ids(two), "1,2");
 });
 
-test("elsewhere the first device is asked for a link", async () => {
+test("elsewhere the first device is asked for a password or a link", async () => {
   for (const relay of [server.origin, undefined]) {
     const one = await open("One", { relay });
     await put(one, "1");
     await one.flow.create();
     await one.step("code", (s) => s.trouble === "needs link");
     assert.equal(one.sync.status.state, "local");
+    void one.flow.enter("correct horse");
+    await one.step("code", (s) => s.trouble === (relay ? "wrong password" : "needs link"));
     void one.flow.enter(await server.link());
-    await one.step("code", (s) => s.isCreated);
+    await one.step("done");
   }
   const offline = await open("Offline", { relay: "http://127.0.0.1:1" });
   await offline.flow.create();
   assert.equal((await offline.step("failed")).trouble, "offline");
   assert.equal(offline.sync.status.state, "local");
+});
+
+test("the password makes vaults, but not for whoever guesses", async () => {
+  const own = await Server.start('create = "open"\npassword = "correct horse"');
+  servers.push(own);
+  const one = await open("One", { relay: own.origin });
+  await put(one, "1");
+  await one.flow.create();
+  await one.step("code", (s) => s.trouble === "needs link" && s.code === undefined);
+  for (const wrong of ["Correct horse", "short", "corr\u00e9ct horse"]) {
+    await one.flow.enter(wrong);
+    await one.step("code", (s) => s.trouble === "wrong password");
+  }
+  assert.equal(one.sync.status.state, "local");
+  await one.flow.enter(" correct horse\n");
+  await one.step("done");
+
+  // An app that knows it does not ask.
+  const two = await open("Two", { relay: own.origin, password: "correct horse" });
+  await two.flow.create();
+  await two.step("done");
+
+  // An address has ten attempts, right or wrong. Those that no password can be are not sent.
+  const guess = await open("Guess", { relay: own.origin, password: "wrong password" });
+  for (let n = 3; n < 10; n++) {
+    await guess.flow.create();
+    await guess.step("code", (s) => s.trouble === "needs link");
+  }
+  await guess.flow.create();
+  assert.equal((await guess.step("failed")).trouble, "too many");
+  // Whoever has a link is not held up by that.
+  const three = await open("Three", { relay: own.origin });
+  void three.flow.enter(await own.link());
+  await three.step("code", (s) => s.isCreated);
+});
+
+test("a password means the same as in the other implementation", () => {
+  const key = passwordKey("https://sync.example.org", " correct horse\n");
+  assert.equal(Buffer.from(key!).toString("hex"), "732140f976090eedb0524fda1ed250d1");
+  for (const bad of ["", "seven77", "corr\u00e9ct horse", "two\nlines"]) {
+    assert.equal(passwordKey("https://sync.example.org", bad), undefined);
+  }
 });

@@ -11,10 +11,11 @@
   "durable_objects": { "bindings": [{ "name": "CELL", "class_name": "Cell" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Cell"] }],
   "vars": {
-    // "key": a new vault needs a link. "open": anyone who has the address can make one. "closed": none.
+    // "key": a new vault needs the password or a link. "open": as long as there is no password, anyone who has the
+    // address can make one. "closed": none.
     "CREATE": "key",
     // With "open": from this many vaults on, a new one needs a link.
-    "OPEN_VAULTS": 100,
+    "OPEN_VAULTS": 20,
     // For every vault without an allowance of its own.
     "DEFAULT_VAULT_MIB": 1,
     // Web pages that may use the service, separated by spaces. "*" stands for all.

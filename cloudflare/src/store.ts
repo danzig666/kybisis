@@ -359,7 +359,7 @@ export class Store {
   }
 
   /** Repeating the same creation succeeds without another permission, so a lost answer is harmless. */
-  create(id: Bytes, request: Create, now: number) {
+  create(id: Bytes, request: Create, now: number, password?: Bytes) {
     // Also one that was withdrawn. Its ID is used up.
     if (this.db.one("SELECT 1 FROM arrivals WHERE id = ?", id)) throw new Refused("conflict");
     const existing = this.db.one("SELECT create_digest FROM vaults WHERE id = ?", id);
@@ -369,14 +369,16 @@ export class Store {
     }
     checkSize(request.roster, MAX_ROSTER);
     this.checkNew(id, request);
-    this.permit(request, now);
+    this.permit(request, now, password);
     this.insert(id, request, { generation: 0 });
   }
 
-  /** Uses up the permission in the request, if a permission is needed. */
-  private permit({ authorization }: Create, now: number) {
+  /** Uses up the permission in the request, if a permission is needed. `password` can be used again. */
+  private permit({ authorization }: Create, now: number, password: Bytes | undefined) {
     const allowed =
-      authorization ?
+      // Comparing digests takes a time that tells nothing about the password.
+      authorization && password && same(sha256(authorization), sha256(password)) ? true
+      : authorization ?
         this.db.one(
           "DELETE FROM authorizations WHERE token_digest = ? AND expires_at > ? RETURNING 1",
           sha256(authorization), now,
@@ -385,7 +387,13 @@ export class Store {
     if (!allowed) throw new Refused("not_allowed");
   }
 
-  /** Whether a vault can be created without a link. */
+  /** Whether the request has an unused setup link. Anything else can be a guess. */
+  hasLink({ authorization }: Create, now: number): boolean {
+    const sql = "SELECT 1 FROM authorizations WHERE token_digest = ? AND expires_at > ?";
+    return authorization !== undefined && this.db.one(sql, sha256(authorization), now) !== undefined;
+  }
+
+  /** Whether a vault can be created without a link or a password. */
   hasRoom(): boolean {
     const most = this.settings.openVaults;
     if (most === 0) return false;
@@ -711,7 +719,7 @@ export class Store {
    * Announces a vault from another service. It can be filled, and takes writes once it is activated. Repeating
    * the request gives it more time.
    */
-  announce(id: Bytes, request: Create, now: number) {
+  announce(id: Bytes, request: Create, now: number, password?: Bytes) {
     if (request.roster.length > 0) throw new Refused("bad_request");
     const expires = now + PENDING;
     if (this.db.one("SELECT 1 FROM arrivals WHERE id = ?", id)) {
@@ -726,7 +734,7 @@ export class Store {
     }
     if (this.exists(id)) throw new Refused("conflict");
     this.checkNew(id, request);
-    this.permit(request, now);
+    this.permit(request, now, password);
     this.insert(id, request, { generation: 0, expires });
     this.db.run("INSERT INTO arrivals VALUES (?, ?, ?, 'waiting', NULL)", id, request.memberPub, request.adminPub);
   }

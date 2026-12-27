@@ -154,8 +154,11 @@ Before the first step, ask whether another device is connected already. Only the
 - If not, call `create`. It makes a vault at the server from the options, and ends with Done. The app then says
   that other devices can connect now.
 
-A server without [`create = "open"`](server.md) wants a setup link from the first device. `create` then shows the
-code step with the trouble `NeedsLink`, and the link can be entered there like any other code.
+Most servers want their password or a setup link from the first device. If the app has the password in its options,
+`create` uses it by itself. Otherwise it goes to the code step with the trouble `NeedsLink` and without a code. Ask
+for either one there, and pass it to `enter`. `WrongPassword` means the same step again.
+
+Whoever has an app can find a password in it. So [that](apps.md#the-password) only keeps out those who do not have it.
 
 ## Recently changed
 

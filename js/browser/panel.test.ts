@@ -369,7 +369,7 @@ test("the store in IndexedDB keeps its promises", async () => {
   assert.deepEqual(again, [0, true]);
 });
 
-test("a first device needs nothing but the address of an open server", async () => {
+test("a first device needs nothing but the address of an open server, or a password", async () => {
   const anyone = await Server.start('create = "open"');
   const other = await Site.open(anyone.origin);
   try {
@@ -389,12 +389,27 @@ test("a first device needs nothing but the address of an open server", async () 
     await anyone.stop();
   }
 
-  // Elsewhere it takes a link, and there is a place to enter it.
-  const page = await open(await site.device(), "Computer");
-  await button(page, "Start syncing").click();
-  await button(page, "No, this is the first one").click();
-  await on(page).getByText("needs a setup link").waitFor();
-  await page.getByRole("textbox").fill(await server.link());
-  await page.getByRole("textbox").press("Enter");
-  await on(page).getByText("Now connect your other devices").waitFor();
+  // Elsewhere it takes the password or a link, and there is a place to enter it.
+  for (const remote of [false, true]) {
+    const own = await Server.start('create = "key"\npassword = "correct horse 2"');
+    const there = await Site.open(own.origin);
+    try {
+      const page = await there.page(await there.device(), { name: "Computer", relay: own.origin, ...(remote && { remote: "" }) });
+      await button(page, "Start syncing").click();
+      await button(page, "No, this is the first one").click();
+      await on(page).getByText("has a password for the first device").waitFor();
+      const entry = page.getByRole("textbox", { name: "Password or setup link" });
+      await entry.fill("wrong password");
+      await entry.press("Enter");
+      await on(page).getByText("That isn't the password").waitFor();
+      if (!remote) await picture(page, "password");
+      await entry.fill(remote ? "" : await own.link());
+      if (remote) await entry.pressSequentially("correct horse 2");
+      await entry.press("Enter");
+      await on(page).getByText("Ready. Now connect your other devices.").waitFor();
+    } finally {
+      await there.close();
+      await own.stop();
+    }
+  }
 });

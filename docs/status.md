@@ -71,7 +71,7 @@ repeat and alter requests, and restore a backup.
 
 **Not tested:** power loss (only the death of the process), a full disk (only a simulated lack of
 space), certificate renewal, Cloudflare Tunnel, and any Linux other
-than Ubuntu 24.04. **Not built:** limits per address (except for connecting and for new vaults without a link) or per vault, compression and removing a vault.
+than Ubuntu 24.04. **Not built:** limits per address (except for connecting, new vaults and wrong passwords) or per vault, compression and removing a vault.
 
 ## 0.3
 
@@ -98,7 +98,7 @@ answers, also for the notes and repairs.
 | TypeScript SDK | Done: [what an app calls](apps.md), storage in IndexedDB and in userscript managers, connecting by QR code, link, digits or recovery sheet, undo, export and import. [Tests](../js/service) with the real server cover sharing a vault with the Rust client, editing before connecting, lost requests and answers, several tabs, a full vault, removing devices and restored services. They run on both kinds of storage. |
 | Web UI | Done: a [panel](../js/src/panel.ts) in English and Hungarian for pointers, keyboards, screen readers and remote controls. [Tests](../js/browser) use it in Chrome, under a strict content security policy, with the library functions that Chromium 68 lacks removed, with a simulated camera, and as a userscript with a stand-in for its manager. **Open:** people who try it. |
 | A private relay works without a shared service | Done: the web client uses the relay of the server it is told, and connects by link without any. |
-| Two devices without a vault make one while connecting | Done where the server has `create = "open"`, in the command line and the web client. Elsewhere one of them first needs a setup link from the server. **Open:** when a phone or computer joins a television's vault later, the offer to let it manage the vault instead. |
+| Two devices without a vault make one while connecting | Done where the server has `create = "open"`, in the command line and the web client. Elsewhere one of them first needs the password or a setup link. **Open:** when a phone or computer joins a television's vault later, the offer to let it manage the vault instead. |
 
 ## 0.5
 

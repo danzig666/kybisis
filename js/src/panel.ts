@@ -5,7 +5,7 @@
 // somebody else's page this is a separation and no protection.
 
 import { isTelevision } from "./background.ts";
-import { Connecting, type Step } from "./connecting.ts";
+import { Connecting, isAsking, type Step } from "./connecting.ts";
 import type { Difference, ImportPreview, Kybisis, Recent, RestorePoint, Status, StorageUsage } from "./kybisis.ts";
 import { keyOf } from "./replica.ts";
 import type { NewSheet } from "./members.ts";
@@ -263,7 +263,7 @@ class Drawn {
   private onStep(step: Step): void {
     const before = this.step;
     this.step = step;
-    if (step.is === "code") this.isFirst = false;
+    if (step.is === "code" && !isAsking(step)) this.isFirst = false;
     // Another code on the same screen must not take the focus or what was typed.
     const isSame = before.is === step.is;
     if (step.is === "code" && step.trouble === undefined && !isSame) this.typed = "";
@@ -328,7 +328,7 @@ class Drawn {
     }
     if (!this.remote) return;
     const digit = /^[0-9]$/.exec(event.key)?.[0] ?? digitOf(event.keyCode);
-    if (digit !== undefined && this.view === "connect" && this.step.is === "code") {
+    if (digit !== undefined && this.view === "connect" && this.step.is === "code" && !isAsking(this.step)) {
       event.preventDefault();
       return this.type(digit);
     }
@@ -578,6 +578,7 @@ class Drawn {
   private code(step: Extract<Step, { is: "code" }>): Child[] {
     const { texts: t, flow, remote } = this;
     const { code } = step;
+    const asks = isAsking(step);
     const submit = () => {
       if (this.typed.trim()) void flow.enter(this.typed.trim());
     };
@@ -588,7 +589,7 @@ class Drawn {
       !remote && this.copy(code.link),
     );
     const enter = this.el("div", {});
-    if (remote) {
+    if (remote && !asks) {
       const digits = this.typed.replace(/(...)(?=.)/g, "$1-") || "–";
       const entry = this.el("div", { className: "entry value", textContent: digits });
       entry.setAttribute("aria-label", t.enter);
@@ -602,15 +603,18 @@ class Drawn {
       (pad.children[11] as HTMLElement).setAttribute("aria-label", t.go);
       enter.append(this.p(t.enter, "dim")!, entry, pad);
     } else {
-      const input = this.el("input", { className: "entry", type: "text", value: this.typed, placeholder: t.enterHint, autocomplete: "off" });
+      const input = this.el("input", { className: "entry", type: "text", value: this.typed, placeholder: asks ? "" : t.enterHint, autocomplete: "off" });
       input.spellcheck = false;
       input.setAttribute("autocapitalize", "off");
       input.dataset.name = "entry";
       input.addEventListener("input", () => (this.typed = input.value));
       input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") submit();
+        if (event.key !== "Enter") return;
+        // Otherwise it also presses the button that has the focus after this.
+        event.preventDefault();
+        submit();
       });
-      enter.append(this.el("label", {}, code ? t.enter : t.codeOnlyEnter, input));
+      enter.append(this.el("label", {}, asks ? t.password : code ? t.enter : t.codeOnlyEnter, input));
       const camera = typeof navigator.mediaDevices?.getUserMedia === "function";
       enter.append(this.button("go", t.go, submit, "main"));
       if (camera) enter.append(this.button("scan", t.scan, () => this.go("scan")));

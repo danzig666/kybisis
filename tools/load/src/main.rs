@@ -197,6 +197,7 @@ fn fill(database: &Path, vaults: u64) -> Result<(), Failure> {
         tail_entries: 1024,
         staging_pool: 1 << 40,
         open_vaults: 0,
+        password: None,
     };
     let db = store::open_writer(database, identity)?;
     // Nobody relies on it yet.

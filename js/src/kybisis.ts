@@ -29,6 +29,11 @@ export interface Options {
   app: string;
   /** Where codes for connecting are exchanged, such as `https://sync.example.org`. */
   relay?: string;
+  /**
+   * The password of that service, if the app knows it. Then the user of the first device is not asked. Whoever has
+   * the app can find it there, so it only keeps out those who do not. On a web page, that is nobody.
+   */
+  password?: string;
   /** What other devices call this one, until the user changes it. */
   deviceName?: string;
   /** Default: IndexedDB. */
@@ -316,6 +321,7 @@ export class Kybisis {
   /** For the parts of this library. Apps should not need it. */
   readonly session: Session;
   readonly relay: string | undefined;
+  readonly password: string | undefined;
   readonly deviceName: string;
   readonly isShared: boolean;
   private readonly around: Surroundings;
@@ -337,6 +343,7 @@ export class Kybisis {
   private constructor(session: Session, options: Options) {
     this.session = session;
     this.relay = options.relay?.replace(/\/+$/, "");
+    this.password = options.password;
     this.deviceName = options.deviceName ?? "";
     this.isShared = options.isShared ?? isTelevision();
     this.around = options.surroundings ?? page;

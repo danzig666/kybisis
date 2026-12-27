@@ -41,7 +41,8 @@ impl Limiter {
         Limiter::new(20, Duration::from_secs(3))
     }
 
-    /// For new vaults without a link. A household needs a few at a time, one for each app.
+    /// For new vaults without a link, and so also for wrong passwords. A household needs a few at a
+    /// time, one for each app.
     pub fn vaults() -> Limiter {
         Limiter::new(10, Duration::from_secs(10 * 60))
     }

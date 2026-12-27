@@ -126,7 +126,7 @@ impl Server {
     pub fn create(&self, name: &str) -> Session {
         let link = self.command(&["link"]).unwrap();
         let link = link.lines().next().unwrap();
-        Session::create(&dial(), &self.path(name), link, "test", name).unwrap()
+        Session::create(&dial(), &self.path(name), link, None, "test", name).unwrap()
     }
 
     /// Adds a device without the relay.

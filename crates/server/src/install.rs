@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{Config, LETS_ENCRYPT};
 use crate::control;
+use crate::http::random;
 
 const BINARY: &str = "/usr/local/bin/kybisis";
 pub const CONFIG: &str = "/etc/kybisis/kybisis.toml";
@@ -39,22 +40,33 @@ fn any_address() -> String {
     format!("{all}:443")
 }
 
+/// Twelve letters and digits that nobody mixes up, for a remote control as well.
+fn new_password() -> String {
+    const SIGNS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    let sign = |byte: u8| char::from(SIGNS[usize::from(byte % 32)]);
+    random::<12>().map(sign).iter().collect()
+}
+
 /// The configuration a new installation starts with.
-pub fn config_text(options: &Options) -> Result<String, String> {
+pub fn config_text(options: &Options, password: &str) -> Result<String, String> {
     let quote = |text: &str| toml::Value::from(text).to_string();
     let mut text = format!(
         "# Kybisis. Apply changes with: sudo kybisis reload\n\
          origin = {}\n\
          listen = \"{}\"\n\
          data_dir = \"{DATA}\"\n\
-         # \"key\": a new vault needs a link from `sudo kybisis link`. \"closed\": no new vaults.\n\
-         create = \"key\"\n\n[tls]\n",
+         # \"key\": a new vault needs the password, or a link from `sudo kybisis link`.\n\
+         # \"closed\": no new vaults.\n\
+         create = \"key\"\n\
+         # The first device of an app asks for it. Others connect to that one without it.\n\
+         password = {}\n\n[tls]\n",
         quote(&format!("https://{}", options.domain)),
         match options.listen {
             Some(address) => address.to_string(),
             None if options.behind_proxy => "127.0.0.1:8787".to_owned(),
             None => any_address(),
         },
+        quote(password),
     );
     if options.behind_proxy {
         text += "mode = \"off\"\nbehind_proxy = true\n";
@@ -217,7 +229,7 @@ pub fn install(options: &Options) -> Result<(), String> {
             options.acme_directory.as_deref().unwrap_or(LETS_ENCRYPT)
         ));
     }
-    let text = config_text(options)?;
+    let text = config_text(options, &new_password())?;
     let config = Config::parse(&text)?;
     if options.dry_run {
         println!("Would copy this program to {BINARY}");
@@ -252,18 +264,31 @@ pub fn install(options: &Options) -> Result<(), String> {
         Config::load(Path::new(CONFIG))?;
         println!("Keeping {CONFIG}");
     } else {
-        write(Path::new(CONFIG), text.as_bytes(), 0o644)?;
+        write(Path::new(CONFIG), text.as_bytes(), 0o600)?;
     }
+    // Only the service may read the password.
+    run("chgrp", &[USER, CONFIG])?;
+    run("chmod", &["640", CONFIG])?;
     write(Path::new(UNIT), unit_text().as_bytes(), 0o644)?;
     // A file from before would answer for a service that is no longer there.
     let _ = fs::remove_file(control::file(Path::new(DATA)));
     run("systemctl", &["daemon-reload"])?;
     run("systemctl", &["enable", "--quiet", "kybisis"])?;
     run("systemctl", &["restart", "kybisis"])?;
-    let origin = Config::load(Path::new(CONFIG))?.origin;
+    let Config {
+        origin, password, ..
+    } = Config::load(Path::new(CONFIG))?;
     println!("Waiting for {origin}");
     wait_until_ready(Path::new(DATA))?;
-    println!("{origin} is ready.\n\nOpen this link in the first app:\n");
+    println!("{origin} is ready.\n");
+    if let Some(password) = password {
+        println!(
+            "Enter that address in your apps. The first device of each asks for this password:\n"
+        );
+        println!("{password}\n\nOr open this link in the first app:\n");
+    } else {
+        println!("Open this link in the first app:\n");
+    }
     print!("{}", control::send(Path::new(DATA), "link")?);
     Ok(())
 }
@@ -308,7 +333,7 @@ mod tests {
 
     #[test]
     fn the_written_configuration_is_valid() {
-        let config = Config::parse(&config_text(&options()).unwrap()).unwrap();
+        let config = Config::parse(&config_text(&options(), &new_password()).unwrap()).unwrap();
         assert_eq!(config.origin, "https://sync.example.org");
         assert_eq!(config.storage.default_vault_mib, 64);
         let Tls::Acme { directory, .. } = config.tls else {
@@ -320,7 +345,7 @@ mod tests {
             agree_tos: false,
             ..options()
         };
-        let config = Config::parse(&config_text(&proxied).unwrap()).unwrap();
+        let config = Config::parse(&config_text(&proxied, &new_password()).unwrap()).unwrap();
         assert_eq!(config.tls, Tls::Off { behind_proxy: true });
         assert_eq!(config.listen.to_string(), "127.0.0.1:8787");
         for behind_proxy in [false, true] {
@@ -329,7 +354,7 @@ mod tests {
                 listen: Some("127.0.0.1:443".parse().unwrap()),
                 ..options()
             };
-            let config = Config::parse(&config_text(&one).unwrap()).unwrap();
+            let config = Config::parse(&config_text(&one, &new_password()).unwrap()).unwrap();
             assert_eq!(config.listen.to_string(), "127.0.0.1:443");
         }
     }
@@ -341,7 +366,7 @@ mod tests {
                 domain: domain.to_owned(),
                 ..options()
             };
-            assert!(config_text(&bad).is_err(), "{domain:?}");
+            assert!(config_text(&bad, &new_password()).is_err(), "{domain:?}");
         }
     }
 

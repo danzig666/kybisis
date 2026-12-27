@@ -8,10 +8,13 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { decode, encode, type Value } from "../../js/src/cbor.ts";
+import { passwordKey } from "../../js/src/wire.ts";
 
 export interface Access {
   origin: string;
   key: string;
+  /** What the first device of an app asks for. */
+  password?: string;
 }
 
 const FILE = fileURLToPath(new URL("../operator.json", import.meta.url));
@@ -21,7 +24,9 @@ const LAYOUT = 3;
 
 const HELP = `node tools/operator.ts <command>
 
-  setup <address>          makes a new operator's key, gives it to Cloudflare and keeps it in operator.json
+  setup <address>          makes the operator's key and the password for first devices, gives them to Cloudflare
+                           and keeps them in operator.json
+  password [password]      another password, a new one or this one
   link                     a link that creates one vault
   status                   what each vault uses
   quota set <vault> <MiB>  a larger or smaller allowance for one vault
@@ -176,19 +181,47 @@ async function restore(access: Access, from: string): Promise<string> {
 
 // Setting up ---------------------------------------------------------------------------------
 
+/** Twelve letters and digits that nobody mixes up, for a remote control as well. */
+const newPassword = () => [...randomBytes(12)].map((n) => "abcdefghijkmnpqrstuvwxyz23456789"[n % 32]).join("");
+
+const read = () => JSON.parse(readFileSync(FILE, "utf8")) as Access;
+
+/** Gives Cloudflare a secret. It stays through every later `wrangler deploy`. */
+function keep(name: string, value: string) {
+  const wrangler = fileURLToPath(new URL("../bin/wrangler.js", import.meta.resolve("wrangler")));
+  const { status } = spawnSync(process.execPath, [wrangler, "secret", "put", name], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    input: value,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+  if (status !== 0) throw new Error(`Cloudflare did not take the secret ${name}`);
+}
+
+const write = (access: Access) => writeFileSync(FILE, `${JSON.stringify(access, undefined, 2)}\n`, { mode: 0o600 });
+
+const entrance = ({ origin, password }: Access) =>
+  `Enter this address in your apps:  ${origin}\nThe first device of each asks for:  ${password}`;
+
 function setup(address: string): string {
   const { origin, protocol } = new URL(address);
   if (protocol !== "https:") throw new Error(`${address} does not start with https://`);
-  const key = randomBytes(32).toString("base64url");
-  const wrangler = fileURLToPath(new URL("../bin/wrangler.js", import.meta.resolve("wrangler")));
-  const { status } = spawnSync(process.execPath, [wrangler, "secret", "put", "OPERATOR_KEY"], {
-    cwd: fileURLToPath(new URL("..", import.meta.url)),
-    input: key,
-    stdio: ["pipe", "inherit", "inherit"],
-  });
-  if (status !== 0) throw new Error("Cloudflare did not take the key");
-  writeFileSync(FILE, `${JSON.stringify({ origin, key }, undefined, 2)}\n`, { mode: 0o600 });
-  return `The key is in ${FILE}. Whoever has it can make vaults and copies, but cannot read any content.`;
+  // The password stays the same, because apps may have it built in.
+  const password = (existsSync(FILE) && read().password) || newPassword();
+  const access = { origin, key: randomBytes(32).toString("base64url"), password };
+  keep("OPERATOR_KEY", access.key);
+  write(access);
+  keep("PASSWORD", password);
+  return `${entrance(access)}\n\nBoth are in ${FILE}, with the operator's key. Whoever has that can make copies, but cannot read any content.`;
+}
+
+function change(password = newPassword()): string {
+  const access = { ...read(), password: password.trim() };
+  if (!passwordKey(access.origin, password)) {
+    throw new Error("a password has 8 to 200 letters, digits or signs, without accents");
+  }
+  keep("PASSWORD", access.password);
+  write(access);
+  return `${entrance(access)}\n\nDevices that are connected already do not need it.`;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -200,7 +233,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       console.log(HELP);
     } else {
       if (!existsSync(FILE)) throw new Error("run `setup` with the address of the service first");
-      console.log(await command(JSON.parse(readFileSync(FILE, "utf8")) as Access, words));
+      const isPassword = words[0] === "password" && words.length <= 2;
+      console.log(isPassword ? change(words[1]) : await command(read(), words));
     }
   } catch (error) {
     console.error((error as Error).message);
