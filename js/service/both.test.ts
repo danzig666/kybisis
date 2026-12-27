@@ -52,8 +52,8 @@ interface Vault {
   source: Vault | undefined;
   note: Note | undefined;
   attempt: Bytes | undefined;
-  /** One service deletes it at once and the other a little later. */
-  isWithdrawn: boolean;
+  /** It is cleaned up in the background. Until then a service may still know its keys. */
+  isDropped: boolean;
 }
 
 function generator(seed: number) {
@@ -97,9 +97,9 @@ test("both services answer alike", { skip: !cloudflare }, async (t) => {
   ): Promise<{ status: number; content: Map<string, Value> | undefined; raw: [Bytes, Bytes] }> {
     const hasBody = method === "POST" || method === "PUT";
     // Now and then something about the request itself is wrong, in the same way for both.
-    const wrong = !vault.isWithdrawn && chance(0.03) ? pick(["key", "role", "digest", "path", "old", "long", "field", "cut"]) : undefined;
+    const wrong = chance(0.03) ? pick(["key", "role", "digest", "path", "old", "long", "field", "cut"]) : undefined;
     const nonce = bytes(16);
-    const answers = await Promise.all(([0, 1] as const).map(async (side) => {
+    const ask = async (side: 0 | 1) => {
       const path = `/v1/vaults/${toText(vault.id)}${typeof rest === "string" ? rest : rest(side)}`;
       let content = hasBody ? (typeof body === "function" ? body(side) : (body ?? new Uint8Array(0))) : undefined;
       // Pages are no maps.
@@ -120,19 +120,23 @@ test("both services answer alike", { skip: !cloudflare }, async (t) => {
       });
       if (wrong === "digest" && content) content = concat(content, new Uint8Array(1));
       const send = () => fetch(origins[side] + path, { method, headers, ...(content && { body: content as BodyInit }) });
-      // A service that refuses a large body may close the connection before all of it was sent. It refuses it
-      // again.
-      const answer = await send().catch((error: unknown) => {
-        if (!content || content.length <= 262_144) throw error;
-        return send();
-      });
+      // A service that refuses a large body may close the connection before all of it was sent. A small request
+      // that comes next on that connection was not read, and goes out again.
+      const answer = await send().catch(() => (content && content.length > 65_536 ? undefined : send()));
+      if (!answer) return undefined;
       return {
         status: answer.status,
         raw: new Uint8Array(await answer.arrayBuffer()),
         policy: answer.headers.get("kybisis-policy"),
       };
-    }));
-    const [a, b] = answers as [(typeof answers)[0], (typeof answers)[0]];
+    };
+    const answers = await Promise.all([ask(0), ask(1)]);
+    const [a, b] = answers;
+    if (!a || !b) {
+      const status = (a ?? b)?.status ?? 413;
+      assert.ok(status >= 400, `seed ${seed}: only one service refused a large ${method}`);
+      return { status, content: undefined, raw: [new Uint8Array(0), new Uint8Array(0)] };
+    }
     let content: Map<string, Value> | undefined;
     const shape = (raw: Bytes, isFirst: boolean): string => {
       if (raw.length === 0) return "";
@@ -160,6 +164,10 @@ test("both services answer alike", { skip: !cloudflare }, async (t) => {
     const line = `${said} ${role}${wrong ? ` (wrong ${wrong})` : ""} → ${a.status} ${b.status}`;
     trail.push(line);
     trail = trail.slice(-15);
+    if (vault.isDropped) {
+      assert.ok(a.status === b.status || (a.status >= 400 && b.status >= 400), `seed ${seed}\n${trail.join("\n")}`);
+      return { status: a.status, content: undefined, raw: [a.raw, b.raw] };
+    }
     const [left, right] = [shape(a.raw, true), shape(b.raw, false)];
     assert.deepEqual([b.status, right, b.policy], [a.status, left, a.policy], `seed ${seed}\n${trail.join("\n")}`);
     const outcome = `${said.replace(/\d+/g, "0").replace(/\?.*/, "?")} ${a.status} ${String(content?.get("error") ?? "")}`;
@@ -182,7 +190,7 @@ test("both services answer alike", { skip: !cloudflare }, async (t) => {
     return {
       id: concat(new Uint8Array(4), bytes(12)), member, admin, create,
       cursors: [[first, first]], snapshots: [snapshot], uploads: [], ops: [],
-      rosterRev: source ? 0 : 1, generation: source ? source.generation + 1 : 0, source, note: undefined, attempt: undefined, isWithdrawn: false,
+      rosterRev: source ? 0 : 1, generation: source ? source.generation + 1 : 0, source, note: undefined, attempt: undefined, isDropped: false,
     };
   }
 
@@ -205,6 +213,10 @@ test("both services answer alike", { skip: !cloudflare }, async (t) => {
       ...(origin && { origin }),
     });
     return { body, signature: sign(chance(0.05) ? source.member : source.admin, "transition", body) };
+  }
+
+  function dropOthers(source: Vault, next?: Vault) {
+    for (const w of vaults) if (w.source === source && w !== next) w.isDropped = true;
   }
 
   const recovery = () => (chance(0.5) ? { lookup: bytes(16), note: bytes(chance(0.1) ? 1025 : 80) } : undefined);
@@ -296,6 +308,7 @@ test("both services answer alike", { skip: !cloudflare }, async (t) => {
       const body = (side: 0 | 1) => encodeReplace({ head: sheet ? undefined : head[side], rosterRev, roster, snapshot, note });
       const { status } = await call(v, "admin", "POST", "/replace", body);
       if (status !== 200) return;
+      dropOthers(v, next);
       next.rosterRev = rosterRev + 1;
       await call(v, "admin", "POST", "/replace", body);
     },
@@ -312,15 +325,22 @@ test("both services answer alike", { skip: !cloudflare }, async (t) => {
     async (v) => v.attempt && call(v, "admin", "DELETE", `/move/${toText(v.attempt)}`),
     async (v) => {
       if (!v.attempt || !v.note || chance(0.6)) return;
-      await call(v, "admin", "POST", `/move/${toText(v.attempt)}/finish`, chance(0.5) ? encodeNotes([v.note]) : undefined);
+      const notes = chance(0.5) ? encodeNotes([v.note]) : undefined;
+      if ((await call(v, "admin", "POST", `/move/${toText(v.attempt)}/finish`, notes)).status === 200) dropOthers(v);
     },
     (v) => call(v, "admin", "GET", "/arrival"),
-    (v) => call(v, "admin", "POST", "/arrival/activate", message({ snapshot: late(v.snapshots), roster: bytes(60) })),
     async (v) => {
-      if (chance(0.3)) v.isWithdrawn ||= (await call(v, "admin", "DELETE", "/arrival")).status === 200;
+      const body = message({ snapshot: late(v.snapshots), roster: bytes(60) });
+      // Uploads that were under way are dropped, and cleaned up at a time of each service's own.
+      if ((await call(v, "admin", "POST", "/arrival/activate", body)).status === 200) v.uploads = [];
     },
-    async (v) => v.note && chance(0.2) && both("POST", "/v1/transitions", encodeNotes([v.note])),
-    async (v) => !v.isWithdrawn && !v.source && call(v, "admin", "POST", "", chance(0.8) ? v.create : fresh().create),
+    async (v) => {
+      if (chance(0.3)) v.isDropped ||= (await call(v, "admin", "DELETE", "/arrival")).status === 200;
+    },
+    async (v) => {
+      if (v.note && chance(0.2) && (await both("POST", "/v1/transitions", encodeNotes([v.note]))) === 200) dropOthers(v);
+    },
+    async (v) => !v.isDropped && !v.source && call(v, "admin", "POST", "", chance(0.8) ? v.create : fresh().create),
   ];
 
   /** Without a signature. */
@@ -330,6 +350,7 @@ test("both services answer alike", { skip: !cloudflare }, async (t) => {
       return [answer.status, toHex(new Uint8Array(await answer.arrayBuffer()))];
     }));
     assert.deepEqual(b, a, `seed ${seed}: ${method} ${path}`);
+    return a![0];
   }
 
   // One address may make ten vaults at once. Trying an eleventh is part of the test.
