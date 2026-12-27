@@ -1,11 +1,11 @@
 # Security
 
-**There is no release yet, and nobody independent has reviewed the protocol.** Do not put anything into Kybisis that must stay
+**There are only pre-releases for testing, and nobody independent has reviewed the protocol.** Do not put anything into Kybisis that must stay
 secret.
 
 ## Reporting a problem
 
-Until the first release, please open an [issue](https://github.com/danzig666/kybisis/issues). Nobody depends on Kybisis yet, so a
+Until the first real release, please open an [issue](https://github.com/danzig666/kybisis/issues). Nobody depends on Kybisis yet, so a
 public report harms nobody. This page will name a private way before there is a release.
 
 Please leave out your own keys, connection codes, recovery sheets and databases. A problem that needs one can be shown with a new
