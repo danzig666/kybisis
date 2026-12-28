@@ -207,7 +207,7 @@ kybisis-client move "https://new.example.org/c#setup=..."
   it up. Any other administrator can do that too once the vault takes no more changes.
 - **Keep the old server running** until every device has synchronized once. It tells them where the vault
   is now. A device that comes back after it is gone has to be connected again.
-- **Make a new recovery sheet.** The one from before has the address of the old server.
+- **Make a new access code.** The one from before has the address of the old server.
 - Web pages can only follow if the new server has their address under `browser_origins`. A browser extension
   asks for permission to use the new address, and a userscript needs a `@connect` line for it.
 - The old server knows where the vault went, and keeps the backups it made.
@@ -228,7 +228,7 @@ or refuses them, and send them later. There is no hurry that would justify delet
 | `the writer failed; stopping` in the log | An error in the program. systemd starts it again, and nothing that was acknowledged is lost | Report it with the lines before it |
 | `the database has layout …` in the log | The program is older than the one that used the database before | Install the newer one again |
 | The machine is gone | | Install with the same domain on another one, [restore](#backup-and-restore), change the DNS entry |
-| A user has lost every device | | The recovery sheet or an exported file. The operator cannot open a vault |
+| A user has lost every device | | The access code or an exported file. The operator cannot open a vault |
 | Someone else had access to the machine | They could read which vaults there are, how large, when and from which addresses they are used. Not what is in them. They could also hold changes back | Set up a new machine from a backup. The keys to the content were never on the old one |
 
 **Updating.** Run `install` of the new version. It keeps the configuration. A new version can change
@@ -270,7 +270,7 @@ kybisis-client devices
 kybisis-client remove Laptop
 ```
 
-`kybisis-client recovery` prints a recovery sheet once. When every device is lost, `recover` connects a
+`kybisis-client access-code` prints an access code once. From anywhere, also when every device is lost, `recover` connects a
 new one with it, as long as the service still has the vault. It does not replace a backup:
 
 ```sh

@@ -64,17 +64,19 @@ enum Command {
     Remove {
         device: String,
     },
-    /// Make a recovery sheet, to get back in when every device is lost. An earlier one stops working
+    /// Make an access code, to connect a device from anywhere, also when every other one is lost. An earlier
+    /// one stops working
+    #[command(visible_alias = "access-code")]
     Recovery {
-        /// Only make the present sheet useless
+        /// Only make the present code useless
         #[arg(long)]
         remove: bool,
     },
-    /// Connect with a recovery sheet
+    /// Connect with an access code
     Recover {
-        /// The link from the sheet's QR code, or the code in quotes
+        /// The link from its QR code, or the code in quotes
         sheet: String,
-        /// The service's address from the sheet. The link has it already.
+        /// The service's address, which was shown with the code. The link has it already.
         #[arg(long)]
         origin: Option<String>,
         /// What to call this device
@@ -229,7 +231,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!("Removed {name:?}. It keeps what it already has, and receives nothing new.");
             if session.has_recovery() {
                 println!(
-                    "The recovery sheet still works. If whoever has {name:?} may have seen it, \
+                    "The access code still works. If whoever has {name:?} may have seen it, \
                      make a new one with `recovery`."
                 );
             }
@@ -239,9 +241,9 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!(
                 "{}",
                 if removed {
-                    "The recovery sheet no longer works. You can throw it away."
+                    "The access code no longer works. You can throw it away."
                 } else {
-                    "There is no recovery sheet."
+                    "There is no access code."
                 }
             );
         }
@@ -249,7 +251,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             let mut session = Session::open(data)?;
             let sheet = session.new_recovery()?;
             println!("{}", qr(&sheet.link));
-            println!("Kybisis recovery sheet for {:?}", session.app());
+            println!("Kybisis access code for {:?}", session.app());
             println!("  Service  {}", session.origin());
             println!("  Code     {}", *sheet.code.grouped());
             println!();
@@ -258,7 +260,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!("It does not replace a backup of the service.");
             if let Some(error) = sheet.earlier_lingers {
                 println!(
-                    "The earlier sheet no longer opens anything at the service, but the vault's \
+                    "The earlier code no longer opens anything at the service, but the vault's \
                      keys could not be changed: {error}. Run this again later."
                 );
             }
@@ -406,7 +408,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             match moved? {
                 Moved::There => println!(
                     "The vault is at {} now. The other devices follow when they synchronize.\n\
-                     A recovery sheet from before does not work any longer: `recovery` makes a new one.",
+                     An access code from before does not work any longer: `recovery` makes a new one.",
                     session.origin()
                 ),
                 Moved::Not => println!("The vault is at {}.", session.origin()),

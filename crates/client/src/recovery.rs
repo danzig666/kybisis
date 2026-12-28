@@ -170,7 +170,7 @@ pub fn read_sheet(text: &str, origin: Option<&str>) -> Result<(String, RecoveryC
         (None, Some(origin)) => (origin.trim_end_matches('/'), text),
         (None, None) => {
             return Err(Error::Invalid(
-                "the address of the service is missing; it is on the sheet too".to_owned(),
+                "the address of the service is missing; it was shown with the code".to_owned(),
             ));
         }
     };

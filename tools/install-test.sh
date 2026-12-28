@@ -154,7 +154,7 @@ client b sync
 client b get notes 4 | grep secret > /dev/null || fail "the remaining device did not follow"
 
 step "Every device is lost"
-client a recovery > "$work/sheet" || fail "no recovery sheet"
+client a recovery > "$work/sheet" || fail "no access code"
 sheet=$(sed -n 's/^  Code     //p' "$work/sheet")
 rm "$work"/a.db* "$work"/b.db*
 client d recover "$sheet" --origin "https://$name" --name fourth || fail "the sheet does not work"
