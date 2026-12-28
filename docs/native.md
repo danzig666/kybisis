@@ -124,6 +124,8 @@ To add an app, open its sync settings on a device that manages others, choose to
 code with the manager. That says where the server is and which app it is. The phone then is one of the app's devices, with a
 key of its own, and can add and remove others. It never has the server's password.
 
+- It shows an app's access code if it made that itself. No device tells others the code: if there is one that it
+  cannot show, look on the device that made it, or replace it.
 - It has a copy of everything the app syncs, which can include logins. So lock the phone, and remove it from the other
   devices if it is lost.
 - It syncs while it is open, and not in the background.

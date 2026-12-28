@@ -82,6 +82,7 @@
     <string name="kybisis_manages">can add and remove devices</string>
     <string name="kybisis_remove">Remove</string>
     <string name="kybisis_remove_sure">Remove %1$s? It keeps its copy, but gets no more changes.</string>
+    <string name="kybisis_remove_code">It may know the access code. If it is in the wrong hands, replace the code afterwards.</string>
     <string name="kybisis_disconnect">Disconnect this device</string>
     <string name="kybisis_disconnect_sure">This device keeps its copy and stops syncing. The other devices stay connected.</string>
     <string name="kybisis_disconnect_forgets">This phone forgets what it has of this app. The other devices stay connected.</string>
@@ -91,9 +92,11 @@
     <string name="kybisis_usage">%1$s of %2$s used</string>
     <string name="kybisis_recovery">Access code</string>
     <string name="kybisis_recovery_none">An access code connects a new device from anywhere, and brings your data back if you lose all devices. Without one, the data may be lost with them.</string>
-    <string name="kybisis_recovery_some">There is an access code. A new one replaces it.</string>
+    <string name="kybisis_recovery_some">There is an access code, but this device can\'t show it, because it was made on another one or with an older version. Look there, or replace it.</string>
     <string name="kybisis_recovery_new">Make an access code</string>
-    <string name="kybisis_recovery_help">Write this down or print it, and keep it safe. It works as often as you like, but isn\'t shown again. Anyone who has it can open your data and manage your devices.</string>
+    <string name="kybisis_recovery_replace">Replace the access code</string>
+    <string name="kybisis_recovery_replace_sure">Do this only if somebody else may know it. The present code stops working, also where you wrote it down. Connected devices stay connected.</string>
+    <string name="kybisis_recovery_help">It connects new devices, as often as you like. Keep a copy outside your devices, in case you lose them all. Anyone who has it can open your data and manage your devices.</string>
     <string name="kybisis_recovery_lingers">The earlier code may still work until you make another one or remove a device.</string>
     <string name="kybisis_recent">Recently changed</string>
     <string name="kybisis_recent_none">Nothing was changed here lately.</string>

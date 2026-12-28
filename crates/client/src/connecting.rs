@@ -659,8 +659,10 @@ impl Run {
             }
             Err(Lost::Failed(error)) => return Err(error),
         };
-        inner
-            .call(move |worker| worker.join(&found.app, found.delivery, &found.granted, true))??;
+        inner.call(move |worker| {
+            worker.join(&found.app, found.delivery, &found.granted, true)?;
+            worker.work(|session| session.hold(&code))
+        })??;
         self.with(|present| present.sheet = None);
         self.finish()
     }

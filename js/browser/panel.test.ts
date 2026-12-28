@@ -117,6 +117,20 @@ test("two browsers connect with digits and stay in sync", async () => {
   await on(computer).getByText(/^(\w{4}-){7}\w{4}$/).waitFor();
   await computer.getByRole("img", { name: "Access code" }).waitFor();
   await picture(computer, "recovery");
+  const code = () => on(computer).getByText(/^(\w{4}-){7}\w{4}$/).textContent();
+  const first = await code();
+  await button(computer, "Done").click();
+  // It is there whenever the user wants it, and only a user who says so gets another one.
+  await button(computer, "Access code").click();
+  assert.equal(await code(), first);
+  await button(computer, "Replace the access code").click();
+  await on(computer).getByText("Do this only if somebody else may know it.").waitFor();
+  await button(computer, "Cancel").click();
+  assert.equal(await code(), first);
+  await button(computer, "Replace the access code").click();
+  await button(computer, "Replace the access code").click();
+  await button(computer, "Done").waitFor();
+  assert.notEqual(await code(), first);
   await button(computer, "Done").click();
 
   await button(computer, "Remove: Phone").click();

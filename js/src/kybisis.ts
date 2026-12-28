@@ -8,7 +8,7 @@ import { EARLIEST_MS } from "./clock.ts";
 import type { Import } from "./export.ts";
 import type { HistoryEntry, Values } from "./history.ts";
 import { IndexedDbStore } from "./indexeddb.ts";
-import { confirm, newRecovery, remove, removeRecovery, type NewSheet } from "./members.ts";
+import { confirm, heldRecovery, newRecovery, remove, removeRecovery, type NewSheet } from "./members.ts";
 import { deviceKey } from "./place.ts";
 import { becomeLike, differences, hasRoom, putAll } from "./points.ts";
 import { valuesOf } from "./record.ts";
@@ -722,7 +722,15 @@ export class Kybisis {
     await this.sync();
   }
 
-  /** Makes a recovery sheet. Show it once and keep it nowhere. An earlier one stops working. */
+  /**
+   * The present recovery sheet, to show it whenever the user wants. Undefined if there is none, or if this
+   * device cannot know it, because another one made it: see `hasRecoverySheet`.
+   */
+  get recoverySheet(): NewSheet | undefined {
+    return this.session.isFree ? undefined : heldRecovery(this.session);
+  }
+
+  /** Makes a recovery sheet. An earlier one stops working, so ask the user first if there is one. */
   newRecoverySheet(): Promise<NewSheet> {
     return newRecovery(this.session);
   }

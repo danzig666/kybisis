@@ -83,6 +83,7 @@ class DevicesTest {
 
         val lost = tv.newRecoverySheet()
         assertTrue(tv.hasRecoverySheet())
+        assertEquals(lost.link, tv.recoverySheet()?.link)
         val replacement = open("replacement")
         val recovering = replacement.connect()
         recovering.enter(lost.link)

@@ -8,7 +8,6 @@ import { isTelevision } from "./background.ts";
 import { Connecting, isAsking, type Step } from "./connecting.ts";
 import type { Difference, ImportPreview, Kybisis, Recent, RestorePoint, Status, StorageUsage } from "./kybisis.ts";
 import { keyOf } from "./replica.ts";
-import type { NewSheet } from "./members.ts";
 import { messagesFor, type Messages } from "./messages.ts";
 import { SyncError } from "./service.ts";
 
@@ -122,7 +121,8 @@ class Drawn {
   private question: Question | undefined;
   private busy: string | undefined;
   private problem: string | undefined;
-  private sheet: NewSheet | undefined;
+  /** The access code before this one may still work. */
+  private lingers = false;
   private exported: { file: Uint8Array; passphrase: string } | undefined;
   private preview: ImportPreview | undefined;
   private point: RestorePoint | undefined;
@@ -207,7 +207,7 @@ class Drawn {
     this.view = view;
     if (view !== "home") this.notice = undefined;
     this.problem = undefined;
-    this.sheet = undefined;
+    if (view !== "recovery") this.lingers = false;
     this.exported = undefined;
     this.preview = undefined;
     this.chosen.value = "";
@@ -460,7 +460,7 @@ class Drawn {
           const name = device.name || t.unnamed;
           const remove = this.button(`remove ${device.key}`, t.remove, () =>
             this.sure({
-              text: t.removeSure(name),
+              text: device.isAdmin && sync.hasRecoverySheet ? `${t.removeSure(name)} ${t.removeCode}` : t.removeSure(name),
               yes: t.remove,
               busy: t.removing,
               run: () => sync.removeDevice(device.key),
@@ -807,18 +807,19 @@ class Drawn {
   }
 
   private recovery(title: HTMLElement): Child[] {
-    const { texts: t, sync, sheet } = this;
+    const { texts: t, sync } = this;
     title.textContent = t.recovery;
-    if (!sheet) {
-      const make = () =>
-        this.during(t.opening, async () => {
-          this.sheet = await sync.newRecoverySheet();
-        });
-      return [
-        this.p(sync.hasRecoverySheet ? t.recoverySome : t.recoveryNone),
-        this.el("div", {}, this.button("make", t.recoveryNew, make, "main"), this.back()),
-      ];
+    const make = async () => {
+      this.lingers = !!(await sync.newRecoverySheet()).earlierLingers;
+    };
+    const replace = this.button("replace", t.recoveryReplace, () =>
+      this.sure({ text: t.recoveryReplaceSure, yes: t.recoveryReplace, run: make }));
+    if (!sync.hasRecoverySheet) {
+      const first = this.button("make", t.recoveryNew, () => this.during(t.opening, make), "main");
+      return [this.p(t.recoveryNone), this.el("div", {}, first, this.back())];
     }
+    const sheet = sync.recoverySheet;
+    if (!sheet) return [this.p(t.recoverySome), this.el("div", {}, this.back(), replace)];
     const code = this.el("div", {});
     void import("qr").then(({ default: encodeQR }) => {
       code.appendChild(picture(encodeQR(sheet.link, "raw", { ecc: "medium", border: 2 }), t.recovery));
@@ -828,8 +829,8 @@ class Drawn {
       code,
       this.p(sheet.code, "value"),
       this.p(new URL(sheet.link).origin, "dim"),
-      sheet.earlierLingers ? this.p(t.recoveryLingers, "bad") : undefined,
-      this.button("done", t.close, () => this.go("home"), "main"),
+      this.lingers ? this.p(t.recoveryLingers, "bad") : undefined,
+      this.el("div", {}, this.button("done", t.close, () => this.go("home"), "main"), replace),
     ];
   }
 

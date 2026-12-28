@@ -1414,6 +1414,24 @@ pub unsafe extern "C" fn kyb_cancel_move(app: *const KybApp, has_moved: *mut boo
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn kyb_recovery_sheet(app: *const KybApp, link: *mut *mut KybBuffer) -> i32 {
+    code(|| {
+        // SAFETY: The rules of the header.
+        let app = unsafe { see(app) }?;
+        if link.is_null() {
+            return Err(invalid("a place for the sheet is missing"));
+        }
+        let sheet = app.app.recovery_sheet()?;
+        let sheet = sheet.map_or(std::ptr::null_mut(), |s| {
+            give(KybBuffer(s.link.into_bytes()))
+        });
+        // SAFETY: The rules of the header.
+        unsafe { put(link, sheet) };
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn kyb_new_recovery_sheet(
     app: *const KybApp,
     link: *mut *mut KybBuffer,

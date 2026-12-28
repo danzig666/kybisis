@@ -11,6 +11,7 @@
 //   pages_root   what the copy's manifest promises about its pages
 //   create       a request to create the vault, until it is known to have arrived
 //   decision     what this administrator decided about the present vault
+//   sheet        the recovery code, and while it is being replaced also the one before
 //   synced       when this device last had everything
 //   usage        what the service said last about the vault's size, and when
 //   h...         an entry of the local history
@@ -29,7 +30,7 @@ import { Client, type StoredDownload } from "./sync.ts";
 import { decodeRoster } from "./wire.ts";
 
 const PHASES: readonly Phase[] = ["draft", "sent", "accepted"];
-const EXTRAS = ["roster", "batch", "pages_root", "create", "decision", "synced", "usage", "moved", "left", "afresh"] as const;
+const EXTRAS = ["roster", "batch", "pages_root", "create", "decision", "synced", "usage", "moved", "left", "afresh", "sheet"] as const;
 export type Extra = (typeof EXTRAS)[number];
 
 /** Stands for the vault while there is none. */
@@ -169,7 +170,10 @@ export class Device {
   enter(identity: Identity, place: Place): void {
     this.link = { identity, place };
     this.members = NOBODY;
+    // A recovery code goes on to the vault's successor.
+    const sheet = this.extras.get("sheet");
     this.extras.clear();
+    if (sheet) this.extras.set("sheet", sheet);
   }
 
   /** The vault that the content is from. */

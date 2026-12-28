@@ -23,7 +23,7 @@ pub const NOWHERE: VaultId = VaultId([0; 16]);
 /// Remembers which vault the content comes from.
 const LEFT: &str = "left";
 
-const OF_VAULT: [&str; 7] = [
+const OF_VAULT: [&str; 8] = [
     "identity",
     "roster",
     "batch",
@@ -31,7 +31,11 @@ const OF_VAULT: [&str; 7] = [
     "create",
     "decision",
     "synced",
+    SHEET,
 ];
+
+/// The recovery code, as [`crate::recovery`] writes it.
+pub const SHEET: &str = "sheet";
 
 /// The local copy, in memory and as stored.
 #[derive(Debug)]

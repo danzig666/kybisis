@@ -6,18 +6,19 @@ use std::path::Path;
 
 use kybisis_core::connect::Granted;
 use kybisis_core::delivery::DeliveryKey;
-use kybisis_core::recovery::RecoveryCode;
+use kybisis_core::recovery::{RecoveryCode, Sheet};
 use kybisis_core::wire::Code;
 
-use crate::data::Held;
+use crate::data::{Held, SHEET};
 use crate::http::{Dial, Error, Reason, random};
+use crate::local::Local;
 use crate::members::{ATTEMPTS, blocked, too_busy};
 use crate::place::{Identity, Place, not_admin};
 use crate::session::{Entrance, Outcome, Session};
 
 const MARK: &str = "/c#recover=";
 
-/// What to print. It is shown once: nothing here keeps the code.
+/// What to show or print.
 #[derive(Debug)]
 pub struct NewSheet {
     pub code: RecoveryCode,
@@ -49,6 +50,27 @@ impl fmt::Display for Lost {
 
 impl std::error::Error for Lost {}
 
+/// The code of the vault's present sheet, if this device has it. Another administrator may have
+/// replaced it, and a code that opens nothing must not be shown.
+pub(crate) fn held(local: &Local, sheet: &Sheet) -> Result<Option<RecoveryCode>, Error> {
+    let stored = local.get(SHEET)?.unwrap_or_default();
+    let codes = String::from_utf8_lossy(&stored);
+    let mut codes = codes
+        .split_whitespace()
+        .filter_map(|code| RecoveryCode::parse(code).ok());
+    Ok(codes.find(|code| code.sheet() == *sheet))
+}
+
+impl NewSheet {
+    pub(crate) fn of(origin: &str, code: RecoveryCode) -> NewSheet {
+        NewSheet {
+            link: format!("{origin}{MARK}{}", *code.expose()),
+            code,
+            earlier_lingers: None,
+        }
+    }
+}
+
 impl<E: Into<Error>> From<E> for Lost {
     fn from(error: E) -> Lost {
         Lost::Failed(error.into())
@@ -61,11 +83,35 @@ impl Session {
         self.roster.sheet.is_some()
     }
 
+    /// The present sheet, if this device made it or was connected with it.
+    pub fn recovery(&self) -> Result<Option<NewSheet>, Error> {
+        let Some(sheet) = self.roster.sheet.as_ref().filter(|_| self.is_admin()) else {
+            return Ok(None);
+        };
+        let code = held(&self.data.local, sheet)?;
+        Ok(code.map(|code| NewSheet::of(self.origin(), code)))
+    }
+
+    /// Keeps the code on this device, which has the administrator secret in the same place. The
+    /// present one stays beside it, because replacing it can fail.
+    pub(crate) fn hold(&self, code: &RecoveryCode) -> Result<(), Error> {
+        let sheet = self.roster.sheet.as_ref();
+        let present = sheet.map(|s| held(&self.data.local, s)).transpose()?;
+        let mut codes = code.expose();
+        if let Some(present) = present.flatten().filter(|p| p != code) {
+            codes.push(' ');
+            codes.push_str(&present.expose());
+        }
+        self.data.local.set(SHEET, codes.as_bytes())
+    }
+
     /// Makes a recovery sheet. An earlier one stops working.
     pub fn new_recovery(&mut self) -> Result<NewSheet, Error> {
         let code = RecoveryCode::new(random(), self.vault().cell())
             .ok_or_else(|| Error::Invalid("the vault names an impossible cell".to_owned()))?;
+        self.hold(&code)?;
         let replaced = self.set_sheet(Some(&code))?;
+        self.hold(&code)?;
         // Before anyone relies on it.
         let kept = self.away(|http, _, _| http.recovery(&code))?;
         let entry = code.open(&kept)?;
@@ -74,16 +120,17 @@ impl Session {
         {
             return Err(Error::Damaged("the recovery note"));
         }
-        Ok(NewSheet {
-            link: format!("{}{MARK}{}", self.origin(), *code.expose()),
-            code,
-            earlier_lingers: if replaced { self.renew().err() } else { None },
-        })
+        let mut new = NewSheet::of(self.origin(), code);
+        if replaced {
+            new.earlier_lingers = self.renew().err();
+        }
+        Ok(new)
     }
 
     /// Makes the recovery sheet useless. Returns whether there was one.
     pub fn remove_recovery(&mut self) -> Result<bool, Error> {
         let removed = self.set_sheet(None)?;
+        self.data.local.remove(SHEET)?;
         if removed {
             self.renew()?;
         }
@@ -146,13 +193,9 @@ impl Session {
             return Err(Error::Local(format!("{} exists already", path.display())).into());
         }
         let found = recover(dial, origin, code, name, accept_restored, None)?;
-        Ok(Session::join(
-            dial,
-            path,
-            &found.app,
-            found.delivery,
-            &found.granted,
-        )?)
+        let session = Session::join(dial, path, &found.app, found.delivery, &found.granted)?;
+        session.hold(code)?;
+        Ok(session)
     }
 }
 

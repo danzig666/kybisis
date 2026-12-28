@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 
 import { compareBytes } from "../src/bytes.ts";
-import { confirm, newRecovery, readSheet, recover, remove, removeRecovery } from "../src/members.ts";
+import { confirm, heldRecovery, newRecovery, readSheet, recover, remove, removeRecovery } from "../src/members.ts";
 import { deviceKey } from "../src/place.ts";
 import { SyncError } from "../src/service.ts";
 import { Session } from "../src/session.ts";
@@ -190,8 +190,12 @@ test("a recovery sheet follows the vault, and a new one ends it", async () => {
   await put(a, "1", "everything");
   const first = await newRecovery(a);
   assert.equal(first.earlierLingers, undefined);
+  assert.deepEqual(heldRecovery(a), first);
   const c = await server.add(a, "c");
+  assert.equal(heldRecovery(c), undefined);
   await remove(a, key(c));
+  // It goes on with the vault, and can be shown whenever the user wants.
+  assert.deepEqual(heldRecovery(a), first);
   // Every device is lost.
   const open = () => Session.open(webHost, storage()(), "test");
   const b = await open();
@@ -199,10 +203,16 @@ test("a recovery sheet follows the vault, and a new one ends it", async () => {
   assert.equal(await b.sync(), "current");
   assert.equal(text(b, "1"), "everything");
   assert.deepEqual(names(b), ["a", "b"]);
+  assert.deepEqual(heldRecovery(b), first);
   const second = await newRecovery(b);
+  assert.deepEqual(heldRecovery(b), second);
+  await a.sync();
+  assert.ok(a.device.members.sheet);
+  assert.equal(heldRecovery(a), undefined);
   await assert.rejects(recover(await open(), readSheet(first.link), "x"), /does not know this access code/);
   await recover(await open(), readSheet(second.code.toLowerCase(), server.origin), "d");
   assert.equal(await removeRecovery(b), true);
+  assert.equal(heldRecovery(b), undefined);
   assert.equal(await removeRecovery(b), false);
   await assert.rejects(recover(await open(), readSheet(second.link), "x"), /does not know this access code/);
   assert.throws(() => readSheet(second.code), /address/);

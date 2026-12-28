@@ -51,7 +51,7 @@ const AFTER_NEWS_MS = [0, 100, 500];
 const NONE = new Uint8Array(16);
 
 /** What a device must not lose with the tab that began it. */
-const BEGUN: readonly Extra[] = ["create", "decision"];
+const BEGUN: readonly Extra[] = ["create", "decision", "sheet"];
 
 interface Document {
   /** The tab that wrote it. */

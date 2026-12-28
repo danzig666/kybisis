@@ -64,10 +64,13 @@ enum Command {
     Remove {
         device: String,
     },
-    /// Make an access code, to connect a device from anywhere, also when every other one is lost. An earlier
-    /// one stops working
+    /// Show the access code, which connects a device from anywhere, also when every other one is lost. Makes
+    /// one if there is none
     #[command(visible_alias = "access-code")]
     Recovery {
+        /// Replace the present code, because somebody else may know it. It stops working
+        #[arg(long, conflicts_with = "remove")]
+        new: bool,
         /// Only make the present code useless
         #[arg(long)]
         remove: bool,
@@ -232,11 +235,11 @@ fn run(cli: Cli) -> Result<(), Error> {
             if session.has_recovery() {
                 println!(
                     "The access code still works. If whoever has {name:?} may have seen it, \
-                     make a new one with `recovery`."
+                     replace it with `recovery --new`."
                 );
             }
         }
-        Command::Recovery { remove: true } => {
+        Command::Recovery { remove: true, .. } => {
             let removed = Session::open(data)?.remove_recovery()?;
             println!(
                 "{}",
@@ -247,15 +250,28 @@ fn run(cli: Cli) -> Result<(), Error> {
                 }
             );
         }
-        Command::Recovery { remove: false } => {
+        Command::Recovery { new, .. } => {
             let mut session = Session::open(data)?;
-            let sheet = session.new_recovery()?;
+            if !matches!(session.sync(), Ok(Outcome::Current | Outcome::Full)) {
+                eprintln!("The service could not say whether this is still up to date.");
+            }
+            let sheet = match session.recovery()? {
+                Some(sheet) if !new => sheet,
+                None if !new && session.has_recovery() => {
+                    return Err(Error::Local(
+                        "there is an access code, but another device made it, so only that one can show \
+                         it. `recovery --new` replaces it"
+                            .to_owned(),
+                    ));
+                }
+                _ => session.new_recovery()?,
+            };
             println!("{}", qr(&sheet.link));
             println!("Kybisis access code for {:?}", session.app());
             println!("  Service  {}", session.origin());
             println!("  Code     {}", *sheet.code.grouped());
             println!();
-            println!("Print this or write it down. It is not shown again.");
+            println!("Keep a copy outside your devices, in case you lose them all.");
             println!("Whoever has it can read and manage everything in this vault.");
             println!("It does not replace a backup of the service.");
             if let Some(error) = sheet.earlier_lingers {
