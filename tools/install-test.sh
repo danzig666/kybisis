@@ -159,7 +159,7 @@ sheet=$(sed -n 's/^  Code     //p' "$work/sheet")
 rm "$work"/a.db* "$work"/b.db*
 client d recover "$sheet" --origin "https://$name" --name fourth || fail "the sheet does not work"
 client d get notes 4 | grep secret > /dev/null || fail "the content is not back"
-client d remove first | grep "sheet still works" > /dev/null || fail "no warning about the sheet"
+client d remove first | grep "access code still works" > /dev/null || fail "no warning about the sheet"
 client d put notes 5 text=again
 client d sync
 
