@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import { adjusted } from "../src/clock.ts";
 import { publicKey } from "../src/hpke.ts";
 import { admit } from "../src/members.ts";
 import { Session } from "../src/session.ts";
@@ -15,6 +16,11 @@ after(() => server.stop());
 
 const remove = (session: Session, id: string) =>
   session.edit((replica, _time, opId) => replica.delete("notes", id, opId()));
+
+/** A slow answer can put a device's clock up to a second ahead. Waits until `session` is later than that. */
+async function passed(ms: number, session: Session): Promise<void> {
+  while (adjusted(session.time())! <= ms) await new Promise((r) => setTimeout(r, 5));
+}
 
 /** Leaves the vault it is in, and goes to another one with everything it has. */
 async function change(session: Session, admin: Session, name: string): Promise<void> {
@@ -32,6 +38,7 @@ test("two vaults are combined, whatever gets lost", async () => {
     const to = await server.create("to");
     for (const id of ["deleted", "again", "both", "gone"]) await put(to, id, "theirs");
     await to.edit((replica, time, opId) => replica.patch("notes", "again", fields({ more: "kept" }), opId(), time));
+    const theirs = adjusted(to.time())!;
     await to.sync();
     assert.equal(notes(to), before);
 
@@ -43,11 +50,13 @@ test("two vaults are combined, whatever gets lost", async () => {
     await it.sync();
     for (const id of ["deleted", "again"]) await remove(it, id);
     await it.sync();
+    await passed(theirs, it);
     await put(it, "again", "ours");
     await it.sync();
     await stays.sync();
     const left = notes(stays);
     // Not sent any more. That vault does not get it.
+    await passed(theirs, it);
     await put(it, "both", "ours");
 
     const first = host.log.length;
