@@ -266,6 +266,14 @@ changes at once. It also looks when it opens, whenever it changes something, and
 With `is_live` in the options, changes from other devices arrive within a second while the app is visible. For that,
 a request is open all the time. [When to use it](apps.md#live-or-not).
 
+## The access code
+
+`recovery_sheet` gives the present code, so that the user can see it whenever they want. It is `None` if there is
+none, or if another device made it: devices never tell each other the code. `has_recovery_sheet` tells the two apart.
+`new_recovery_sheet` makes one, and an earlier one stops working. So ask first if there is one, and offer it only for
+when somebody else may know the code. In C these are `kyb_recovery_sheet`, the field
+`has_recovery_sheet` of the status and `kyb_new_recovery_sheet`, in Kotlin `recoverySheet()` and so on.
+
 ## Moving to another server
 
 `move_to` takes a setup link of another server and brings the vault there. The other devices follow by

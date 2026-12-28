@@ -1024,6 +1024,11 @@ fn a_recovery_sheet_connects_an_app() {
     assert_eq!(shown(&two), Some(newer.link));
     two.app.disconnect().unwrap();
     assert_eq!(shown(&two), None);
+    two.app.close();
+    let db = rusqlite::Connection::open(&two.options.path).unwrap();
+    let count = "SELECT count(*) FROM meta WHERE key = 'sheet'";
+    let stored: u32 = db.query_row(count, [], |row| row.get(0)).unwrap();
+    assert_eq!(stored, 0);
 }
 
 fn shown(device: &Device) -> Option<String> {

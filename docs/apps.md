@@ -145,7 +145,10 @@ it goes away. Colours can be set from outside:
 It works under a content security policy without `unsafe-inline`, except in browsers before Chromium 73,
 where it then has no style. The policy needs `connect-src` with the address of the server.
 
-An app that draws its own screens can use `Connecting`, which has the same steps without any drawing.
+An app that draws its own screens can use `Connecting`, which has the same steps without any drawing. For the access
+code, `sync.recoverySheet` is the present one, to show whenever the user wants. It is `undefined` if there is none, or
+if another device made it: `sync.hasRecoverySheet` tells the two apart. `newRecoverySheet()` ends the present one, so
+ask first.
 
 On a television, `settings.focus()` puts the focus into the panel when the user moves to it, and the arrow
 keys that lead out of it are left to the app.
