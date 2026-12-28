@@ -91,9 +91,9 @@ test("everything works without library functions newer than Chromium 68", async 
   await list(b, "Ran");
   await b.evaluate(async () => (await window.app).films.put("2", { title: "Heat" }));
   await list(a, "Ran,Heat");
-  await button(a, "Recovery code").click();
-  await button(a, "Make a recovery code").click();
-  await a.getByRole("img", { name: "Recovery code" }).waitFor();
+  await button(a, "Access code").click();
+  await button(a, "Make an access code").click();
+  await a.getByRole("img", { name: "Access code" }).waitFor();
   await button(a, "Done").click();
   await button(a, "Export and import").click();
   await button(a, "Export to a file").click();
