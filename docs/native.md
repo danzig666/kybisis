@@ -115,6 +115,28 @@ in [`android/sample`](../android/sample) shows all of it.
   Android Keystore yet.
 - An app with `minifyEnabled` needs no rules of its own.
 
+## One app for all of them
+
+[`android/manager`](../android/manager) manages the devices of several apps in one place, also on several servers.
+Nobody needs it, because every app has the same screen for itself.
+
+To add an app, open its sync settings on a device that manages others, choose to connect a device, and scan the
+code with the manager. That says where the server is and which app it is. The phone then is one of the app's devices, with a
+key of its own, and can add and remove others. It never has the server's password.
+
+- It has a copy of everything the app syncs, which can include logins. So lock the phone, and remove it from the other
+  devices if it is lost.
+- It syncs while it is open, and not in the background.
+- It does not manage the server itself: allowances and other people's vaults are for the
+  [command line](server.md).
+- An app can only let it in if it was built with a version of Kybisis that knows about managers. Others say that the other device
+  uses a different app.
+- Any other program can do the same: open it with `*` as the app, and it takes the name of the app that lets it in.
+
+A release has the manager only if the repository has the secrets `KYBISIS_ANDROID_KEYSTORE`, a PKCS #12 file in Base64 whose key is
+called `kybisis`, and `KYBISIS_ANDROID_PASSWORD`. Android installs a newer version over an older one only if both have the
+same key. Keep a copy of it: without the key, everybody has to install the app anew and add their apps again.
+
 ## Drawing
 
 `changed` is called from any thread, also in the middle of an app's own call. It should do nothing but

@@ -1,0 +1,9 @@
+<resources>
+    <color name="icon">#1F5F8B</color>
+    <string name="app_name">Kybisis</string>
+    <string name="add_app">Add app</string>
+    <string name="all_apps">All apps</string>
+    <string name="empty">Manage your synced apps here</string>
+    <string name="empty_help">In an app that syncs already, open its sync settings and choose to connect a device. Then add the app here, and scan the code that it shows.</string>
+    <string name="broken">One app can\'t be opened: %1$s</string>
+</resources>

@@ -240,6 +240,65 @@ fn with_vault(server: &Server, name: &str) -> Device {
 
 const SOON: Duration = Duration::from_secs(5);
 
+/// One program manages the devices of several apps. Nobody tells it which app that is.
+#[test]
+fn a_manager_joins_whatever_app_lets_it_in() {
+    let server = Server::new();
+    let tv = with_vault(&server, "tv");
+    tv.put("a", "1");
+    let manager = |name: &str| {
+        Device::with(&server, name, |options| {
+            options.app = "*".to_owned();
+            options.relay = None;
+        })
+    };
+    let mut phone = manager("phone");
+    assert_eq!((phone.app.app(), phone.app.service()), ("*".into(), None));
+
+    let (showing, typing) = (tv.app.connect(), phone.app.connect());
+    showing.start(false);
+    let Step::Code {
+        code: Some(code), ..
+    } = tv.step(&showing, is_shown)
+    else {
+        unreachable!()
+    };
+    typing.enter(&code.link);
+    // The television's user is told that it will manage devices, although nobody chose that there.
+    for (device, connecting) in [(&tv, &showing), (&phone, &typing)] {
+        let question = device.step(connecting, is_question);
+        assert!(matches!(question, Step::Confirm { as_admin: true, .. }));
+    }
+    showing.confirm(true);
+    typing.confirm(true);
+    tv.step(&showing, is_done);
+    phone.step(&typing, is_done);
+
+    phone.restart();
+    assert_eq!(phone.app.app(), tv.app.app());
+    assert_eq!(phone.app.service(), Some(server.origin.clone()));
+    assert_eq!(phone.notes(), tv.notes());
+    assert!(phone.app.status().is_admin);
+    let key = phone.app.devices().iter().find(|d| !d.is_this).unwrap().key;
+    phone.app.remove_device(key).unwrap();
+    tv.app.sync().unwrap();
+    assert_eq!(tv.app.status().state, State::Removed);
+
+    // An access code says it as well.
+    let sheet = phone.app.new_recovery_sheet().unwrap();
+    let other = manager("other");
+    let connecting = other.app.connect();
+    connecting.enter(&sheet.link);
+    other.step(&connecting, is_done);
+    assert_eq!(other.app.app(), phone.app.app());
+
+    // It has nothing to make a vault for.
+    let lost = manager("lost");
+    let connecting = lost.app.connect();
+    connecting.enter(&setup_link(&server));
+    lost.step(&connecting, |s| matches!(s, Step::Failed { .. }));
+}
+
 /// The first exit criterion for televisions: both have favourites, nobody types more than digits,
 /// and everything is there after they were switched off.
 #[test]

@@ -249,7 +249,8 @@ pub struct Options {
     /// The local copy. It has the keys of the vault, so it belongs where no other app and no backup
     /// of the system gets it.
     pub path: String,
-    /// The app's name for itself in reverse domain style. It must never change.
+    /// The app's name for itself in reverse domain style. It must never change. `*` is for a program
+    /// that manages the devices of other apps: it takes the name of the one that lets it in.
     pub app: String,
     /// What other devices call this one.
     pub device_name: String,
@@ -611,6 +612,16 @@ impl Kybisis {
 
     pub fn set_online(&self, online: bool) {
         self.0.set_online(online);
+    }
+
+    /// The app that the content belongs to.
+    pub fn app(&self) -> String {
+        self.0.app()
+    }
+
+    /// The address of the service that has the vault.
+    pub fn service(&self) -> Option<String> {
+        self.0.service()
     }
 
     /// Synchronizes now, and waits for that.

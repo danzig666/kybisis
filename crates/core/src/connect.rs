@@ -92,6 +92,9 @@ pub const SHARED: u64 = 1;
 /// A phone or a computer.
 pub const PERSONAL: u64 = 2;
 
+/// The app of a device that manages others, whatever their app is. Once it is let in, it belongs to that app.
+pub const ANY: &str = "*";
+
 /// What a device says about itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Introduction {
@@ -173,7 +176,17 @@ pub enum Plan {
 /// the vault: someone is using it right now.
 pub fn plan(own: &Introduction, other: &Introduction, reads: bool) -> Plan {
     if own.app != other.app {
-        return Plan::DifferentApps;
+        // One that manages joins as an administrator, and only a vault that is there already.
+        let (holds, role) = match (own.app.as_str(), other.app.as_str()) {
+            (ANY, _) => (other.holds, Plan::Take(true)),
+            (_, ANY) => (own.holds, Plan::Give(true)),
+            _ => return Plan::DifferentApps,
+        };
+        return match holds {
+            Holding::Vault(held) if held.gives.is_some() => role,
+            Holding::Vault(_) => Plan::NoAdministrator,
+            _ => Plan::NoVault,
+        };
     }
     match (own.holds, other.holds) {
         (Holding::Vault(a), Holding::Vault(b)) if a.vault == b.vault => Plan::SameVault,
@@ -983,6 +996,17 @@ mod tests {
         assert_eq!(plan(&member, &admin, true), Plan::SameVault);
         assert_eq!(plan(&elsewhere, &admin, true), Plan::TwoVaults);
         assert_eq!(plan(&other_app, &admin, true), Plan::DifferentApps);
+        // One that manages gets the role for it, whatever the other one offers.
+        let manager = Introduction {
+            app: ANY.to_owned(),
+            ..could.clone()
+        };
+        assert_eq!(plan(&manager, &admin, true), Plan::Take(true));
+        assert_eq!(plan(&admin, &manager, false), Plan::Give(true));
+        assert_eq!(plan(&manager, &member, true), Plan::NoAdministrator);
+        assert_eq!(plan(&member, &manager, false), Plan::NoAdministrator);
+        assert_eq!(plan(&manager, &could, true), Plan::NoVault);
+        assert_eq!(plan(&could, &manager, false), Plan::NoVault);
         // Whoever has one does not make another.
         assert_eq!(plan(&could, &member, true), Plan::NoAdministrator);
         assert_eq!(plan(&could, &admin, true), Plan::Take(false));

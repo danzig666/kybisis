@@ -723,6 +723,11 @@ service refuses, it sends *no*.
 All other combinations end with an explanation: neither has a vault nor could make one, both have one, or
 the only one with a vault is a member. So do different apps.
 
+A device that manages others, whatever their app is, has `*` as its app. If the other one has a vault and is an
+administrator, it gives the administrator role, whatever `gives` says. It says so to its user. From then on, the
+new device belongs to the app from the other's *hello*. Such a device never makes a vault, so if the other one has none,
+it ends with that explanation. Where two devices have the same app, nothing of this applies.
+
 ### What a device brings along
 
 A device that is let in can bring its records. They are from another history if the device was never connected or left

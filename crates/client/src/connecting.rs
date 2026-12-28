@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use kybisis_core::connect::{Digits, Introduction, PERSONAL, Plan, SHARED};
+use kybisis_core::connect::{ANY, Digits, Introduction, PERSONAL, Plan, SHARED};
 use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::recovery::RecoveryCode;
 use kybisis_core::wire::{Code, password_key};
@@ -583,7 +583,11 @@ impl Run {
             gives: !matches!(plan, Plan::Take(_)),
             makes: plan == Plan::Found,
             as_admin: matches!(plan, Plan::Give(true) | Plan::Take(true)),
-            count: self.inner().count(),
+            // One that manages brings nothing along.
+            count: match self.inner().options.app.as_str() {
+                ANY => 0,
+                _ => self.inner().count(),
+            },
         };
         let mut meeting = Some((met, device));
         self.with(|present| {
@@ -602,9 +606,10 @@ impl Run {
         if let Plan::Take(_) = met.plan() {
             let device = device.expect("only a new device is let in");
             let key = device.into_key();
+            let app = met.other().app.clone();
             met.take_by(|granted| {
                 let granted = granted.clone();
-                inner.call(move |worker| worker.join(key, &granted, merge))?
+                inner.call(move |worker| worker.join(&app, key, &granted, merge))?
             })?;
         } else {
             let origin = met.relay().to_owned();
@@ -644,7 +649,7 @@ impl Run {
             &code,
             name,
             accept_restored,
-            Some(app),
+            (app != ANY).then_some(app),
         );
         let found = match found {
             Ok(found) => found,
@@ -654,7 +659,8 @@ impl Run {
             }
             Err(Lost::Failed(error)) => return Err(error),
         };
-        inner.call(move |worker| worker.join(found.delivery, &found.granted, true))??;
+        inner
+            .call(move |worker| worker.join(&found.app, found.delivery, &found.granted, true))??;
         self.with(|present| present.sheet = None);
         self.finish()
     }

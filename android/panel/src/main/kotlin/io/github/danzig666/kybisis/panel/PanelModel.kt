@@ -72,7 +72,7 @@ internal sealed interface Question {
 internal val Step.ShowCode.asks get() = trouble == Trouble.NEEDS_LINK || trouble == Trouble.WRONG_PASSWORD
 
 /** What the panel shows. It stays while the phone is turned, and so does a connection in progress. */
-internal class PanelModel(private val sync: Sync) : ViewModel() {
+internal class PanelModel(private val sync: Sync, val isManager: Boolean = false) : ViewModel() {
     private val kybisis: Kybisis = sync.kybisis
     private var connecting: Connecting? = null
 

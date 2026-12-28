@@ -84,6 +84,9 @@
     <string name="kybisis_remove_sure">Remove %1$s? It keeps its copy, but gets no more changes.</string>
     <string name="kybisis_disconnect">Disconnect this device</string>
     <string name="kybisis_disconnect_sure">This device keeps its copy and stops syncing. The other devices stay connected.</string>
+    <string name="kybisis_disconnect_forgets">This phone forgets what it has of this app. The other devices stay connected.</string>
+    <string name="kybisis_disconnect_last">No other device can add or remove devices, and without an access code nobody will be able to any more.</string>
+    <string name="kybisis_rest">More</string>
     <string name="kybisis_confirm_backup">Confirm the restored service</string>
     <string name="kybisis_usage">%1$s of %2$s used</string>
     <string name="kybisis_recovery">Access code</string>
