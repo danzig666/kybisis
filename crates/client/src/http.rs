@@ -73,7 +73,7 @@ impl std::error::Error for Error {}
 /// Why devices were not connected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
-    /// Nothing that leads to a device, a service or a recovery sheet.
+    /// Nothing that leads to a device, a service or an access code.
     NotACode,
     /// Too old, or the other device stopped.
     Expired,
@@ -98,7 +98,7 @@ impl fmt::Display for Reason {
             Reason::NoRelay => "a service where the devices can meet is missing",
             Reason::OtherApp => "it belongs to another application",
             Reason::OldSheet => {
-                "the service does not know this sheet; it may have been replaced by a newer one"
+                "the service does not know this access code; it may have been replaced by a newer one"
             }
         })
     }
@@ -433,7 +433,7 @@ impl Http {
         self.send(request, Some(notes)).map(|_| ())
     }
 
-    /// What the service keeps for a recovery sheet.
+    /// What the service keeps for an access code.
     pub fn recovery(&mut self, code: &RecoveryCode) -> Result<Vec<u8>, Error> {
         let lookup = to_text(&code.sheet().lookup);
         let request = Request::builder().method(Method::GET).uri(format!(

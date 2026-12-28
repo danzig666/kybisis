@@ -112,10 +112,10 @@ test("two browsers connect with digits and stay in sync", async () => {
   await button(computer, "Restore 1 item").click();
   await list(phone, "Heat,Alien,Mirror");
 
-  await button(computer, "Recovery code").click();
-  await button(computer, "Make a recovery code").click();
+  await button(computer, "Access code").click();
+  await button(computer, "Make an access code").click();
   await on(computer).getByText(/^(\w{4}-){7}\w{4}$/).waitFor();
-  await computer.getByRole("img", { name: "Recovery code" }).waitFor();
+  await computer.getByRole("img", { name: "Access code" }).waitFor();
   await picture(computer, "recovery");
   await button(computer, "Done").click();
 

@@ -104,11 +104,11 @@ sync.kybisis.edit(listOf(Edit.Put("films", "tt0089881", mapOf("title" to Value.T
 ```
 
 `SyncPanel(sync)` from the module `panel` is the finished screen in Compose: connecting by camera, link or
-digits, devices, the recovery code and earlier versions. On a television it works with arrow keys. The app
+digits, devices, the access code and earlier versions. On a television it works with arrow keys. The app
 in [`android/sample`](../android/sample) shows all of it.
 
 - The file is where the phone's own backups do not look. A copy of it on another phone would be a second
-  device with the same identity. For a new phone, connect it, or use the recovery code.
+  device with the same identity. For a new phone, connect it, or use the access code.
 - While nobody looks at the app, Android starts it about once an hour to sync, and soon after an edit that could
   not be sent. When exactly is up to Android.
 - The file has the vault's keys, and only Android's separation of apps protects them. They are not in the
@@ -247,7 +247,7 @@ a request is open all the time. [When to use it](apps.md#live-or-not).
 `move_to` takes a setup link of another server and brings the vault there. The other devices follow by
 themselves, and their state is `Moving` as long as changes have to wait. If it fails half-way, the device that
 began goes on by itself when the vault takes no more changes, or with `resume_move`. `cancel_move` gives it up.
-Offer a new recovery sheet afterwards: the old one leads to the old server. In C these are `kyb_move_to`,
+Offer a new access code afterwards: the old one leads to the old server. In C these are `kyb_move_to`,
 `kyb_resume_move` and `kyb_cancel_move`. What it means for users is in [Running a
 server](server.md#moving-to-another-server).
 

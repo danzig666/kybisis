@@ -200,11 +200,11 @@ test("a recovery sheet follows the vault, and a new one ends it", async () => {
   assert.equal(text(b, "1"), "everything");
   assert.deepEqual(names(b), ["a", "b"]);
   const second = await newRecovery(b);
-  await assert.rejects(recover(await open(), readSheet(first.link), "x"), /does not know this sheet/);
+  await assert.rejects(recover(await open(), readSheet(first.link), "x"), /does not know this access code/);
   await recover(await open(), readSheet(second.code.toLowerCase(), server.origin), "d");
   assert.equal(await removeRecovery(b), true);
   assert.equal(await removeRecovery(b), false);
-  await assert.rejects(recover(await open(), readSheet(second.link), "x"), /does not know this sheet/);
+  await assert.rejects(recover(await open(), readSheet(second.link), "x"), /does not know this access code/);
   assert.throws(() => readSheet(second.code), /address/);
   assert.equal(await a.sync(), "current");
   assert.deepEqual(names(a), ["a", "b", "d"]);

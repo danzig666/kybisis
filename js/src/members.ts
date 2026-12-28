@@ -356,7 +356,7 @@ const kept = (service: Service, code: RecoveryCode) =>
 /** Reads a sheet: its link, or the code as someone typed it together with the service's address. */
 export function readSheet(text: string, origin?: string): { origin: string; code: RecoveryCode } {
   const at = text.indexOf(MARK);
-  if (at < 0 && !origin) throw invalid("the address of the service is missing; it is on the sheet too", "no relay");
+  if (at < 0 && !origin) throw invalid("the address of the service is missing; it was shown with the code", "no relay");
   let code: RecoveryCode;
   try {
     code = readCode((at < 0 ? text : text.slice(at + MARK.length)).trim());
@@ -386,7 +386,7 @@ export async function recover(
       note = await kept(new Service(origin, host), code);
     } catch (error) {
       if (!isRefusal(error, "not_found")) throw error;
-      throw invalid("the service does not know this sheet; it may have been replaced by a newer one", "old sheet");
+      throw invalid("the service does not know this access code; it may have been replaced by a newer one", "old sheet");
     }
     const entry = checked("damaged", () => openEntry(code, note));
     if (entry.app !== app) throw invalid(`the sheet belongs to ${entry.app}`, "other app");
