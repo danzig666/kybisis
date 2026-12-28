@@ -99,6 +99,12 @@ class ManagerTest {
         screen.onNode(hasText(text) and hasClickAction()).performScrollTo().performClick()
     }
 
+    private fun pressAdd() {
+        val button = hasContentDescription("Add app") and hasClickAction()
+        screen.waitUntil("the button", 10_000) { screen.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+        screen.onNode(button).performClick()
+    }
+
     private fun back() = screen.onNode(hasContentDescription("All apps")).performClick()
 
     private inline fun <reified S : Step> Connecting.reach(crossinline isIt: (S) -> Boolean = { true }): S {
@@ -110,7 +116,7 @@ class ManagerTest {
     private fun add(tv: Sync, read: (Step.ShowCode) -> String) {
         val showing = tv.kybisis.connect().also { it.start(false) }
         val code = showing.reach<Step.ShowCode> { it.code != null }
-        press("Add app")
+        pressAdd()
         see("Enter the code from the other device")
         screen.onNodeWithText("Enter the code from the other device").performTextInput(read(code))
         press("Continue")
@@ -191,7 +197,7 @@ class ManagerTest {
     fun `it leaves nothing behind if no app lets it in`() {
         val manager = manager()
         screen.setContent { Theme { ManagerScreen(manager) } }
-        press("Add app")
+        pressAdd()
         see("Enter the code from the other device")
         screen.onNodeWithText("Enter the code from the other device").performTextInput("https://example.org/")
         press("Continue")

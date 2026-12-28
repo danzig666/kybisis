@@ -103,7 +103,8 @@ private fun Home(manager: Manager, add: () -> Unit, open: (Managed) -> Unit) {
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 { Text(stringResource(R.string.add_app)) },
-                { Picture(R.drawable.ic_add) },
+                // This button keeps its text from screen readers, and has them read this.
+                { Picture(R.drawable.ic_add, R.string.add_app) },
                 onClick = add,
             )
         },
