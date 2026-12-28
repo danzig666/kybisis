@@ -233,7 +233,7 @@ impl App {
     pub fn export(&self, path: &Path) -> Result<String, Error> {
         let (vault, generation) = self.inner.origin_of_exports();
         let header = Header {
-            app: self.inner.options.app.clone(),
+            app: self.inner.app(),
             vault,
             generation,
             created_ms: self.inner.time().wall_ms,
@@ -244,7 +244,7 @@ impl App {
 
     /// What importing a file would do, see [`read_archive`]. Nothing is changed yet.
     pub fn preview_import(&self, archive: &Archive) -> Result<Import, Error> {
-        let app = &self.inner.options.app;
+        let app = &self.inner.app();
         self.inner.shared.with(|data| data.preview(app, archive))?
     }
 
@@ -252,7 +252,7 @@ impl App {
     /// here also get the file's values. All of it is stored or nothing, and doing it again changes
     /// nothing. Like any edit it reaches the other devices, and it makes a restore point first.
     pub fn import(&self, archive: &Archive, overwrite: bool) -> Result<Import, Error> {
-        let app = &self.inner.options.app;
+        let app = &self.inner.app();
         let time = self.inner.time();
         let import = self
             .inner

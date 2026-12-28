@@ -7,6 +7,7 @@ import { Connecting, type Step } from "../src/connecting.ts";
 import { Kybisis, type Options } from "../src/kybisis.ts";
 import { newRecovery } from "../src/members.ts";
 import type { Host } from "../src/service.ts";
+import { read } from "../src/relay.ts";
 import { Session } from "../src/session.ts";
 import { webHost } from "../src/web.ts";
 import { passwordKey } from "../src/wire.ts";
@@ -170,6 +171,17 @@ test("what goes wrong is told, and the user can go on", async () => {
   const other = await open("other", { app: "another" });
   void other.flow.enter((await a.code()).link);
   await other.step("failed", (s) => s.trouble === "other app");
+});
+
+test("a program that manages any app is let in as an administrator", async () => {
+  const a = await first("a");
+  const { link } = await a.code();
+  const own = { app: "*", name: "Manager", deliveryPub: webHost.random(32), holds: null };
+  const met = await read(webHost, link, undefined, own);
+  assert.deepEqual(met.plan, { take: true });
+  assert.equal((await a.step("confirm", (s) => s.asAdmin && s.direction === "give")).other, "Manager");
+  a.flow.decline();
+  await a.code();
 });
 
 test("a code that expires is replaced by itself", async () => {

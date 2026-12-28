@@ -59,6 +59,9 @@ export type Plan =
   | "same vault"
   | "no administrator";
 
+/** The app of a device that manages others, whatever their app is. */
+export const ANY = "*";
+
 const vaultOf = ({ holds }: Introduction) => (typeof holds === "number" ? null : holds);
 
 /**
@@ -66,8 +69,15 @@ const vaultOf = ({ holds }: Introduction) => (typeof holds === "number" ? null :
  * vault: someone is using it right now.
  */
 export function plan(own: Introduction, other: Introduction, reads: boolean): Plan {
-  if (own.app !== other.app) return "different apps";
   const [ours, theirs] = [vaultOf(own), vaultOf(other)];
+  if (own.app !== other.app) {
+    if (own.app !== ANY && other.app !== ANY) return "different apps";
+    // One that manages joins as an administrator, and only a vault that is there already.
+    const held = own.app === ANY ? theirs : ours;
+    if (!held) return "no vault";
+    if (held.gives === null) return "no administrator";
+    return own.app === ANY ? { take: true } : { give: true };
+  }
   if (ours && theirs) return compareBytes(ours.vault, theirs.vault) === 0 ? "same vault" : "two vaults";
   const held = ours ?? theirs;
   if (held) {

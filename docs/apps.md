@@ -127,6 +127,9 @@ const sync = await Kybisis.open({ app: "org.example.films", relay: "https://sync
   from one address and then one every ten minutes. It never opens a vault that exists. If somebody misuses it,
   change it on the server: connected devices go on.
 - Keep it out of public source code. Put it in while building.
+- An app whose source is open needs none. Leave it out, and the user of the first device is asked for the password or a
+  one-time link from `kybisis link`. That happens once for each app. From then on each device has a key of its own, which
+  can be taken away from it, and nothing in the app is worth finding.
 - Another server gets nothing that it could use here, also if the user enters its address.
 
 ## The panel

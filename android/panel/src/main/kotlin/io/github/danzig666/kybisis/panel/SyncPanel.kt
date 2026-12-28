@@ -9,12 +9,15 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -29,8 +32,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -83,10 +90,38 @@ import kotlin.math.floor
 /** What to call a record in lists. By default its title, name or text. */
 typealias Describe = (collection: String, id: String, fields: Map<String, Value>) -> String
 
-/** Everything a user needs to connect this app with other devices. It scrolls by itself. */
+/**
+ * Everything a user needs to connect this app with other devices. It scrolls by itself. An app that opens
+ * more than one [sync] gives each an [id] of its own. [isManager]: for a program that manages other apps. It
+ * has a title of its own, and forgets an app that it was disconnected from.
+ */
 @Composable
-fun SyncPanel(sync: Sync, modifier: Modifier = Modifier, describe: Describe = ::nameOf) {
-    val model = viewModel(key = "kybisis") { PanelModel(sync) }
+fun SyncPanel(
+    sync: Sync,
+    modifier: Modifier = Modifier,
+    id: String = "kybisis",
+    isManager: Boolean = false,
+    describe: Describe = ::nameOf,
+) = Panel(viewModel(key = id) { PanelModel(sync, isManager) }, modifier, describe)
+
+/**
+ * Only connects [sync] with a device that shows a code. It begins with the camera, if there is one. Calls [close] at the
+ * end, whether that worked or not.
+ */
+@Composable
+fun ConnectPanel(sync: Sync, id: String, close: () -> Unit) {
+    val packages = LocalContext.current.packageManager
+    val model = viewModel(key = "connect $id") {
+        PanelModel(sync, isManager = true).also {
+            it.connect()
+            if (packages.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) it.go(Screen.Scan)
+        }
+    }
+    if (model.screen == Screen.Home) LaunchedEffect(Unit) { close() } else Panel(model, Modifier, ::nameOf)
+}
+
+@Composable
+private fun Panel(model: PanelModel, modifier: Modifier, describe: Describe) {
     val remote = isRemote(LocalContext.current)
     BackHandler(enabled = model.screen != Screen.Home) { model.back() }
     // Another screen starts at its top.
@@ -227,7 +262,9 @@ private fun labelOf(point: Point): String {
     return if (before == null) time else "$time, ${stringResource(before)}"
 }
 
-private fun textOf(state: State) = when (state) {
+/** The text for it, as the panel shows it. */
+@StringRes
+fun textOf(state: State): Int = when (state) {
     State.LOCAL -> R.string.kybisis_state_local
     State.SYNCING -> R.string.kybisis_state_syncing
     State.CURRENT -> R.string.kybisis_state_current
@@ -272,13 +309,33 @@ private val RETRY = setOf(State.UNAVAILABLE, State.OFFLINE, State.FULL, State.FA
 private fun Home(model: PanelModel, remote: Boolean) {
     val status = model.status
     val context = LocalContext.current
-    Title(stringResource(R.string.kybisis_title))
-    News(stringResource(textOf(status.state)), isBad = status.state in BAD)
-    if (status.state == State.FAILING) status.error?.let { Dim(it) }
-    status.progress?.let { Downloaded(it) }
-    if (model.lets && status.pending > 0u) Dim(items(R.plurals.kybisis_pending, status.pending.toInt()))
-    status.syncedMs?.takeIf { model.lets && status.state != State.CURRENT }?.let {
-        Dim(stringResource(R.string.kybisis_synced, time(context, it)))
+    if (!model.isManager) Title(stringResource(R.string.kybisis_title))
+    val isBad = status.state in BAD
+    val colors = MaterialTheme.colorScheme
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(if (isBad) colors.errorContainer else colors.secondaryContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The colours of the card fit what is on it.
+            Text(
+                stringResource(textOf(status.state)),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            val small = MaterialTheme.typography.bodyMedium
+            if (status.state == State.FAILING) status.error?.let { Text(it, style = small) }
+            status.progress?.let { Downloaded(it) }
+            if (model.lets && status.pending > 0u) Text(items(R.plurals.kybisis_pending, status.pending.toInt()), style = small)
+            status.syncedMs?.takeIf { model.lets && status.state != State.CURRENT }?.let {
+                Text(stringResource(R.string.kybisis_synced, time(context, it)), style = small)
+            }
+            model.usage?.takeIf { model.lets }?.let {
+                val (used, limit) = listOf(it.usedBytes, it.limitBytes)
+                    .map { n -> Formatter.formatShortFileSize(context, n.toLong()) }
+                Text(stringResource(R.string.kybisis_usage, used, limit), style = small)
+            }
+        }
     }
     model.restored?.let { News(items(R.plurals.kybisis_restored_items, it)) }
     Busy(model)
@@ -294,52 +351,73 @@ private fun Home(model: PanelModel, remote: Boolean) {
         }
     }
     if (model.devices.isNotEmpty()) {
-        Text(
-            stringResource(R.string.kybisis_devices),
-            Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-        )
-    }
-    for (device in model.devices) {
-        val about = listOfNotNull(
-            stringResource(R.string.kybisis_this_device).takeIf { device.isThis },
-            stringResource(R.string.kybisis_manages).takeIf { device.isAdmin },
-        )
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val name = device.name.ifEmpty { stringResource(R.string.kybisis_unnamed) }
-            Column(Modifier.weight(1f)) {
-                Text(name)
-                if (about.isNotEmpty()) Dim(about.joinToString())
-            }
-            if (status.isAdmin && !device.isThis) {
-                val remove = stringResource(R.string.kybisis_remove)
-                val described = Modifier.semantics { contentDescription = "$remove: $name" }
-                Other(model, remove, described) { model.sure(Question.Remove(device)) }
+        Section(stringResource(R.string.kybisis_devices)) {
+            for (device in model.devices) {
+                val about = listOfNotNull(
+                    stringResource(R.string.kybisis_this_device).takeIf { device.isThis },
+                    stringResource(R.string.kybisis_manages).takeIf { device.isAdmin },
+                )
+                val name = device.name.ifEmpty { stringResource(R.string.kybisis_unnamed) }
+                ListItem(
+                    headlineContent = { Text(name) },
+                    supportingContent = { if (about.isNotEmpty()) Text(about.joinToString()) },
+                    trailingContent = {
+                        if (status.isAdmin && !device.isThis) {
+                            val remove = stringResource(R.string.kybisis_remove)
+                            val described = Modifier.semantics { contentDescription = "$remove: $name" }
+                            Other(model, remove, described) { model.sure(Question.Remove(device)) }
+                        }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
             }
         }
-    }
-    model.usage?.takeIf { model.lets }?.let {
-        val (used, limit) = listOf(it.usedBytes, it.limitBytes).map { n -> Formatter.formatShortFileSize(context, n.toLong()) }
-        Dim(stringResource(R.string.kybisis_usage, used, limit))
     }
     val manages = model.lets && status.isAdmin
     if (manages && !model.hasSheet) Text(stringResource(R.string.kybisis_recovery_none))
-    Buttons {
-        if (manages) Other(model, stringResource(R.string.kybisis_recovery)) { model.go(Screen.Recovery) }
+    Section(stringResource(R.string.kybisis_rest)) {
+        if (manages) Entry(model, stringResource(R.string.kybisis_recovery)) { model.go(Screen.Recovery) }
         val first = if (canConnect) Modifier else Modifier.first(remote)
-        Other(model, stringResource(R.string.kybisis_recent), first) { model.showRecent() }
-        Other(model, stringResource(R.string.kybisis_earlier)) { model.showPoints() }
+        Entry(model, stringResource(R.string.kybisis_recent), first) { model.showRecent() }
+        Entry(model, stringResource(R.string.kybisis_earlier)) { model.showPoints() }
         // Televisions have nothing to choose files with.
-        if (!remote) Other(model, stringResource(R.string.kybisis_file)) { model.go(Screen.Files) }
+        if (!remote) Entry(model, stringResource(R.string.kybisis_file)) { model.go(Screen.Files) }
         if (status.isConnected) {
-            Other(model, stringResource(R.string.kybisis_disconnect)) { model.sure(Question.Disconnect) }
+            Entry(model, stringResource(R.string.kybisis_disconnect), color = colors.error) { model.sure(Question.Disconnect) }
         }
     }
 }
+
+/** A card with a heading above it, as in Android's own settings. */
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) = Column {
+    Text(
+        title,
+        Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp).semantics { heading() },
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.titleSmall,
+    )
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainerHigh),
+        content = content,
+    )
+}
+
+/** Leads to another screen. */
+@Composable
+private fun Entry(
+    model: PanelModel,
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    run: () -> Unit,
+) = Text(
+    text,
+    modifier.fillMaxWidth().clickable(enabled = !model.isBusy, role = Role.Button, onClick = run).padding(16.dp),
+    color = color,
+    style = MaterialTheme.typography.bodyLarge,
+)
 
 @Composable
 private fun Sure(model: PanelModel, question: Question, remote: Boolean) {
@@ -349,7 +427,10 @@ private fun Sure(model: PanelModel, question: Question, remote: Boolean) {
             question.device.name.ifEmpty { stringResource(R.string.kybisis_unnamed) },
         )
         Question.Disconnect ->
-            stringResource(R.string.kybisis_disconnect) to stringResource(R.string.kybisis_disconnect_sure)
+            stringResource(R.string.kybisis_disconnect) to listOfNotNull(
+                stringResource(if (model.isManager) R.string.kybisis_disconnect_forgets else R.string.kybisis_disconnect_sure),
+                stringResource(R.string.kybisis_disconnect_last).takeIf { model.isLastAdmin },
+            ).joinToString(" ")
         Question.ConfirmBackup ->
             stringResource(R.string.kybisis_restored_yes) to stringResource(R.string.kybisis_restored)
         Question.Combine -> stringResource(R.string.kybisis_combine) to listOfNotNull(
@@ -450,7 +531,7 @@ private fun Connect(model: PanelModel, remote: Boolean) {
             if (step.trouble == Trouble.FAILED) step.error?.let { Dim(it) }
             Buttons {
                 Main(model, stringResource(R.string.kybisis_retry), Modifier.first(remote)) { model.connect(model.isFirst) }
-                if (step.trouble == Trouble.TWO_VAULTS) {
+                if (step.trouble == Trouble.TWO_VAULTS && !model.isManager) {
                     Other(model, stringResource(R.string.kybisis_combine)) { model.sure(Question.Combine) }
                 }
                 Back(model)

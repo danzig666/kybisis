@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use kybisis_core::cbor::Value;
-use kybisis_core::connect::{Granted, Held as Vault, Holding, Introduction};
+use kybisis_core::connect::{ANY, Granted, Held as Vault, Holding, Introduction};
 use kybisis_core::delivery::DeliveryKey;
 use kybisis_core::hlc::{EARLIEST_PLAUSIBLE_MS, TimeSource};
 use kybisis_core::ids::OpId;
@@ -202,6 +202,7 @@ impl Batch {
 #[derive(Clone)]
 struct Connection {
     origin: String,
+    app: String,
     vault: Vault,
     key: [u8; 32],
     roster: Roster,
@@ -214,6 +215,7 @@ impl Connection {
     fn of(session: &Session, is_removed: bool) -> Connection {
         Connection {
             origin: session.origin().to_owned(),
+            app: session.app().to_owned(),
             vault: Vault {
                 vault: session.place.vault,
                 generation: session.place.generation,
@@ -379,7 +381,7 @@ impl App {
         let (mut session, mut is_removed) = (None, false);
         if is_connected {
             let mut opened = Session::resume(&dial.until(&interrupt), Held::new(&shared))?;
-            if opened.app() != options.app {
+            if options.app != ANY && opened.app() != options.app {
                 return Err(Error::Invalid(format!(
                     "the local copy belongs to {}",
                     opened.app()
@@ -697,6 +699,18 @@ impl App {
         self.inner.call(|worker| worker.work(Session::usage))?
     }
 
+    /// The app that the content belongs to. For [`ANY`] in the options, that is known once this device
+    /// is connected.
+    pub fn app(&self) -> String {
+        self.inner.app()
+    }
+
+    /// The service that has the vault, also if this device was removed from it.
+    pub fn service(&self) -> Option<String> {
+        let front = self.inner.front();
+        front.connection.as_ref().map(|c| c.origin.clone())
+    }
+
     /// Forgets the vault. The content stays here, and the other devices keep theirs.
     pub fn disconnect(&self) -> Result<(), Error> {
         self.inner.call(Worker::leave)?
@@ -712,6 +726,13 @@ impl Inner {
     fn connection(&self) -> Option<Connection> {
         let connection = self.front().connection.clone();
         connection.filter(|c| !c.is_removed)
+    }
+
+    /// The app of the vault, or else what the options say.
+    pub fn app(&self) -> String {
+        let front = self.front();
+        let connection = front.connection.as_ref();
+        connection.map_or_else(|| self.options.app.clone(), |c| c.app.clone())
     }
 
     /// The service of a connected device.
@@ -730,10 +751,14 @@ impl Inner {
     /// What this device tells another one, if it is connected. `as_admin` is the role it offers.
     pub fn introduce(&self, as_admin: bool) -> Option<Introduction> {
         let Connection {
-            vault, key, roster, ..
+            app,
+            vault,
+            key,
+            roster,
+            ..
         } = self.connection()?;
         Some(Introduction {
-            app: self.options.app.clone(),
+            app,
             name: roster.get(&key).map(|d| d.name.clone()).unwrap_or_default(),
             delivery_pub: key,
             holds: Holding::Vault(Vault {
@@ -1042,13 +1067,14 @@ impl Worker {
     /// is replaced by what the vault has.
     pub fn join(
         &mut self,
+        app: &str,
         delivery: DeliveryKey,
         granted: &Granted,
         merge: bool,
     ) -> Result<(), Error> {
-        let app = &self.inner.options.app;
         let mut entrance = Entrance::join(&self.dial(), app, delivery, granted)?;
-        entrance.afresh = !merge;
+        // What one that manages has can be from another app.
+        entrance.afresh = !merge || self.inner.options.app == ANY;
         self.enter(entrance)
     }
 
@@ -1059,6 +1085,11 @@ impl Worker {
         delivery: DeliveryKey,
         token: Option<[u8; 16]>,
     ) -> Result<(), Error> {
+        if self.inner.options.app == ANY {
+            return Err(Error::Invalid(
+                "a vault is made by the app it is for".to_owned(),
+            ));
+        }
         let own = delivery.public();
         let connection = self.inner.connection();
         if connection.is_none_or(|c| c.key != own) {
