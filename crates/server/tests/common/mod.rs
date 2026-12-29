@@ -2,6 +2,7 @@
 #![allow(dead_code)] // Every test program uses some of it.
 
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -22,10 +23,20 @@ use tempfile::TempDir;
 
 pub const PROGRAM: &str = env!("CARGO_BIN_EXE_kybisis");
 
+/// macOS opens a socket first, and only then keeps it from programs that start. One that another test
+/// starts in between would hold on to the port. So nothing starts while a port is tried.
+static STARTING: Mutex<()> = Mutex::new(());
+
+fn spawn(command: &mut Command) -> Child {
+    let _alone = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    command.spawn().unwrap()
+}
+
 /// A port for a server that starts later. It is below the ports that systems give to other
 /// connections, so nothing takes it before the server does. Test programs start in different places.
 pub fn free_port() -> u16 {
     static NEXT: AtomicU32 = AtomicU32::new(0);
+    let _alone = STARTING.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         let n = std::process::id().wrapping_mul(97);
         let n = n.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed));
@@ -71,12 +82,12 @@ impl Server {
     }
 
     pub fn start(&mut self) {
-        let child = Command::new(PROGRAM)
+        let mut command = Command::new(PROGRAM);
+        command
             .args(["serve", "--config"])
             .arg(self.path("kybisis.toml"))
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stderr(File::create(self.path("server.log")).unwrap());
+        let child = spawn(&mut command);
         self.child = Some(child);
         let begun = Instant::now();
         // It writes this file before it opens the port.
@@ -109,17 +120,26 @@ impl Server {
     }
 
     pub fn command(&self, args: &[&str]) -> Result<String, String> {
-        let output = Command::new(PROGRAM)
+        let mut command = Command::new(PROGRAM);
+        command
             .args(args)
             .arg("--config")
             .arg(self.path("kybisis.toml"))
-            .output()
-            .unwrap();
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = spawn(&mut command).wait_with_output().unwrap();
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         if output.status.success() {
             Ok(text(output.stdout))
         } else {
-            Err(text(output.stderr))
+            let error = text(output.stderr);
+            // Tests expect other errors. This one means that the server is gone.
+            if error.contains("does not answer") {
+                let log = std::fs::read_to_string(self.path("server.log"));
+                eprintln!("the server on port {} said: {log:?}", self.port);
+            }
+            Err(error)
         }
     }
 

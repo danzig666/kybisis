@@ -270,7 +270,8 @@ kybisis-client devices
 kybisis-client remove Laptop
 ```
 
-`kybisis-client access-code` prints an access code once. From anywhere, also when every device is lost, `recover` connects a
+`kybisis-client access-code` prints the access code, and makes one if there is none. It works on the device that made
+the code or was connected with it. `--new` replaces the code, for when somebody else may know it. From anywhere, also when every device is lost, `recover` connects a
 new one with it, as long as the service still has the vault. It does not replace a backup:
 
 ```sh

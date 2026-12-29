@@ -37,7 +37,7 @@ impl fmt::Display for Mistyped {
 
 impl std::error::Error for Mistyped {}
 
-/// The secret on the recovery sheet. No device keeps it.
+/// The secret on the recovery sheet. Only the administrator's device that made it, or was connected with it, keeps it.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct RecoveryCode {
     secret: [u8; 16],

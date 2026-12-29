@@ -6,6 +6,7 @@ import { after, before, test } from "node:test";
 import { toHex } from "../src/bytes.ts";
 import { Device } from "../src/device.ts";
 import { sameClient } from "../src/fixtures.ts";
+import { heldRecovery, newRecovery } from "../src/members.ts";
 import { Session } from "../src/session.ts";
 import type { Store } from "../src/store.ts";
 import { Flaky, Server, inUserscript, insist, notes, put, storage, text } from "./server.ts";
@@ -116,6 +117,28 @@ test("a tab follows what another one does with the connection", async () => {
   await settle(b);
   assert.equal(b.isConnected, false);
   assert.equal(text(b, "1"), "before");
+});
+
+test("every tab can show the access code, and none starts over because of it", async () => {
+  const open = storage();
+  const a = await server.create("tabs", open());
+  await put(a, "1", "before");
+  await a.sync();
+  const b = await Session.open(new Flaky(), open(), "test");
+  await put(b, "2", "in the other tab");
+  const first = await newRecovery(a);
+  await settle(a, b);
+  await b.sync();
+  assert.deepEqual(heldRecovery(b), first);
+  assert.equal(text(b, "2"), "in the other tab");
+  const second = await newRecovery(b);
+  await settle(a, b);
+  await a.sync();
+  assert.deepEqual(heldRecovery(a), second);
+  for (const tab of [a, b]) assert.deepEqual([text(tab, "1"), text(tab, "2")], ["before", "in the other tab"]);
+  await a.leave();
+  await settle(b);
+  assert.equal(b.device.extras.get("sheet"), undefined);
 });
 
 test("an edit that cannot be stored disappears again", async () => {
