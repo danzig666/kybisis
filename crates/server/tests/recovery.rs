@@ -203,3 +203,49 @@ fn recovery_leaves_other_files_alone() {
     server.start();
     assert!(recover(&server, "newer", &code).is_ok());
 }
+
+/// The code of the present sheet, as this device would show it.
+fn shown(session: &Session) -> Option<RecoveryCode> {
+    session.recovery().unwrap().map(|sheet| sheet.code)
+}
+
+#[test]
+fn a_device_shows_the_code_it_knows_as_long_as_that_works() {
+    let mut server = Server::new();
+    let mut a = server.create("a");
+    write(&mut a, "1", "hello");
+    assert_eq!(shown(&a), None);
+    let first = a.new_recovery().unwrap().code;
+    assert_eq!(shown(&a), Some(first.clone()));
+
+    // It is stored, survives new keys, and is not for members or for whoever did not make it.
+    let mut member = server.join("member", &mut a);
+    let gone = server.join("gone", &mut a);
+    a.remove(&gone.device()).unwrap();
+    drop(a);
+    let mut a = Session::open(&server.path("a")).unwrap();
+    a.sync().unwrap();
+    assert_eq!(shown(&a), Some(first.clone()));
+    member.sync().unwrap();
+    assert!(member.has_recovery());
+    assert_eq!(shown(&member), None);
+
+    // Whoever came with it shows it too, until somebody replaces it.
+    let mut b = recover(&server, "b", &first).unwrap();
+    b.sync().unwrap();
+    assert_eq!(shown(&b), Some(first.clone()));
+    let second = b.new_recovery().unwrap().code;
+    assert_eq!(shown(&b), Some(second.clone()));
+    a.sync().unwrap();
+    assert!(a.has_recovery());
+    assert_eq!(shown(&a), None);
+    let third = a.new_recovery().unwrap().code;
+    assert_eq!(shown(&a), Some(third));
+
+    // A replacement that fails leaves the present code to be shown.
+    b.sync().unwrap();
+    let fourth = b.new_recovery().unwrap().code;
+    server.kill();
+    assert!(b.new_recovery().is_err());
+    assert_eq!(shown(&b), Some(fourth));
+}

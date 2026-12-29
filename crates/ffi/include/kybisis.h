@@ -533,8 +533,11 @@ KybCode kyb_move_to(const KybApp *app, KybText link, bool *has_moved);
 KybCode kyb_resume_move(const KybApp *app, bool *has_moved);
 /* Gives a move up. It may be too late for that, see `has_moved`. */
 KybCode kyb_cancel_move(const KybApp *app, bool *has_moved);
-/* Makes a recovery sheet, and gives the content of its QR code. Show it once and keep it nowhere. An
- * earlier one stops working. */
+/* The content of the present recovery sheet's QR code, to show it whenever the user wants. `link` gets
+ * NULL if there is none, or if another device made it and this one cannot know it. */
+KybCode kyb_recovery_sheet(const KybApp *app, KybBuffer **link);
+/* Makes a recovery sheet, and gives the content of its QR code. An earlier one stops working, so ask the
+ * user first if there is one. */
 KybCode kyb_new_recovery_sheet(const KybApp *app, KybBuffer **link);
 KybCode kyb_remove_recovery_sheet(const KybApp *app);
 

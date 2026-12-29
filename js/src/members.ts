@@ -269,7 +269,7 @@ async function attempt(session: Session, decision: Decision, head: Bytes | undef
 
 const MARK = "/c#recover=";
 
-/** What to print. It is shown once: nothing here keeps the code. */
+/** What to show or print. */
 export interface NewSheet {
   /** 32 characters in groups of four. */
   code: string;
@@ -283,22 +283,50 @@ export interface NewSheet {
   earlierLingers?: Error;
 }
 
+function sheetFor(session: Session, code: RecoveryCode): NewSheet {
+  const text = codeText(code);
+  return { code: text.replace(/(.{4})(?=.)/g, "$1-"), link: `${session.device.identity.origin}${MARK}${text}` };
+}
+
+/**
+ * The code of the present sheet, if this device has it. Another administrator may have replaced it, and
+ * a code that opens nothing must not be shown.
+ */
+function heldCode({ extras, members, place }: Session["device"]): RecoveryCode | undefined {
+  const [stored, sheet] = [extras.get("sheet"), members.sheet];
+  if (!stored || !sheet || !place.isAdmin) return undefined;
+  return (decode(stored) as string[]).map(readCode).find((code) => same(sheetOf(code).lookup, sheet.lookup));
+}
+
+/** The present sheet, if this device made it or was connected with it. */
+export function heldRecovery(session: Session): NewSheet | undefined {
+  const code = heldCode(session.device);
+  return code && sheetFor(session, code);
+}
+
+/** Keeps the code where the administrator secret is. The present one stays beside it, because replacing it can fail. */
+const hold = (session: Session, code: RecoveryCode) =>
+  session.keeper.update((device) => {
+    const codes = new Set([codeText(code)]);
+    const present = heldCode(device);
+    if (present) codes.add(codeText(present));
+    device.extras.set("sheet", encode([...codes]));
+  });
+
 /** Makes a recovery sheet. An earlier one stops working. */
 export function newRecovery(session: Session): Promise<NewSheet> {
   return session.exclusive(async () => {
     const code: RecoveryCode = { secret: session.random(16), cell: cellOf(session.device.place.vault) };
+    await hold(session, code);
     const replaced = await setSheet(session, sheetOf(code));
+    await hold(session, code);
     // Before anyone relies on it.
     const entry = openEntry(code, await kept(session.service, code));
-    const { place, identity } = session.device;
+    const { place } = session.device;
     if (!same(entry.vault, place.vault) || !same(entry.secret, place.accessFor(true).secret)) {
       throw damaged("the recovery note");
     }
-    const text = codeText(code);
-    const sheet: NewSheet = {
-      code: text.replace(/(.{4})(?=.)/g, "$1-"),
-      link: `${identity.origin}${MARK}${text}`,
-    };
+    const sheet = sheetFor(session, code);
     if (replaced) {
       try {
         await renew(session);
@@ -314,6 +342,7 @@ export function newRecovery(session: Session): Promise<NewSheet> {
 export function removeRecovery(session: Session): Promise<boolean> {
   return session.exclusive(async () => {
     const removed = await setSheet(session, null);
+    await session.keeper.update((device) => void device.extras.delete("sheet"));
     if (removed) await renew(session);
     return removed;
   });
@@ -408,7 +437,8 @@ export async function recover(
       await confirm(draft);
     }
     const granted = await admit(draft, name, deviceKey(draft.device.identity), true);
-    return session.join(delivery, granted, merge);
+    await session.join(delivery, granted, merge);
+    return session.exclusive(() => hold(session, code));
   }
   throw tooBusy();
 }

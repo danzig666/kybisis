@@ -102,6 +102,7 @@ const en = {
   manages: "can add and remove devices",
   remove: "Remove",
   removeSure: (name: string) => `Remove ${name}? It keeps its copy, but gets no more changes.`,
+  removeCode: "It may know the access code. If it is in the wrong hands, replace the code afterwards.",
   removing: "Removing. This can take a moment…",
   disconnect: "Disconnect this device",
   disconnectSure: "This device keeps its copy and stops syncing. The other devices stay connected.",
@@ -113,9 +114,11 @@ const en = {
 
   recovery: "Access code",
   recoveryNone: "An access code connects a new device from anywhere, and brings your data back if you lose all devices. Without one, the data may be lost with them.",
-  recoverySome: "There is an access code. A new one replaces it.",
+  recoverySome: "There is an access code, but this device can't show it, because it was made on another one or with an older version. Look there, or replace it.",
   recoveryNew: "Make an access code",
-  recoveryHelp: "Write this down or print it, and keep it safe. It works as often as you like, but isn't shown again. Anyone who has it can open your data and manage your devices.",
+  recoveryReplace: "Replace the access code",
+  recoveryReplaceSure: "Do this only if somebody else may know it. The present code stops working, also where you wrote it down. Connected devices stay connected.",
+  recoveryHelp: "It connects new devices, as often as you like. Keep a copy outside your devices, in case you lose them all. Anyone who has it can open your data and manage your devices.",
   recoveryLingers: "The earlier code may still work until you make another one or remove a device.",
 
   recent: "Recently changed",
@@ -260,6 +263,7 @@ const hu: Messages = {
   manages: "hozzáadhat és eltávolíthat eszközöket",
   remove: "Eltávolítás",
   removeSure: (name) => `Eltávolítod ezt: ${name}? A másolata megmarad, de több módosítást nem kap.`,
+  removeCode: "Lehet, hogy ismeri a hozzáférési kódot. Ha rossz kezekbe került, utána cseréld le a kódot.",
   removing: "Eltávolítás. Ez eltarthat egy ideig…",
   disconnect: "Ez az eszköz leválasztása",
   disconnectSure: "Az eszköz megtartja a másolatát, és nem szinkronizál tovább. A többi eszköz összekötve marad.",
@@ -271,9 +275,11 @@ const hu: Messages = {
 
   recovery: "Hozzáférési kód",
   recoveryNone: "Egy hozzáférési kóddal bárhonnan csatlakoztathatsz új eszközt, és visszakapod az adataidat, ha minden eszközöd elvész. Nélküle az adatok is elveszhetnek.",
-  recoverySome: "Van hozzáférési kód. Egy új a régi helyébe lép.",
+  recoverySome: "Van hozzáférési kód, de ez az eszköz nem tudja megmutatni, mert egy másikon vagy egy korábbi változattal készült. Nézd meg ott, vagy cseréld le.",
   recoveryNew: "Hozzáférési kód készítése",
-  recoveryHelp: "Írd le vagy nyomtasd ki, és tartsd biztos helyen. Akárhányszor használható, de többször nem látható. Akinél megvan, megnyithatja az adataidat és kezelheti az eszközeidet.",
+  recoveryReplace: "A hozzáférési kód cseréje",
+  recoveryReplaceSure: "Csak akkor tedd ezt, ha más is ismerheti. A mostani kód nem működik tovább, ott sem, ahová felírtad. A csatlakoztatott eszközök csatlakoztatva maradnak.",
+  recoveryHelp: "Új eszközöket csatlakoztat, akárhányszor. Tarts egy másolatot az eszközeiden kívül is, arra az esetre, ha mind elvész. Akinél megvan, megnyithatja az adataidat és kezelheti az eszközeidet.",
   recoveryLingers: "A korábbi kód még működhet, amíg újat nem készítesz, vagy el nem távolítasz egy eszközt.",
 
   recent: "Legutóbbi módosítások",

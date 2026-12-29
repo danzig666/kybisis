@@ -998,8 +998,10 @@ fn a_recovery_sheet_connects_an_app() {
     let one = with_vault(&server, "one");
     one.put("1", "hello");
     one.app.sync().unwrap();
+    assert!(one.app.recovery_sheet().unwrap().is_none());
     let sheet = one.app.new_recovery_sheet().unwrap();
     assert!(one.app.has_recovery_sheet());
+    assert_eq!(shown(&one), Some(sheet.link.clone()));
     one.app.close();
     let two = Device::new(&server, "two");
     two.put("2", "more");
@@ -1015,6 +1017,17 @@ fn a_recovery_sheet_connects_an_app() {
     ));
     assert!(two.app.status().is_admin);
     assert_eq!(two.app.devices().len(), 2);
+    // Whoever came with it can show it too.
+    assert_eq!(shown(&two), Some(sheet.link.clone()));
+    let newer = two.app.new_recovery_sheet().unwrap();
+    assert_ne!(newer.link, sheet.link);
+    assert_eq!(shown(&two), Some(newer.link));
+    two.app.disconnect().unwrap();
+    assert_eq!(shown(&two), None);
+}
+
+fn shown(device: &Device) -> Option<String> {
+    device.app.recovery_sheet().unwrap().map(|sheet| sheet.link)
 }
 
 /// Nobody types on the television: it shows a link, and the command line's side uses it.

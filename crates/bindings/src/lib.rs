@@ -420,6 +420,16 @@ pub struct RecoverySheet {
     pub earlier_lingers: bool,
 }
 
+impl RecoverySheet {
+    fn of(sheet: kybisis_client::NewSheet) -> RecoverySheet {
+        RecoverySheet {
+            code: sheet.code.grouped().to_string(),
+            link: sheet.link,
+            earlier_lingers: sheet.earlier_lingers.is_some(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Why {
     /// The first change in an hour, here or from another device.
@@ -694,15 +704,16 @@ impl Kybisis {
         Ok(self.0.disconnect()?)
     }
 
-    /// Makes a recovery code. Show it once and keep it nowhere. An earlier one stops working. Waits for
-    /// the network.
+    /// The present recovery code, to show it whenever the user wants. None if there is none, or if
+    /// another device made it and this one cannot know it.
+    pub fn recovery_sheet(&self) -> Result<Option<RecoverySheet>> {
+        Ok(self.0.recovery_sheet()?.map(RecoverySheet::of))
+    }
+
+    /// Makes a recovery code. An earlier one stops working, so ask the user first if there is one.
+    /// Waits for the network.
     pub fn new_recovery_sheet(&self) -> Result<RecoverySheet> {
-        let sheet = self.0.new_recovery_sheet()?;
-        Ok(RecoverySheet {
-            code: sheet.code.grouped().to_string(),
-            link: sheet.link,
-            earlier_lingers: sheet.earlier_lingers.is_some(),
-        })
+        Ok(RecoverySheet::of(self.0.new_recovery_sheet()?))
     }
 
     /// Makes the recovery code useless. Gives whether there was one. Waits for the network.

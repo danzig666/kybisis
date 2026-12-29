@@ -376,7 +376,7 @@ private fun Home(model: PanelModel, remote: Boolean) {
     val manages = model.lets && status.isAdmin
     if (manages && !model.hasSheet) Text(stringResource(R.string.kybisis_recovery_none))
     Section(stringResource(R.string.kybisis_rest)) {
-        if (manages) Entry(model, stringResource(R.string.kybisis_recovery)) { model.go(Screen.Recovery) }
+        if (manages) Entry(model, stringResource(R.string.kybisis_recovery)) { model.showSheet() }
         val first = if (canConnect) Modifier else Modifier.first(remote)
         Entry(model, stringResource(R.string.kybisis_recent), first) { model.showRecent() }
         Entry(model, stringResource(R.string.kybisis_earlier)) { model.showPoints() }
@@ -422,10 +422,15 @@ private fun Entry(
 @Composable
 private fun Sure(model: PanelModel, question: Question, remote: Boolean) {
     val (yes, text) = when (question) {
-        is Question.Remove -> stringResource(R.string.kybisis_remove) to stringResource(
-            R.string.kybisis_remove_sure,
-            question.device.name.ifEmpty { stringResource(R.string.kybisis_unnamed) },
-        )
+        is Question.Remove -> stringResource(R.string.kybisis_remove) to listOfNotNull(
+            stringResource(
+                R.string.kybisis_remove_sure,
+                question.device.name.ifEmpty { stringResource(R.string.kybisis_unnamed) },
+            ),
+            stringResource(R.string.kybisis_remove_code).takeIf { question.device.isAdmin && model.hasSheet },
+        ).joinToString(" ")
+        Question.NewCode ->
+            stringResource(R.string.kybisis_recovery_replace) to stringResource(R.string.kybisis_recovery_replace_sure)
         Question.Disconnect ->
             stringResource(R.string.kybisis_disconnect) to listOfNotNull(
                 stringResource(if (model.isManager) R.string.kybisis_disconnect_forgets else R.string.kybisis_disconnect_sure),
@@ -664,12 +669,22 @@ private fun DigitPad(model: PanelModel) = Column(
 private fun Recovery(model: PanelModel, remote: Boolean) {
     Title(stringResource(R.string.kybisis_recovery))
     val sheet = model.sheet
+    val replace = @Composable {
+        Other(model, stringResource(R.string.kybisis_recovery_replace)) { model.sure(Question.NewCode) }
+    }
     if (sheet == null) {
-        Text(stringResource(if (model.hasSheet) R.string.kybisis_recovery_some else R.string.kybisis_recovery_none))
+        if (!model.isBusy) {
+            Text(stringResource(if (model.hasSheet) R.string.kybisis_recovery_some else R.string.kybisis_recovery_none))
+        }
         Busy(model)
         Buttons {
-            Main(model, stringResource(R.string.kybisis_recovery_new), Modifier.first(remote)) { model.newSheet() }
-            Back(model)
+            if (model.hasSheet) {
+                Back(model, Modifier.first(remote))
+                replace()
+            } else {
+                Main(model, stringResource(R.string.kybisis_recovery_new), Modifier.first(remote)) { model.newSheet() }
+                Back(model)
+            }
         }
         return
     }
@@ -678,7 +693,11 @@ private fun Recovery(model: PanelModel, remote: Boolean) {
         Text(sheet.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.headlineSmall)
     }
     if (sheet.earlierLingers) Dim(stringResource(R.string.kybisis_recovery_lingers))
-    Main(model, stringResource(R.string.kybisis_close), Modifier.first(remote)) { model.go(Screen.Home) }
+    Busy(model)
+    Buttons {
+        Main(model, stringResource(R.string.kybisis_close), Modifier.first(remote)) { model.go(Screen.Home) }
+        replace()
+    }
 }
 
 @Composable

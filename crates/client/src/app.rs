@@ -25,7 +25,7 @@ use crate::data::{Content, Data, Held, Item, Items, NOWHERE, Shared};
 use crate::history::{Difference, Point};
 use crate::http::{Dial, Error, Interrupt, Offset, random, time, wall_ms};
 use crate::moving::Moved;
-use crate::recovery::NewSheet;
+use crate::recovery::{NewSheet, held};
 use crate::session::{Entrance, Outcome, Session, not_connected};
 use crate::steps::Recent;
 use crate::transport::{Transport, default_transport};
@@ -633,8 +633,21 @@ impl App {
         })?
     }
 
-    /// Makes a recovery sheet. Show it once and keep it nowhere. An earlier one stops working. Waits
-    /// for the network.
+    /// The present recovery sheet, to show it whenever the user wants. None if there is none, or if
+    /// this device cannot know it, because another one made it: see [`App::has_recovery_sheet`].
+    pub fn recovery_sheet(&self) -> Result<Option<NewSheet>, Error> {
+        let Some(connection) = self.inner.connection().filter(Connection::is_admin) else {
+            return Ok(None);
+        };
+        let Some(sheet) = connection.roster.sheet.clone() else {
+            return Ok(None);
+        };
+        let code = self.inner.shared.with(|data| held(&data.local, &sheet))??;
+        Ok(code.map(|code| NewSheet::of(&connection.origin, code)))
+    }
+
+    /// Makes a recovery sheet. An earlier one stops working, so ask the user first if there is one.
+    /// Waits for the network.
     pub fn new_recovery_sheet(&self) -> Result<NewSheet, Error> {
         self.inner
             .call(|worker| worker.work(Session::new_recovery))?

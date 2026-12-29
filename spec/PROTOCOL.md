@@ -786,7 +786,7 @@ code opens. A vault has at most one sheet.
 | Someone with an earlier sheet, who also kept a copy of its note | Nothing after the new sheet, because the vault got new keys. |
 | The service | Cannot open the note, and cannot make one up. It can withhold the note, or return one that is out of date. |
 | A device, or a device that was removed, together with the service | Could make up a note that leads to another vault, if the sheet was made while the device was connected. It gets no access to this one. |
-| A removed administrator who saw the sheet | Can use it. The app must say so when a device is removed, and offer a new sheet. |
+| A removed or stolen administrator's device | Has the code if it made the sheet or was connected with it, and can come back with it. The app must say so when such a device is removed, and offer a new sheet. |
 
 A sheet does not replace a backup. If the service has lost the vault, the sheet opens nothing.
 
@@ -813,8 +813,12 @@ With `HKDF-SHA256(secret, no salt, info, length)`:
 | `ky1/recovery-psk` | 32 | `psk` | Shows that the note was made by a device of the vault |
 
 The device list (section 8) has `sheet = [lookup, recipient, psk]`, so every administrator can renew the
-note, and nobody can derive the code. `psk` must not reach the service. No device stores the code. It is
-shown once.
+note, and nobody can derive the code. `psk` must not reach the service.
+
+The administrator's device that made the sheet, or was connected with it, keeps the code where it keeps the
+administrator secret, so that the user can see it again. It never sends the code to another device, and forgets
+it with the vault. Before it shows the code, it compares it with `sheet` in the present list: another administrator
+may have replaced it. A device that does not have the code says so.
 
 ### Note
 
@@ -832,7 +836,8 @@ always leads to the present vault. A note is at most 1 KiB. A `lookup` that anot
 ### Making a sheet
 
 The administrator writes a new list with the new `sheet`, reads the note back with the new code, and only
-then shows the sheet. If there was one before, it also replaces the vault by one with new keys and the
+then shows the sheet. An app does this only for the first sheet, or if the user says that somebody else may know the
+old one. If there was one before, it also replaces the vault by one with new keys and the
 same devices (section 8). Removing a sheet works the same way.
 
 ### Using it

@@ -61,6 +61,9 @@ internal sealed interface Question {
 
     data object ConfirmBackup : Question
 
+    /** The access code that there is stops working. */
+    data object NewCode : Question
+
     /** Leave the vault, to connect to another one with everything that is here. */
     data object Combine : Question
 
@@ -164,7 +167,7 @@ internal class PanelModel(private val sync: Sync, val isManager: Boolean = false
     fun go(to: Screen) {
         val stays = to == Screen.Connect || to == Screen.Scan || (to is Screen.Sure && to.back == Screen.Connect)
         if (!stays) end()
-        if (to != Screen.Recovery) sheet = null
+        if (to != Screen.Recovery && to != Screen.Sure(Question.NewCode, Screen.Recovery)) sheet = null
         if (to != Screen.Files) forget()
         problem = null
         if (to != Screen.Home) restored = null
@@ -260,11 +263,16 @@ internal class PanelModel(private val sync: Sync, val isManager: Boolean = false
 
     fun answer(question: Question) {
         val back = (screen as? Screen.Sure)?.back ?: return
+        if (question == Question.NewCode) {
+            go(back)
+            return newSheet()
+        }
         val run: () -> Unit = when (question) {
             is Question.Remove -> { -> kybisis.removeDevice(question.device.key) }
             Question.Disconnect -> { -> kybisis.disconnect() }
             Question.ConfirmBackup -> { -> kybisis.confirmRestored() }
             Question.Combine -> { -> kybisis.disconnect() }
+            Question.NewCode -> { -> }
             is Question.Replace -> { -> connecting?.confirm(false) }
         }
         during(run) {
@@ -279,7 +287,16 @@ internal class PanelModel(private val sync: Sync, val isManager: Boolean = false
 
     fun retry() = during({ kybisis.sync() }) { look() }
 
-    fun newSheet() = during({ kybisis.newRecoverySheet() }) { sheet = it }
+    /** The access code, if there is one that this device knows. */
+    fun showSheet() {
+        go(Screen.Recovery)
+        during({ kybisis.recoverySheet() }) { sheet = it }
+    }
+
+    fun newSheet() = during({ kybisis.newRecoverySheet() }) {
+        sheet = it
+        hasSheet = true
+    }
 
     fun showRecent() {
         go(Screen.Recently)

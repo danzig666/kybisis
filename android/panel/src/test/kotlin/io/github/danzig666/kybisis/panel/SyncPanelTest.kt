@@ -135,6 +135,25 @@ class SyncPanelTest {
         see("Ready. Now connect your other devices.")
         press("Done")
         see("Everything is synced.")
+        // The access code is there whenever the user wants it, and only a user who says so gets another one.
+        press("Access code")
+        press("Make an access code")
+        see("Keep a copy outside your devices")
+        val first = phone.kybisis.recoverySheet()!!.code
+        see(first)
+        press("Done")
+        press("Access code")
+        see(first)
+        press("Replace the access code")
+        see("The present code stops working")
+        press("Cancel")
+        see(first)
+        press("Replace the access code")
+        see("The present code stops working")
+        press("Replace the access code")
+        see("Keep a copy outside your devices")
+        until("another code") { phone.kybisis.recoverySheet()?.code.let { it != null && it != first } }
+        see(phone.kybisis.recoverySheet()!!.code)
     }
 
     @Test
